@@ -2,7 +2,8 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices10',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices11',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),diagnosticCache=new Map();
   let loaded='',loading=null,epoch=0;
   const FOOD_SYNC_ERROR_CATEGORIES=new Set(['network','permission','storage','conflict','other']);
@@ -144,15 +145,17 @@
     const list=rows(meal),mixed=mixedRow(list),available=foods(mixed),mixedCtx={...ctx,lineKey:MIXED_LINE};
     mixed.available=available;
     const entry=records[entryKey(mixedCtx)],saved=savedAllocations(entry,mixedCtx,mixed,available);
-    const used=mixedUsed(saved,available);
+    const adjusted=deductMixedPortions(list,mixedUsed(saved,available));
+    return available.length||entry?[...adjusted,mixed]:adjusted;
+  }
+  function deductMixedPortions(list,used){
     const remaining=Object.fromEntries(Object.entries(used).map(([group,amount])=>[group,Math.ceil(amount/1000)]));
-    const adjusted=list.map(row=>{
+    return list.map(row=>{
       const deduction=Math.min(portionUnits(row.count)||0,remaining[row.group]||0);
       if(!deduction)return row;
       remaining[row.group]-=deduction;
       return{...row,prescribedCount:row.count,count:(portionUnits(row.count)-deduction)/1000};
     });
-    return available.length||entry?[...adjusted,mixed]:adjusted;
   }
   function resizeAllocations(items,count){
     if(count<=0||!items.length)return[];
@@ -186,14 +189,18 @@
   }
   const scopeKey=ctx=>JSON.stringify([ctx.studentUid,ctx.dietId]);
   const entryKey=ctx=>JSON.stringify([ctx.studentUid,ctx.dietId,ctx.variantId,ctx.mealId,ctx.lineKey]);
+  const favoriteMealKey=ctx=>JSON.stringify([ctx.studentUid,ctx.dietId,ctx.variantId,ctx.mealId]);
   function read(uid){
     try{const value=JSON.parse(localStorage.getItem(PREFIX+uid)||'null');return value?.version===1&&value.records&&typeof value.records==='object'&&!Array.isArray(value.records)?value.records:{};}catch(error){return{};}
   }
   function store(uid,key,entry,expected){
     const records=read(uid);if(expected&&records[key]?.mutationId!==expected)return false;
     records[key]=entry;
-    try{localStorage.setItem(PREFIX+uid,JSON.stringify({version:1,records}));volatile.delete(key);}catch(error){volatile.add(key);throw error;}
+    try{writeRecords(uid,records);volatile.delete(key);}catch(error){volatile.add(key);throw error;}
     return true;
+  }
+  function writeRecords(uid,records){
+    localStorage.setItem(PREFIX+uid,JSON.stringify({version:1,records}));
   }
   function valid(entry,ctx){
     const identity=!!entry&&['studentUid','dietId','variantId','mealId','lineKey'].every(field=>typeof ctx[field]==='string'&&ctx[field].length>0&&entry[field]===ctx[field])&&entry.recordType===TYPE;
@@ -246,9 +253,13 @@
     return allocations.length>0&&!!normalizedAllocations(row,allocations,available);
   }
   function recordsFor(uid){const records=read(uid);for(const [key,entry] of remote){if(entry.studentUid===uid&&(!records[key]||(volatile.has(key)&&!records[key].pending)))records[key]=entry;}return records;}
+  function mealForContext(ctx){
+    const variant=currentDiet()?.variants?.find(item=>String(item.id)===ctx.variantId);
+    return variant?.meals?.find(item=>String(item.id)===ctx.mealId);
+  }
   function live(ctx,{adjusted=false}={}){
     const own=context();if(!own||own.studentUid!==ctx.studentUid||own.dietId!==ctx.dietId)return null;
-    const plan=currentDiet(),variant=plan.variants.find(item=>String(item.id)===ctx.variantId),meal=variant?.meals?.find(item=>String(item.id)===ctx.mealId);
+    const meal=mealForContext(ctx);
     if(!meal)return null;
     if(adjusted)return mealRows(meal,ctx,recordsFor(ctx.studentUid)).find(row=>row.lineKey===ctx.lineKey);
     return ctx.lineKey===MIXED_LINE?mixedRow(rows(meal)):rows(meal).find(row=>row.lineKey===ctx.lineKey);
@@ -258,11 +269,116 @@
   }
   const notify=(message,error=false)=>{if(typeof showToast==='function')showToast(message,error);};
   function paint(){if(context()&&typeof renderMealsList==='function')renderMealsList();}
+  function readFavorites(studentUid){
+    try{
+      const data=JSON.parse(localStorage.getItem(FAVORITES_PREFIX+studentUid)||'null');
+      return data?.studentUid===studentUid&&Array.isArray(data.favorites)?data.favorites.filter(item=>
+        typeof item?.id==='string'&&typeof item.label==='string'&&Array.isArray(item.lines)&&item.lines.length):[];
+    }catch(error){return[];}
+  }
+  function writeFavorites(studentUid,favorites){
+    localStorage.setItem(FAVORITES_PREFIX+studentUid,JSON.stringify({studentUid,favorites}));
+  }
+  function favoriteFromSaved(mealRows,ctx,records){
+    const lines=[],labels=[];
+    for(const row of mealRows){
+      if(!row.lineKey||!row.count)continue;
+      const line={...ctx,lineKey:row.lineKey};
+      const selected=savedAllocations(records[entryKey(line)],line,row);
+      if(!selected.length)continue;
+      lines.push({lineKey:row.lineKey,selections:selected.map(({foodId,portions})=>({foodId,portions}))});
+      labels.push(...selected.map(item=>item.food.name+' ('+item.quantity+')'));
+    }
+    return lines.length?{label:labels.join(' + '),lines}:null;
+  }
+  function fitFavorite(meal,ctx,records,favorite){
+    const base=rows(meal),mixed=mixedRow(base),mixedCtx={...ctx,lineKey:MIXED_LINE};
+    const selectedMixed=favorite.lines.find(line=>line?.lineKey===MIXED_LINE);
+    const available=foods(mixed);
+    const existingMixed=savedAllocations(records[entryKey(mixedCtx)],mixedCtx,mixed,available);
+    const mixedSelections=selectedMixed?normalizedMixed(mixed,selectedMixed.selections,available):existingMixed;
+    if(!mixedSelections)return null;
+    const adjusted=deductMixedPortions(base,mixedUsed(mixedSelections,available));
+    const entries=[],seen=new Set();
+    for(const line of favorite.lines){
+      if(!line?.lineKey||seen.has(line.lineKey))return null;
+      seen.add(line.lineKey);
+      const row=line.lineKey===MIXED_LINE?mixed:adjusted.find(item=>item.lineKey===line.lineKey);
+      if(!row?.count)return null;
+      const selections=normalizedAllocations(row,line.selections,foods(row));
+      if(!selections?.length)return null;
+      entries.push({ctx:{...ctx,lineKey:line.lineKey},selections:row.prescribedCount===undefined?selections:resizeAllocations(selections,row.prescribedCount)});
+    }
+    return entries;
+  }
+  function favoriteMarkup(meal,ctx,records,visibleRows,ready){
+    if(!ready||!visibleRows.some(row=>row.lineKey&&row.lineKey!==MIXED_LINE))return '';
+    const candidate=favoriteFromSaved(visibleRows,ctx,records),favorites=readFavorites(ctx.studentUid);
+    if(!candidate&&!favorites.length)return '';
+    const key=favoriteMealKey(ctx),open=expandedRows.has(key)?' open':'';
+    const add=candidate?'<button type="button" class="tb-food-small-btn" data-tb-food-favorite="add">Favoritar combinação</button>':'';
+    const list=favorites.map(item=>{
+      const compatible=!!fitFavorite(meal,ctx,records,item);
+      return '<div class="tb-food-favorite"><strong>'+escape(item.label)+'</strong>'+
+        (!compatible?'<small>As porções ou alimentos desta combinação não cabem nesta refeição.</small>':'')+
+        '<div class="tb-food-actions"><button type="button" class="tb-food-small-btn" data-tb-food-favorite="apply" data-favorite-id="'+escape(item.id)+'" '+(!compatible?'disabled':'')+'>Aplicar</button>'+
+        '<button type="button" class="tb-food-small-btn" data-tb-food-favorite="remove" data-favorite-id="'+escape(item.id)+'">Remover favorito</button></div></div>';
+    }).join('');
+    return '<li class="tb-food-choice tb-food-choice-accordion" data-tb-food-favorites="'+escape(key)+'"><details data-tb-food-favorite-list'+open+'>'+
+      '<summary>Combinações favoritas</summary><div class="tb-food-editor">'+add+list+'</div></details></li>';
+  }
+  function currentFavoriteMeal(node){
+    const own=context();if(!own||loaded!==scopeKey(own))return null;
+    try{
+      const [studentUid,dietId,variantId,mealId]=JSON.parse(node.dataset.tbFoodFavorites);
+      const ctx={studentUid,dietId,variantId,mealId};
+      if(favoriteMealKey({...own,mealId})!==favoriteMealKey(ctx))return null;
+      const meal=mealForContext(ctx);return meal?{ctx,meal}:null;
+    }catch(error){return null;}
+  }
+  function applyFavorite(meal,ctx,favorite){
+    const current=recordsFor(ctx.studentUid),fit=fitFavorite(meal,ctx,current,favorite);
+    if(!fit){notify('Esta combinação não cabe nas porções e macros desta refeição.',true);return;}
+    const entries=fit.map(({ctx:line,selections})=>({line,selections,key:entryKey(line)}));
+    if(entries.some(({key})=>inflight.has(key))){notify('Aguarde a sincronização desta refeição.',true);return;}
+    const records=read(ctx.studentUid);
+    const changed=entries.filter(({key,selections})=>!selectionsMatch(selections,current[key]?.selections));
+    for(const {line,key,selections} of changed)records[key]=entryForSelection(line,selections,current[key]);
+    if(changed.length)writeRecords(ctx.studentUid,records);
+    for(const {key} of entries){drafts.delete(key);errors.delete(key);}
+    for(const {key} of changed){volatile.delete(key);clearFoodFailure(ctx.studentUid,key);}
+    paint();
+    if(!changed.length){notify('Esta combinação já está aplicada.');return;}
+    notify('Combinação aplicada à refeição neste aparelho.');
+    if(canCloud(ctx.studentUid))void flush().catch(()=>{});
+  }
+  function changeFavorite(button){
+    const target=currentFavoriteMeal(button.closest('[data-tb-food-favorites]'));
+    if(!target)return;
+    const {ctx,meal}=target,favorites=readFavorites(ctx.studentUid);
+    try{
+      if(button.dataset.tbFoodFavorite==='add'){
+        const records=recordsFor(ctx.studentUid),candidate=favoriteFromSaved(mealRows(meal,ctx,records),ctx,records);
+        if(!candidate||!fitFavorite(meal,ctx,records,candidate))return;
+        if(favorites.some(item=>JSON.stringify(item.lines)===JSON.stringify(candidate.lines))){notify('Esta combinação já é favorita.');return;}
+        writeFavorites(ctx.studentUid,[{id:uid(),...candidate},...favorites]);paint();
+        notify('Combinação favoritada neste aparelho.');return;
+      }
+      const favorite=favorites.find(item=>item.id===button.dataset.favoriteId);
+      if(!favorite)return;
+      if(button.dataset.tbFoodFavorite==='remove'){
+        writeFavorites(ctx.studentUid,favorites.filter(item=>item!==favorite));paint();
+        notify('Combinação removida dos favoritos.');return;
+      }
+      if(button.dataset.tbFoodFavorite==='apply')applyFavorite(meal,ctx,favorite);
+    }catch(error){notify('Não foi possível salvar no armazenamento deste aparelho.',true);}
+  }
   function items(meal){
     const own=context();if(!own)return null;
     const records=recordsFor(own.studentUid),ready=loaded===scopeKey(own);
     const mealCtx={...own,mealId:String(meal.id)};
-    return mealRows(meal,mealCtx,records).map(row=>{
+    const visibleRows=mealRows(meal,mealCtx,records);
+    return visibleRows.map(row=>{
       if(!row.lineKey)return '<li>'+escape(row.text)+'</li>';
       if(row.count===0)return '<li><small>'+escape(row.text)+' · coberta pelos alimentos diversos</small></li>';
       const ctx={...mealCtx,lineKey:row.lineKey},key=entryKey(ctx),entry=records[key],available=foods(row);
@@ -307,7 +423,7 @@
         return '<li class="tb-food-choice tb-food-choice-compact tb-food-choice-accordion" data-tb-food-compact="1" data-tb-food-row="'+escape(key)+'"><details data-tb-food-details="1"'+detailOpen+'>'+summary+'<div class="tb-food-editor">'+allocationMarkup+distribution+actions+(notice?'<small role="status" data-tb-food-status>'+escape(notice)+'</small>':'')+'</div></details></li>';
       }
       return '<li class="tb-food-choice tb-food-choice-accordion" data-tb-food-row="'+escape(key)+'"><details data-tb-food-details="1"'+detailOpen+'>'+summary+'<div class="tb-food-editor">'+allocationMarkup+distribution+actions+'<small role="status" data-tb-food-status>'+escape(!available.length&&ready&&!invalidMixed?'Nenhuma quantidade calculável nesta categoria. Consulte a tabela e seu treinador.':warning)+'</small></div></details></li>';
-    }).join('');
+    }).join('')+favoriteMarkup(meal,mealCtx,records,visibleRows,ready);
   }
   async function docId(ctx){
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(entryKey(ctx)));
@@ -350,6 +466,9 @@
     });
     inflight.set(key,promise);paint();return promise;
   }
+  function entryForSelection(ctx,selections,current){
+    return{...ctx,recordType:TYPE,foodId:selections[0]?.foodId||'',selections,date:valid(current,ctx)&&/^\d{4}-\d{2}-\d{2}$/.test(current.date)?current.date:today(),mutationId:uid(),pending:true};
+  }
   async function save(ctx,selectionInput){
     const row=live(ctx,{adjusted:true}),key=entryKey(ctx);if(!row||row.count===0)throw new Error('Esta porção não está mais disponível nesta refeição.');
     const available=foods(row),raw=typeof selectionInput==='string'?[{foodId:selectionInput,portions:row.mixed?1:row.count}]:selectionInput;
@@ -361,7 +480,7 @@
     if(inflight.has(key)){notify('Esta escolha ainda está sincronizando.');return false;}
     const current=recordsFor(ctx.studentUid)[key];
     // Guardar antes de iniciar a rede permite fechar o app sem perder a escolha.
-    const entry={...ctx,recordType:TYPE,foodId:selections[0]?.foodId||'',selections,date:valid(current,ctx)&&/^\d{4}-\d{2}-\d{2}$/.test(current.date)?current.date:today(),mutationId:uid(),pending:true};
+    const entry=entryForSelection(ctx,selections,current);
     try{store(ctx.studentUid,key,entry);}catch(storageError){
       // Sem espaço local: serializa a tentativa remota para impedir gravações concorrentes.
       if(!canCloud(ctx.studentUid)){markFoodFailure(ctx.studentUid,key,new Error('local storage unavailable'));errors.set(key,'Não foi possível salvar neste aparelho enquanto estiver offline.');throw new Error('O armazenamento deste aparelho está cheio e não há conexão segura para salvar na conta. Libere espaço ou conecte-se à internet e tente novamente.');}
@@ -472,6 +591,9 @@
       .tb-food-choice-accordion .tb-food-editor [role="status"]{color:var(--text-muted,#aaa)}
       .tb-food-choice-accordion .tb-food-save{width:100%;min-height:44px}
       .tb-food-choice-accordion .tb-food-actions{justify-content:flex-end}
+      .tb-food-favorite{display:grid;gap:6px;padding:9px;border:1px solid var(--border);border-radius:8px}
+      .tb-food-favorite strong{font-size:14px;overflow-wrap:anywhere}
+      .tb-food-favorite small{color:var(--text-dim)}
       @media(max-width:380px){.tb-food-choice-accordion summary{gap:7px;padding-inline:9px}.tb-food-summary-value{max-width:48%;font-size:11px}}
     `;
     style.textContent+='.tb-food-allocation{display:grid;grid-template-columns:minmax(0,1fr) minmax(78px,.36fr);align-items:end;gap:8px;padding:8px;border:1px solid var(--border,#38312d);border-radius:8px;background:var(--surface,#151311)}.tb-food-allocation label{display:grid;min-width:0;gap:5px;color:var(--text-dim,#999);font-size:11px}.tb-food-allocation select,.tb-food-allocation input{width:100%;min-width:0;min-height:42px;background:var(--bg,#111);color:var(--text,#f1eee9);border:1px solid var(--border,#555);border-radius:7px;padding:7px 8px;font:inherit;font-size:15px}.tb-food-allocation .tb-food-quantity{grid-column:1;font-size:15px}.tb-food-allocation .tb-food-remove{grid-column:2;justify-self:end}.tb-food-distribution{color:var(--text-dim,#999)}.tb-food-add{margin-right:auto}.tb-food-add:disabled{opacity:.5;cursor:default}@media(max-width:380px){.tb-food-allocation{grid-template-columns:minmax(0,1fr) 82px;gap:6px;padding:7px}.tb-food-allocation select,.tb-food-allocation input{font-size:14px}}';
@@ -567,6 +689,11 @@
       values[index].portions=roundPortions(input.value);drafts.set(state.key,values);errors.delete(state.key);updateDraftUi(node,ctx,row);
     });
     document.addEventListener('click',event=>{
+      const favorite=event.target.closest?.('[data-tb-food-favorite]');
+      if(favorite){
+        if(!favorite.disabled){event.preventDefault();changeFavorite(favorite);}
+        return;
+      }
       const add=event.target.closest?.('[data-tb-food-add]');
       if(add){
         if(add.disabled)return;
@@ -599,12 +726,12 @@
       event.preventDefault();save(ctx,values).catch(error=>{errors.set(state.key,error.message);paint();notify(error.message,true);});
     });
     document.addEventListener('toggle',event=>{
-      const details=event.target.closest?.('details[data-tb-food-details]');if(!details)return;
-      const node=details.closest('[data-tb-food-row]'),key=node?.dataset.tbFoodRow;if(!key)return;
+      const details=event.target.closest?.('details[data-tb-food-details],details[data-tb-food-favorite-list]');if(!details)return;
+      const node=details.closest('[data-tb-food-row],[data-tb-food-favorites]'),key=node?.dataset.tbFoodRow||node?.dataset.tbFoodFavorites;if(!key)return;
       if(details.open)expandedRows.add(key);else expandedRows.delete(key);
     },true);
     window.addEventListener('online',()=>{if(context())refresh(true).catch(()=>{});});
-    window.addEventListener('storage',event=>{if(event.key===PREFIX+context()?.studentUid)paint();});
+    window.addEventListener('storage',event=>{const uid=context()?.studentUid;if(uid&&(event.key===PREFIX+uid||event.key===FAVORITES_PREFIX+uid))paint();});
     paint();
   }
   window.TeamBullsStudentFoodChoices=Object.freeze({version:VERSION,parse,rows,scale,foods,items,save,refresh,flush,diagnostics,

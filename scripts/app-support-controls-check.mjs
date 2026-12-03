@@ -104,13 +104,13 @@ await checkDiagnostics(false);
 assert.match(profile,/id="tb-device-notice-disable"/,'A Central do aluno deve oferecer controle por aparelho.');
 assert.match(index,/id="tb-copy-diagnostics"/,'Configurações devem expor o resumo técnico local.');
 assert.match(config,/student-home-profile-v10_10_12\.js\?v=10\.10\.45-studenthome9/);
-assert.match(updater,/support-diagnostics-v10_10_9\.js\?v=10\.10\.9-diagnostics4/);
-assert.match(sw,/support-diagnostics-v10_10_9\.js\?v=10\.10\.9-diagnostics4/);
+assert.match(updater,/support-diagnostics-v10_10_9\.js\?v=10\.10\.9-diagnostics5/);
+assert.match(sw,/support-diagnostics-v10_10_9\.js\?v=10\.10\.9-diagnostics5/);
 assert.equal(sw,sw47,'Os service workers publicados devem permanecer idênticos.');
 assert.ok(CURRENT_BUILD>0,'O build publicado deve acompanhar os arquivos atualizados.');
 assert.match(updater,new RegExp(`const CURRENT_BUILD=${CURRENT_BUILD}`));
 assert.match(sw,new RegExp(`const BUILD_REVISION=${CURRENT_BUILD}`));
-assert.match(index,/student-training-calendar-v10_10_70\.js\?v=10\.10\.70-guided-calendar8/);
+assert.match(index,/student-training-calendar-v10_10_70\.js\?v=10\.10\.70-guided-calendar9/);
 assert.match(index,/styles_v10_10_9\.css\?v=10\.10.9&theme=light14/);
 
 console.log('APROVADO — ativação, desativação remota, preferência offline pendente, retomada de conexão, reinscrição controlada e diagnóstico local sem dados pessoais.');

@@ -403,7 +403,7 @@ let VIDEO_EDIT_EXERCISE_ID=null;
 let SESSION_CREATE_ID=null;
 let SET_COUNT=0;
 let SESSION_VARIANT={itemId:'',name:''};
-let REST_INTERVAL=null, REST_REMAINING=0, REST_TOTAL=0, REST_PAUSED=false, REST_END_AT=0, REST_CLUSTER_CLOCK=null;
+let REST_INTERVAL=null, REST_REMAINING=0, REST_TOTAL=0, REST_PAUSED=false, REST_END_AT=0, REST_CLUSTER_CLOCK=null, REST_GUIDE_KEY='';
 let CAL_YEAR=null, CAL_MONTH=null;
 const MONTH_NAMES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 let CHART_MODE='weight';
@@ -1043,7 +1043,7 @@ function replaceLocalForUser(userUid,incoming){
     const pending=localStorage.getItem('teamms_migration_pending')==='1'&&localStorage.getItem('teamms_migration_owner')===userUid;
     LOCAL_DB={...LOCAL_DB,workouts:pending?mergeWorkoutLists(LOCAL_DB.workouts,safe,false):mergeWorkoutLists([],safe,false)};
     localStorage.setItem(localKeyFor(),JSON.stringify(LOCAL_DB));
-    localStorage.setItem('teamms_local_initialized_'+userUid,'1');
+    localStorage.setItem('teamms_local_initialized_'+userUid,'1');window.TeamBullsStudentOfflineHealth?.refreshReadyStatus?.();
     return true;
   }catch(e){console.warn('replaceLocalForUser error:',e);return false;}
 }
@@ -2159,7 +2159,7 @@ async function fetchCloudSessions(userId){
     try{result={snapshot:await withTimeout(query.get({source:'cache'}),4500,'histórico de séries em cache'),source:'cache',serverError};}
     catch(cacheError){throw serverError;}
   }
-  const remote=[];for(const d of result.snapshot.docs){const session=sanitizeHistorySession(d.data(),d.id);if(session)remote.push(session);}
+  const remote=[];for(const d of result.snapshot.docs){const session=sanitizeHistorySession(d.data(),d.id);if(session){if(d.metadata?.hasPendingWrites!==true){session.syncConfirmed=true;session.pendingSync=false;}remote.push(session);}}
   const sessions=filterDeletedSessions(mergeHistorySessions(pendingSessionHistory(userId),mergeHistorySessions(remote,loadSessionArchive(userId))),userId);
   if(remote.length||result.source==='server')saveSessionArchive(userId,sessions);
   return{sessions,remoteSessionCount:remote.length,recoveredSessionCount:Math.max(0,sessions.length-remote.length),source:result.source};
@@ -4552,9 +4552,10 @@ async function viewQuestionnaire(qid,fromTrainer){
 ══════════════════════════════════════════════════ */
 function sessionSyncBadge(session){
   const pending=session?.pendingSync===true,failure=pending?window.TeamBullsSessionPerformance?.failureFor?.(session.id):'';
-  const label=pending?(failure?'Falha na sincronização':'Aguardando sincronização'):'Salvo';
+  const confirmed=session?.syncConfirmed===true||session?.pendingSync===false;
+  const label=pending?(failure?'Salvo no aparelho · falha ao enviar':'Salvo no aparelho · aguardando envio'):confirmed?'Sincronizado':'Salvo no aparelho';
   const color=pending?(failure?'var(--danger,#ff6b6b)':'var(--warn)'):'var(--ok,#43d17a)';
-  const title=failure?'Registro preservado no aparelho. Tente sincronizar novamente pela Central de Sincronização.':pending?'Registro preservado no aparelho e aguardando sincronização.':'Registro salvo.';
+  const title=failure?'Registro preservado no aparelho. Tente sincronizar novamente pela Central de Sincronização.':pending?'Registro preservado no aparelho e aguardando sincronização.':confirmed?'Registro confirmado na conta.':'Registro disponível neste aparelho.';
   return '<span class="session-week-badge" style="color:'+color+'" aria-label="'+label+'" title="'+title+'">'+label+'</span>';
 }
 function buildSessions(e,elId,readonly,homeWid,ws){
@@ -4822,7 +4823,7 @@ function closeModal(id){
   if(id==='modal-training-recommendations')TRAINING_RECOMMENDATIONS_CONTEXT=null;
   const modal=document.getElementById(id);if(!modal)return;
   if(id==='modal-catalog-video'){const body=document.getElementById('catalog-video-body');if(body)body.innerHTML='';}
-  if(id==='modal-session')resetRestTimer();
+  if(id==='modal-session'&&!REST_GUIDE_KEY)resetRestTimer();
   if(id==='modal-compare-photos'){PHOTO_COMPARE_REQUEST++;document.getElementById('compare-result').style.display='none';for(const name of ['compare-img-a','compare-img-b'])document.getElementById(name)?.removeAttribute('src');}
   if(id==='modal-photo-view'){PHOTO_VIEW_REQUEST++;CUR_PHOTO_ID=null;const img=document.getElementById('photo-view-img');if(img)img.removeAttribute('src');}
   modal.classList.remove('open');
@@ -5369,8 +5370,30 @@ function openLogSessionModal(variant){
   populateSessionEditorForWeek(SESSION_EDITOR_WEEK);
   const exercise=sessionExerciseForSave(SESSION_WID,SESSION_EID);populateVariantSelect(exercise,'input-session-variant','session-variant-group',variant?.itemId,variant?.name);
   renderOptionalTechniqueMode(exercise);
-  resetRestTimer();
+  if(!REST_GUIDE_KEY)resetRestTimer();
   openModal('modal-session');
+}
+function fillLastSessionWeights(){
+  const exercise=sessionExerciseForSave(SESSION_WID,SESSION_EID);
+  if(!exercise)return;
+  const chosen=selectedVariantData(exercise,'input-session-variant');
+  const variantId=String(chosen.performedExerciseItemId||''),name=normalizedName(chosen.performedExerciseName||exercise.name);
+  const history=getSharedSessions(exercise).filter(session=>{
+    const id=String(session.performedExerciseItemId||session.variantId||'');
+    if(variantId&&id)return variantId===id;
+    const previous=session.performedExerciseName||session.variantName||session.exerciseName;
+    return previous&&normalizedName(previous)===name&&(!id||!!variantId);
+  });
+  const last=history.reverse().find(session=>session.sets?.some(set=>set.weight!=null&&Number.isFinite(Number(set.weight))));
+  if(!last){showToast('Ainda não há carga registrada para esta variação.');return;}
+  let filled=0;
+  document.querySelectorAll('#sets-editor .performed-set-row').forEach((row,index)=>{
+    const input=row.querySelector('[data-f="w"]'),weight=last.sets[index]?.weight;
+    if(input&&input.value===''&&weight!=null&&weight!==''&&Number.isFinite(Number(weight))){
+      input.value=String(weight);input.dispatchEvent(new Event('input',{bubbles:true}));filled++;
+    }
+  });
+  showToast(filled?'Cargas recuperadas do registro de '+fmt(last.date)+'.':'Os campos correspondentes já estão preenchidos.');
 }
 function renderSessionPrescriptionSummary(exercise,week,elId){
   const el=document.getElementById(elId);if(!el)return;
@@ -5428,9 +5451,9 @@ function removeSet(btn){
 /* ══════════════════════════════════════════════════
    REST TIMER (dentro do modal Registrar Sessão)
 ══════════════════════════════════════════════════ */
-function startRestTimer(seconds,clusterClock=null){
+function startRestTimer(seconds,clusterClock=null,guideKey=''){
   resetRestTimer();
-  REST_CLUSTER_CLOCK=clusterClock;
+  REST_GUIDE_KEY=guideKey;REST_CLUSTER_CLOCK=clusterClock;
   if(clusterClock)clusterClock.hidden=false;
   REST_TOTAL=seconds;REST_REMAINING=seconds;REST_PAUSED=false;REST_END_AT=Date.now()+seconds*1000;
   window.TeamBullsCardioAlert?.prime();
@@ -5444,7 +5467,7 @@ function startRestTimer(seconds,clusterClock=null){
 function restTick(){
   // Auto-limpa se o modal foi fechado (backdrop, ESC ou salvar) sem passar por resetRestTimer
   const modal=document.getElementById('modal-session');
-  if(!modal||!modal.classList.contains('open')||(REST_CLUSTER_CLOCK&&!REST_CLUSTER_CLOCK.isConnected)){resetRestTimer();return;}
+  if((REST_GUIDE_KEY?window.TeamBullsWorkoutCompletion?.guidedRestKey?.()!==REST_GUIDE_KEY:!modal?.classList.contains('open'))||(REST_CLUSTER_CLOCK&&!REST_CLUSTER_CLOCK.isConnected)){resetRestTimer();return;}
   REST_REMAINING=Math.max(0,Math.ceil((REST_END_AT-Date.now())/1000));
   if(REST_REMAINING<=0){
     REST_REMAINING=0;renderRestTick();
@@ -5459,6 +5482,7 @@ function restTick(){
 function renderRestTick(){
   const m=Math.floor(REST_REMAINING/60),s=REST_REMAINING%60;
   const clock=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+  if(REST_GUIDE_KEY)window.TeamBullsWorkoutCompletion?.displayRest?.(clock,REST_GUIDE_KEY,REST_REMAINING);
   document.getElementById('rest-timer-display').textContent=clock;
   if(REST_CLUSTER_CLOCK){
     REST_CLUSTER_CLOCK.querySelector('output').textContent=clock;
@@ -5486,6 +5510,7 @@ function toggleRestTimer(){
 }
 function resetRestTimer(){
   clearInterval(REST_INTERVAL);REST_INTERVAL=null;
+  if(REST_GUIDE_KEY){REST_GUIDE_KEY='';window.TeamBullsWorkoutCompletion?.displayRest?.('', '', 0);}
   if(REST_CLUSTER_CLOCK)REST_CLUSTER_CLOCK.hidden=true;
   REST_CLUSTER_CLOCK=null;
   REST_REMAINING=0;REST_TOTAL=0;REST_PAUSED=false;REST_END_AT=0;
@@ -7042,6 +7067,7 @@ async function initApp(){
     const firebaseReady=await withTimeout(ensureFirebaseCore(),offline?1800:6500,offline?'recuperar sessão local':'Firebase').catch(()=>false);
     const firebaseUnavailable=!firebaseReady||typeof firebase==='undefined';
     if(firebaseUnavailable){
+      if(!offline)window.TeamBullsStudentOfflineHealth?.recordFailure?.('startup');
       MODE='local';ACCESS_MODE='local-guest';LOCAL_OWNER_UID='';LOCAL_DB={workouts:[]};
       bootToAuth(offline?'Sem conexão. Entre com uma conta já validada neste aparelho.':'Sem acesso ao servidor. Use sua conta offline já validada, o modo local ou tente novamente.');return;
     }
@@ -7055,6 +7081,7 @@ async function initApp(){
     }
     else bootToAuth('Firebase não configurado. O modo local continua disponível.');
   }catch(error){
+    window.TeamBullsStudentOfflineHealth?.recordFailure?.('startup');
     console.error('Falha na inicialização:',error);
     bootToAuth('O aplicativo encontrou uma falha ao iniciar. Tente corrigir a atualização; seus dados locais foram preservados.');
     window.TeamBullsRecovery?.reveal?.('Falha durante a inicialização. Use “Corrigir atualização” para remover apenas o cache antigo.');
@@ -7123,7 +7150,7 @@ function cacheOwnDietDocument(targetUid,documentData){
     ensureLocalOwner(targetUid);
     LOCAL_DB={...LOCAL_DB,mealPlan:normalizeDietDocument(documentData)};
     storageSet(localKeyFor(),JSON.stringify(LOCAL_DB));
-    storageSet('teamms_local_initialized_'+targetUid,'1');
+    storageSet('teamms_local_initialized_'+targetUid,'1');window.TeamBullsStudentOfflineHealth?.refreshReadyStatus?.();
   }catch(error){console.warn('cacheOwnDietDocument',error);}
 }
 async function loadDietDocument(targetUid=null){

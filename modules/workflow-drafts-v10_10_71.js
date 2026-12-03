@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts1',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts2',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -51,9 +51,22 @@
     if(revision!==state.revision||!same(state.scope,scope(state.id)))return false;
     const result=await store().put(state.scope,{fields:snapshot,files,route:{...state.scope.route,...(state.id==='modal-trainer-payment'?{payment:window.TeamBullsTrainerHub?.paymentDraftContext?.()}:{} )},shape:{sets:state.modal.querySelectorAll('.performed-set-row').length,prescription:state.modal.querySelectorAll('.plan-set-row').length},mediaRequired:incomplete});
     if(revision!==state.revision||!same(state.scope,scope(state.id)))return false;
-    state.dirty=false;status(state,result.ok?(incomplete||!result.media?'Texto guardado no aparelho. Se reabrir, selecione novamente as fotos que não foram recuperadas.':'Rascunho guardado neste aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})):'Não foi possível guardar o rascunho neste aparelho.',!result.ok);return result.ok;
+    if(result.ok)clearQuick(state);state.dirty=!result.ok;status(state,result.ok?(incomplete||!result.media?'Texto guardado no aparelho. Se reabrir, selecione novamente as fotos que não foram recuperadas.':'Rascunho guardado neste aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})):'Não foi possível guardar o rascunho neste aparelho.',!result.ok);return result.ok;
   }
-  function schedule(state){if(state.restoring)return;state.dirty=true;status(state,'Guardando rascunho…');clearTimeout(state.timer);state.timer=setTimeout(()=>void save(state),300);}
+  function quickKey(scope){return 'team_bulls_set_draft_'+JSON.stringify([scope.owner,scope.subject,scope.id]);}
+  function clearQuick(state){if(state.id==='modal-session')try{localStorage.removeItem(quickKey(state.scope));}catch{}}
+  function keepQuick(state){
+    if(state.id!=='modal-session'||state.restoring||!same(state.scope,scope(state.id)))return;
+    try{localStorage.setItem(quickKey(state.scope),JSON.stringify({updatedAt:Date.now(),fields:fields(state.modal),shape:{sets:state.modal.querySelectorAll('.performed-set-row').length}}));}catch{}
+  }
+  function latestDraft(state,record){
+    if(state.id!=='modal-session')return record;
+    try{const quick=JSON.parse(localStorage.getItem(quickKey(state.scope)));
+      if(quick&&Array.isArray(quick.fields)&&quick.updatedAt>(record?.updatedAt||0)&&Date.now()-quick.updatedAt<90*86400000)return quick;
+    }catch{}
+    return record;
+  }
+  function schedule(state){if(state.restoring)return;state.revision++;keepQuick(state);state.dirty=true;status(state,'Guardando rascunho…');clearTimeout(state.timer);state.timer=setTimeout(()=>void save(state),300);}
   async function restore(state,record){
     if(!same(state.scope,scope(state.id))||!state.modal.classList.contains('open'))return false;state.restoring=true;let skipped=0;
     try{
@@ -73,14 +86,14 @@
     const state={id,modal,scope:context,revision:0,dirty:false,restoring:false};states.set(id,state);
     const bar=document.createElement('section');bar.dataset.workflowDraftBar='1';bar.className='tb-workflow-draft';bar.innerHTML='<span data-draft-status role="status">Rascunho automático neste aparelho</span><button type="button" data-draft-recover hidden>RECUPERAR</button><button type="button" data-draft-discard hidden>DESCARTAR</button>';state.bar=bar;
     (modal.querySelector('.modal-title')||modal.querySelector('.modal-sheet')?.firstElementChild)?.insertAdjacentElement('afterend',bar);
-    const record=await store()?.get(context);if(!same(context,scope(id))||states.get(id)!==state)return;
+    const record=latestDraft(state,await store()?.get(context));if(!same(context,scope(id))||states.get(id)!==state)return;
     if(!record)return;
-    if(model()?.stable(record.fields)===model()?.stable(fields(modal))&&!record.files?.length){await store().remove(context);return;}
+    if(model()?.stable(record.fields)===model()?.stable(fields(modal))&&!record.files?.length){clearQuick(state);await store().remove(context);return;}
     status(state,'Há um rascunho de '+new Date(record.updatedAt).toLocaleString('pt-BR')+'. Confira antes de recuperar.');
     const recover=bar.querySelector('[data-draft-recover]'),discard=bar.querySelector('[data-draft-discard]');recover.hidden=discard.hidden=false;
-    recover.onclick=()=>void restore(state,record);discard.onclick=async()=>{if(!same(context,scope(id))||!confirm('Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;await store().remove(context);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
+    recover.onclick=()=>void restore(state,record);discard.onclick=async()=>{if(!same(context,scope(id))||!confirm('Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;clearQuick(state);await store().remove(context);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
   }
-  async function confirmed(id){const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;clearTimeout(state.timer);state.revision++;state.dirty=false;await store().remove(state.scope);}
+  async function confirmed(id){const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;clearTimeout(state.timer);state.revision++;state.dirty=false;clearQuick(state);await store().remove(state.scope);}
   function install(){
     if(typeof openModal==='function'&&!openModal.__tbWorkflowDrafts){const base=openModal;openModal=function(id){const result=base.apply(this,arguments);if(ids.has(id))setTimeout(()=>void attach(id),0);return result;};openModal.__tbWorkflowDrafts=true;}
     if(typeof closeModal==='function'&&!closeModal.__tbWorkflowDrafts){const base=closeModal;closeModal=function(id){const state=states.get(id);if(state?.dirty)void save(state);return base.apply(this,arguments);};closeModal.__tbWorkflowDrafts=true;}

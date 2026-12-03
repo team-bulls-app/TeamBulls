@@ -570,7 +570,7 @@
       ?'Faça o próximo exercício disponível e volte aos aparelhos ocupados logo depois. Confirma a mudança de ordem?'
       :'Este exercício ficará para o fim do treino. Se houver desconforto, confira as substituições e siga a orientação do treinador antes de tentar novamente.';
     showConfirm(occupied?'Aparelho ocupado':'Adiar exercício',message,()=>
-      saveGuide(guide.uid,guide,{...guide,exerciseId:ids[0],order:ids,occupied:[...waiting]}));
+      saveGuide(guide.uid,guide,{...guide,exerciseId:ids[0],order:ids,occupied:[...waiting],waitingIds:[...new Set([...(guide.waitingIds||[]),exerciseId])],deferred:occupied?guide.deferred.filter(id=>id!==exerciseId):[...new Set([...guide.deferred,exerciseId])]}));
     return true;
   }
   function guidedVariant(exercise,guide){
@@ -645,6 +645,32 @@
   function guideButton(label,action,primary=false){
     return `<button class="${primary?'btn-primary':'btn-ghost'}" type="button" onclick="TeamBullsWorkoutCompletion.${action}">${label}</button>`;
   }
+  function guidedRestKey(guide=snapshots.get(ownerUid())?.guide){
+    return guide?.status==='active'&&guide.uid===ownerUid()?JSON.stringify([guide.uid,guide.id,guide.exerciseId]):'';
+  }
+  function startGuidedRest(seconds){
+    const key=guidedRestKey();
+    if(!key||![60,90,120,150,180].includes(seconds))return;
+    startRestTimer(seconds,null,key);
+  }
+  function guidedRestPanel(){
+    const durations=[60,90,120,150,180];
+    return '<details class="student-guided-options"><summary>Descanso entre séries</summary><div class="student-guided-actions guided-rest-presets">'+
+      durations.map(s=>guideButton(Math.floor(s/60)+':'+String(s%60).padStart(2,'0'),'startGuidedRest('+s+')')).join('')+
+      '</div><div class="student-guided-actions"><output data-guide-clock aria-label="Tempo restante"></output><button type="button" class="btn-ghost" data-guide-stop hidden onclick="resetRestTimer()">Encerrar intervalo</button></div></details>';
+  }
+  function displayRest(clock,owner,remaining){
+    for(const node of document.querySelectorAll('[data-guide-clock]')){
+      node.textContent=owner?(remaining?clock:'Intervalo concluído'):'';
+      const stop=node.parentElement.querySelector('[data-guide-stop]');if(stop)stop.hidden=!owner||!remaining;
+    }
+  }
+  function guideQueueText(context){
+    const next=context.queue[1],pending=new Set([...(context.guide.occupied||[]),...(context.guide.deferred||[]),...(context.guide.waitingIds||[])]);
+    const waiting=context.queue.filter(item=>pending.has(String(item.id))).map(item=>escapeHtml(item.name));
+    return (next?'<p class="student-guided-context">A seguir · '+escapeHtml(next.name)+'</p>':'')+
+      (waiting.length?'<p class="student-guided-context">Aguardando · '+waiting.join(', ')+'</p>':'');
+  }
   function guidedPanel(guide){
     const context=guideContext(guide);
     if(!canUseGuide(guide))return '';
@@ -670,6 +696,7 @@
         ${video?`<div class="student-guided-video"><span>Vídeo de execução</span><iframe title="Vídeo de execução de ${escapeHtml(name)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/${escapeHtml(video)}?rel=0" allow="encrypted-media; picture-in-picture" allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation"></iframe><a href="https://www.youtube.com/watch?v=${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube</a></div>`:''}
         ${alternatives.length?`<label class="student-guided-substitution"><span>Substituir exercício</span><select class="form-input" onchange="TeamBullsWorkoutCompletion.selectGuidedVariant(this)"><option value="">${escapeHtml(exercise.name)} (prescrito)</option>${alternatives.map(item=>`<option value="${escapeHtml(item.id)}"${variant?.id===item.id?' selected':''}>${escapeHtml(item.name)}</option>`).join('')}</select></label>`:''}
         <div class="student-guided-actions student-guided-primary">${guideButton('Registrar séries','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Seguir','finishExercise()')}</div>
+        ${guidedRestPanel()}${guideQueueText(context)}
         ${remaining.length>1?`<details class="student-guided-options"><summary>Pular exercício</summary><div class="student-guided-actions">${guideButton('Aparelho ocupado','postponeExercise(true)')}${guideButton('Desconforto ou outro problema','postponeExercise(false)')}</div></details>`:''}</div>`;
     }
     return `<div class="student-guided-card"><div class="student-guided-heading"><div><p class="student-guided-state">${paused?'Treino pausado':'Treino em andamento'}</p><strong>${escapeHtml(day.name)}</strong></div><span>Semana ${guide.week}</span></div>
@@ -679,6 +706,8 @@
   const style=document.createElement('style');style.textContent=`
     .student-guided-card{border:1px solid var(--border-l);border-left:3px solid var(--accent);background:var(--surface);padding:12px;margin:12px 0}
     .student-guided-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+    .student-guided-card .student-guided-actions.guided-rest-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+    .student-guided-card [data-guide-clock]{align-self:center;font:700 1.3rem/1.2 monospace;font-variant-numeric:tabular-nums}
     .student-guided-actions button{flex:1 1 155px;margin:0;min-height:44px}
     #student-workout-completion .student-workout-start{display:grid;gap:8px;min-width:0;padding-top:12px;margin-top:12px;border-top:1px solid var(--border-l)}
     #student-workout-completion .student-workout-start>button{min-height:44px;margin:0}
@@ -746,15 +775,14 @@
       monthCache.set(key,events);renderCalendar();return;
     }
     try{
-      const [mealDocs,freeDocs,completionDocs,workoutDocs,mealPlan]=await Promise.all([
+      const [mealDocs,freeDocs,completionDocs,workoutDocs,dietDocument]=await Promise.all([
         queryMonth('mealCompletions','studentUid',uid,start,end,'refeições do calendário'),
         queryMonth('freeMealLogs','userId',uid,start,end,'refeições livres do calendário'),
         queryMonth('workoutCompletions','studentUid',uid,start,end,'treinos concluídos do calendário','completedDate'),
         queryMonth('sessions','userId',uid,start,end,'sessões do calendário'),
-        cloudGet(db.collection('mealPlans').doc(uid),'plano alimentar do calendário').catch(()=>null)
+        loadDietDocument(uid).catch(()=>null)
       ]);
       if(seq!==calendarLoadSeq||uid!==calendarUid()||year!==CAL_YEAR||month!==CAL_MONTH)return;
-      const dietDocument=mealPlan?.exists?normalizeDietDocument(mealPlan.data()):null;
       addDietCalendarEvents(events,dietDocument,start,end);
       const mealNames=mealNameMap(dietDocument);
       for(const doc of mealDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||item.recordType==='food_choice')continue;pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:mealNames.get(String(item.mealId||''))||'Refeição'});}
@@ -773,7 +801,11 @@
     const cells=[...grid.querySelectorAll('.cal-cell:not(.empty)')];cells.forEach(cell=>{
       const day=Number(cell.querySelector('.cal-daynum')?.textContent),date=String(CAL_YEAR)+'-'+String(CAL_MONTH+1).padStart(2,'0')+'-'+String(day).padStart(2,'0'),events=data[date]||[];cell.dataset.calendarDate=date;cell.classList.toggle('trained',events.some(item=>item.kind==='training'||item.kind==='completion'));cell.classList.toggle('has-food',events.some(item=>item.kind==='food'));
       cell.querySelector('.cal-dot')?.remove();let dots=cell.querySelector('.cal-event-dots');if(!dots){dots=document.createElement('span');dots.className='cal-event-dots';cell.appendChild(dots);}const types=[];if(events.some(item=>item.kind==='training'))types.push('training');if(events.some(item=>item.kind==='completion'))types.push('completion');if(events.some(item=>item.kind==='food'))types.push('food');dots.innerHTML=types.map(type=>`<i class="${type==='food'?'food':type==='completion'?'completion':''}" aria-label="${type==='food'?'Alimentação':type==='completion'?'Treino concluído':'Treino'}"></i>`).join('');
-      cell.onclick=events.length?()=>openCalDay(date):null;
+      if(events.length){
+        cell.tabIndex=0;cell.setAttribute('role','button');cell.setAttribute('aria-label','Ver detalhes de '+fmt(date));
+        cell.style.cursor='pointer';cell.onclick=()=>openCalDay(date);
+        cell.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openCalDay(date);}};
+      }
     });
     const dates=Object.entries(data),training=dates.filter(([,items])=>items.some(item=>item.kind==='training'||item.kind==='completion')).length,food=dates.filter(([,items])=>items.some(item=>item.kind==='food')).length,summary=document.getElementById('cal-summary');
     if(summary)summary.textContent=training||food?[`${training} ${training===1?'dia com treino':'dias com treino'}`,`${food} ${food===1?'dia com alimentação':'dias com alimentação'}`].filter((_,index)=>index===0?training>0:food>0).join(' · '):'Nenhum registro de treino ou alimentação neste mês';
@@ -784,7 +816,7 @@
   openCalDay=function(date){
     const entries=(getCalendarMonthData(CAL_YEAR,CAL_MONTH)[date]||[]),body=document.getElementById('cal-day-modal-body');document.getElementById('cal-day-modal-title').textContent=fmt(date);
     body.innerHTML=entries.map(entry=>{
-      if(entry.kind==='food')return`<div class="cal-day-entry food-event"><div class="cal-day-entry-top"><span class="cal-day-entry-ex">🍽 ${escapeHtml(entry.label||'Alimentação')}</span></div><div class="cal-day-entry-meta">${escapeHtml(entry.detail||'Registro de alimentação')}</div></div>`;
+      if(entry.kind==='food'||entry.kind==='diet-status')return`<div class="cal-day-entry${entry.kind==='food'?' food-event':''}"><div class="cal-day-entry-top"><span class="cal-day-entry-ex">🍽 ${escapeHtml(entry.label||'Alimentação')}</span></div><div class="cal-day-entry-meta">${escapeHtml(entry.detail||'Registro de alimentação')}</div>${entry.reason?`<div class="cal-day-entry-meta">${escapeHtml(entry.reason)}</div>`:''}</div>`;
       if(entry.kind==='completion')return`<div class="cal-day-entry completion-event"><div class="cal-day-entry-top"><span class="cal-day-entry-ex">✓ ${escapeHtml(entry.label||'Treino concluído')}</span></div><div class="cal-day-entry-meta">${escapeHtml(entry.detail||'Confirmação do aluno')}</div></div>`;
       const volume=(entry.sets||[]).reduce((sum,set)=>sum+(Number(set.weight)||0)*(Number(set.reps)||0),0),setCount=(entry.sets||[]).length;
       return`<button class="cal-day-entry cal-day-entry-link" style="--wcard-color:${escapeHtml(entry.workoutColor||'var(--accent)')}" onclick="openExerciseFromCalendar(${jsArg(entry.workoutId)},${jsArg(entry.exerciseId)},${jsArg(entry.dayName)},${jsArg(date)})"><div class="cal-day-entry-top"><span class="cal-day-entry-ex">${escapeHtml(entry.exerciseName)}</span><span class="cal-day-entry-w">${escapeHtml(entry.workoutName)}</span></div><div class="cal-day-entry-meta">${setCount} séries · Vol: ${volume.toLocaleString('pt-BR')} kg · abrir exercício ›</div></button>`;
@@ -818,13 +850,32 @@
   function dietForDate(dietDocument,date){
     const plans=dietDocument?.plans||[],plan=plans.find(item=>item?.isActive===true)||plans[0];
     if(!plan||plan.startDate&&date<plan.startDate)return null;
-    if(!plan.variants?.length)return {name:plan.name,meals:plan.meals||[]};
-    return dietVariantForDate(plan,date);
+    const variants=plan.variants||[];
+    const uniqueReason='Esta é a única divisão do protocolo e vale para todos os dias.';
+    if(!variants.length)return{variant:{name:plan.name,meals:plan.meals||[]},reason:uniqueReason};
+    const days=['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
+    const weekday=new Date(date+'T12:00:00').getDay(),name=days[weekday];
+    const hasDay=(values=[])=>values.some(day=>Number(day)===weekday);
+    const variant=dietVariantForDate(plan,date);
+    if(!variant){
+      const conflicting=variants.filter(item=>hasDay(item.weekdays)||hasDay(item.restWeekdays));
+      const reason=conflicting.length>1
+        ?'Há mais de uma divisão programada para '+name+'. Confirme com o treinador qual seguir.'
+        :'O treinador não definiu uma divisão fixa para '+name+'.';
+      return{variant:null,reason};
+    }
+    if(hasDay(variant.restWeekdays))return{variant,reason:'O treinador programou esta divisão para o descanso de '+name+'.'};
+    if(hasDay(variant.weekdays))return{variant,reason:'O treinador programou esta divisão para '+name+'.'};
+    return{variant,reason:uniqueReason};
   }
   function addDietCalendarEvents(events,dietDocument,start,end){
     for(let date=start;date<=end;date=addDaysIso(date,1)){
-      const diet=dietForDate(dietDocument,date);
-      if(diet?.meals?.length)pushUniqueEvent(events,date,{kind:'food',label:'Dieta programada',detail:diet.name});
+      const decision=dietForDate(dietDocument,date);
+      if(!decision)continue;
+      const {variant,reason}=decision;
+      if(variant?.meals?.length)pushUniqueEvent(events,date,{kind:'food',label:'Dieta programada',detail:variant.name,reason});
+      else if(variant)pushUniqueEvent(events,date,{kind:'diet-status',label:'Dieta sem refeições',detail:variant.name,reason});
+      else pushUniqueEvent(events,date,{kind:'diet-status',label:'Dieta sem programação',detail:reason});
     }
   }
   function refreshHomeSummary(){
@@ -947,7 +998,7 @@
     retry:async id=>{const owner=ownerUid(),data=readLocal(owner);if(!owner||!(data.states[id]||data.completions[id]))return false;return syncPending(owner);},
     currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,
     startGuidedWorkout,startGuidedFromHome,resumeGuided,pauseGuided,cancelGuided,finishGuided,
-    registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState
+    guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState
   });
   if(document.getElementById('screen-day')?.classList.contains('active'))renderStudentDay();
   if(document.getElementById('screen-home')?.classList.contains('active'))refreshHomeSummary();
