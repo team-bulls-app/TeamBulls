@@ -58,8 +58,8 @@ const weekLayoutRef='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.
 assert(usability.includes(weekLayoutRef)&&updater.includes(weekLayoutRef)&&sw.includes(weekLayoutRef),'Layout semanal deve usar a mesma revisão no loader, atualizador e cache.');
 const guidedCalendarRef='./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar9';
 assert(index.includes(guidedCalendarRef.slice(2))&&sw.includes(guidedCalendarRef)&&updater.includes(guidedCalendarRef),'Treino guiado precisa chegar no HTML, no cache e na atualização.');
-const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability13';
-assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability13'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
+const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability14';
+assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability14'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
 assert(usability.includes('trainer-update-organizer-v10_10_41.js?v=10.10.41-updateorganizer4')&&usability.includes("const EXPECTED_VERSION='10.10.41-updateorganizer4'"),'A agenda precisa exigir a revisão que protege a conclusão de protocolos antigos.');
 
 assert(config.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4'),'Loader ainda pede conversor HEIC antigo.');
@@ -68,8 +68,8 @@ assert(sw.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4')&&sw.i
 assert(heic.includes("const VERSION='10.10.12-heic4'")&&heic.includes('heicworker4'),'Conversor HEIC canônico não corresponde às referências publicadas.');
 assert(sw.includes("'/modules/heic-report-conversion-v10_10_12.js'")&&sw.includes("'/modules/heic-libheif-worker-v10_10_12.js'"),'HEIC precisa permanecer network-first.');
 
-assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite16')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite16'"),'Bootstrap ainda espera suíte de inteligência antiga.');
-assert(intelligence.includes("const VERSION='10.10.58-intelsuite16'"),'Suíte de inteligência canônica não está na revisão esperada.');
+assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite17')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite17'"),'Bootstrap ainda espera suíte de inteligência antiga.');
+assert(intelligence.includes("const VERSION='10.10.58-intelsuite17'"),'Suíte de inteligência canônica não está na revisão esperada.');
 const scheduleRef='./modules/report-schedule-consistency-v10_10_11.js?v=10.10.11-reportschedule2';
 const monthlyRef='./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly3';
 assert(config.includes(scheduleRef)&&sw.includes(scheduleRef)&&updater.includes(scheduleRef),'A camada de calendário deve usar a mesma revisão no loader, cache e atualização.');
