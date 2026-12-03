@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsSupportDiagnostics)return;
-  const VERSION='10.10.9-diagnostics4';
+  const VERSION='10.10.9-diagnostics5';
   const cleanScreen=value=>/^[a-z0-9_-]{1,60}$/i.test(String(value||''))?String(value):'indisponível';
   const count=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(10000,Math.trunc(Number(value)))):0;
   const time=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(8640000000000000,Math.trunc(Number(value)))):0;
@@ -47,6 +47,7 @@
     const serviceWorker=!('serviceWorker'in navigator)?'indisponível':navigator.serviceWorker.controller?'controlando o app':'ainda não controla o app';
     let firebaseSdk='não carregado';try{if(typeof firebase!=='undefined')firebaseSdk=String(firebase.SDK_VERSION||'versão desconhecida').slice(0,30);}catch(error){}
     const stats=syncStats(),session=stats.sessions,runtime=stats.runtime;
+    const measurements=window.TeamBullsStudentOfflineHealth?.metricLines()||[];
     const lastSessionAttempt=session?.lastAttemptAt?new Date(session.lastAttemptAt).toISOString():'não registrada';
     return[
       'Team Bulls — resumo técnico',
@@ -71,6 +72,7 @@
       `Conclusões de treino: ${queueLabel(stats.workouts)}`,
       `Refeições livres pendentes: ${stats.freeMeals.available?count(stats.freeMeals.pending):'indisponível'}`,
       `Módulos do app: ${runtime.available?`${count(runtime.loaded)}/${count(runtime.total)} carregados · ${count(runtime.failed)} falhas`:'indisponível'}`,
+      ...(measurements.length?['Desempenho neste aparelho:',...measurements]:[]),
       `Dispositivo: ${device}`,
       `Gerado em: ${new Date().toISOString()}`
     ].join('\n');

@@ -99,10 +99,16 @@ try{
   assert.equal(await enter('0.5'),false);
   await evaluate("mixedRow().querySelector('[data-tb-food-save]').click()");
   assert.match(await evaluate("document.getElementById('diet-meals-list').textContent"),/carboidrato · coberta pelos alimentos diversos.*proteína · restam 0,75/);
+  await evaluate("document.querySelector('[data-tb-food-favorite=add]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-tb-food-favorite=apply]').length"),1);
   const previous=await evaluate('performance.timeOrigin');await command('Page.reload');await ready(previous);
   assert.match(await evaluate("mixedRow().querySelector('summary').textContent"),/125 ml/);
   await evaluate("mixedRow().querySelector('summary').click();mixedRow().querySelector('[data-tb-food-clear]').click()");
   assert.doesNotMatch(await evaluate("document.getElementById('diet-meals-list').textContent"),/coberta pelos alimentos diversos|restam 0,75/);
+  await evaluate("document.querySelector('[data-tb-food-favorite=apply]').click()");
+  assert.match(await evaluate("mixedRow().querySelector('summary').textContent"),/125 ml/);
+  await evaluate("document.querySelector('[data-tb-food-favorite=remove]').click()");
+  assert.equal(await evaluate("document.querySelectorAll('[data-tb-food-favorite=apply]').length"),0);
   assert.deepEqual(await evaluate('errors'),[]);
   console.log('PASS Chrome mobile: missing macro disabled, 125 ml auto-fit, excess blocked, balance reduced, reload restored and removal reapplied the original portions.');
 } finally{

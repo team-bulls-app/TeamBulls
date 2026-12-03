@@ -10,7 +10,7 @@ addEventListener('error',e=>errors.push(e.error?.stack||e.message));addEventList
 let CURRENT_USER={uid:'student-test',role:'student'},MODE='cloud',LOCAL_OWNER_UID='',VIEW_STUDENT=null,VIEW_STUDENT_WORKOUT=null;
 let SESSION_WID='w',SESSION_EID='e',EDIT_SESSION_WID='w',EDIT_SESSION_EID='e',EDIT_SESSION_ID='old',SET_COUNT=0,EDIT_SET_COUNT=0;
 let SESSION_EDITOR_WEEK=1,LAST_SESSION_WEEK=1;
-let REST_INTERVAL=null,REST_REMAINING=0,REST_TOTAL=0,REST_PAUSED=false,REST_END_AT=0,REST_CLUSTER_CLOCK=null;
+let REST_INTERVAL=null,REST_REMAINING=0,REST_TOTAL=0,REST_PAUSED=false,REST_END_AT=0,REST_CLUSTER_CLOCK=null,REST_GUIDE_KEY='';
 const TECHNIQUE_CATALOG={items:[{id:'it',name:'Isometria tradicional'},{id:'is',name:'Isometria de sustentação'},{id:'custom',name:'Isometria na parede'}]};
 window.exercise={id:'e',name:'Cadeira flexora',weeks:{1:['it'],2:[]},sets:[{targetMin:120,targetMax:240,ger:3,unit:'seconds'}]};
 const sessionExerciseForSave=()=>exercise,getE=()=>exercise,exerciseTechniqueIds=(ex,w=1)=>ex.weeks[w]||[],inferExerciseTechniqueWeek=()=>Number(document.getElementById('input-session-week').value)||1;

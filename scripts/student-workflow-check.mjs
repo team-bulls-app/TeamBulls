@@ -70,6 +70,20 @@ await assert.rejects(report.window.testReportCommit(),error=>error.definite===fa
 report.fetch=async()=>({ok:true,json:async()=>({writeResults:[{}],commitTime:'2026-11-01T10:30:00Z'})});
 await report.window.testReportCommit();
 
+// Never reuse a load from another variation or overwrite a value typed in the current set.
+{
+  const inputs=[{value:'',dispatchEvent(){}},{value:'12',dispatchEvent(){}}];
+  const rows=inputs.map(input=>({querySelector:()=>input}));
+  const exercise={name:'Supino'};
+  const ctx=vm.createContext({SESSION_WID:'w',SESSION_EID:'e',sessionExerciseForSave:()=>exercise,
+    normalizedName:s=>s.toLowerCase(),selectedVariantData:()=>({performedExerciseItemId:'bar',performedExerciseName:'Supino com barra'}),
+    getSharedSessions:()=>[{performedExerciseItemId:'bar',sets:[{weight:40},{weight:50}],date:'2026-11-27'},
+      {performedExerciseItemId:'machine',sets:[{weight:90}],date:'2026-11-28'}],
+    document:{querySelectorAll:()=>rows},Event,showToast(){},fmt:d=>d});
+  vm.runInContext(source('fillLastSessionWeights')+'\nfillLastSessionWeights();',ctx);
+  assert.deepEqual(inputs.map(input=>input.value),['40','12']);
+}
+
 const currentDay={id:'day',name:'Dia A'};
 const priorDay={id:'prior',name:'Anterior'},laterDay={id:'later',name:'Dia B'};
 const exercises=['first','second','third'].map(id=>({id,sessions:[]}));
@@ -130,6 +144,7 @@ assert.match(messages.at(-1),/volte aos aparelhos ocupados logo depois/);
 assert.equal(guide().exerciseId,'first','The order changes only after confirmation');
 assert(await confirmAction());
 assert.equal(guide().exerciseId,'second');
+assert.deepEqual(guide().waitingIds,['first']);
 assert.deepEqual(guide().order,['second','first','third']);
 assert(api.postponeExercise());
 assert(await confirmAction());
