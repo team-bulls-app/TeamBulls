@@ -1608,7 +1608,7 @@ button,a,input,select,textarea,[role="button"]{touch-action:manipulation;}
 .weekly-board-loading{min-height:84px;display:grid;place-items:center;color:var(--text-muted);font-family:'DM Mono',monospace;font-size:9px;letter-spacing:1px;border:1px dashed rgba(160,125,88,.25)}
 .diet-free-meal-editor{margin:14px 0;padding:13px;border:1px solid rgba(190,30,38,.42);background:linear-gradient(180deg,rgba(55,17,18,.35),rgba(12,9,8,.6))}.diet-free-meal-editor-title{font-family:'DM Mono',monospace;font-size:9px;letter-spacing:1.4px;color:var(--accent);margin-bottom:10px}.diet-free-meal-editor-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .diet-free-meal-policy{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:12px 0 16px;padding:13px 14px;border:1px solid rgba(190,30,38,.42);background:linear-gradient(90deg,rgba(64,18,20,.42),rgba(12,10,9,.86))}.diet-free-meal-policy-icon{font-size:22px}.diet-free-meal-policy-main span,.diet-free-meal-policy-main strong,.diet-free-meal-policy-main small{display:block}.diet-free-meal-policy-main span{font-family:'DM Mono',monospace;font-size:8px;letter-spacing:1.45px;color:var(--accent)}.diet-free-meal-policy-main strong{margin-top:4px;font-family:'Oswald',sans-serif;font-size:14px;color:var(--text)}.diet-free-meal-policy-main small{margin-top:4px;color:var(--text-muted);font-size:9px}
-.exercise-row,.day-folder-card,.diet-folder-card,.free-meal-log-card,.session-card,.instruction-folder-card{content-visibility:auto;contain-intrinsic-size:72px;contain:layout paint style}.weekly-plan-scroll{overscroll-behavior:contain;scrollbar-gutter:stable}.screen .content{overflow-anchor:none}
+.exercise-row,.day-folder-card,.diet-folder-card,.free-meal-log-card,.session-card,.instruction-folder-card{content-visibility:auto;contain-intrinsic-size:72px;contain:layout paint style}.weekly-plan-scroll{overscroll-behavior-x:contain;overscroll-behavior-y:auto;scrollbar-gutter:stable}.screen .content{overflow-anchor:none}
 @media(max-width:700px){.trainer-day-quick-nav-shell{position:relative;top:auto;margin-left:-4px;margin-right:-4px}.trainer-day-quick-chip{min-width:132px}.diet-free-meal-editor-grid{grid-template-columns:1fr}.diet-free-meal-policy{grid-template-columns:auto minmax(0,1fr)}.diet-free-meal-policy .section-mini-btn{grid-column:1/-1;width:100%}}
 
 /* Team Bulls v10.5.14 — editor de prescrição compacto no desktop */
@@ -1955,7 +1955,6 @@ body{
 }
 .reorderable-card{touch-action:pan-y pinch-zoom;}
 .drag-handle{touch-action:none!important;}
-body.reorder-active #app{touch-action:none;}
 
 @media(min-width:900px){
   body.trainer-desktop,body.student-desktop,body.auth-desktop{
@@ -2055,6 +2054,11 @@ html.mobile-landscape-blocked #portrait-lock-overlay{display:flex;}
 
 @media(max-width:899px),(pointer:coarse){
   #app{overscroll-behavior-y:none;}
+  .weekly-plan-scroll,.food-table-scroll,.free-meal-table-wrap,.diet-table-scroll,.trainer-day-quick-nav{
+    overflow-y:hidden;
+    overscroll-behavior-x:contain;
+    overscroll-behavior-y:auto;
+  }
   html.pull-refresh-running #app{pointer-events:none;}
 }
 @media(min-width:900px) and (pointer:fine){#pull-refresh-indicator{display:none!important;}}

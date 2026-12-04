@@ -1,3 +1,5 @@
+import assertModule from 'node:assert/strict';
+import vm from 'node:vm';
 import fs from 'node:fs';
 
 const boot=fs.readFileSync('boot_v10.js','utf8');
@@ -28,3 +30,51 @@ assert(interaction.includes("classList.add('pull-refresh-running')"),'teste espe
 assert(styles.includes('html.pull-refresh-running #app{pointer-events:none;}'),'teste espera a regra legada conhecida para garantir que o guard continue necessário');
 
 if(!process.exitCode)console.log('✅ Mobile touch freeze guard validado');
+
+const core=fs.readFileSync('app_v10_10_9_core.js','utf8');
+const reorder=core.slice(core.indexOf('let ACTIVE_REORDER_DRAG='),core.indexOf('async function persistDayOrder('));
+const callbacks=new Map(),windowEvents=new Map(),items=[];
+let writes=0,under=null;
+const container={dataset:{},addEventListener:(name,fn)=>callbacks.set(name,fn),setPointerCapture(){},
+  insertBefore(card,before){items.splice(items.indexOf(card),1);const i=before?items.indexOf(before):items.length;items.splice(i,0,card);},
+  querySelectorAll(){return items;}};
+function card(name){
+  const classes=new Set();
+  const element={name,parentElement:container,dataset:{reorderDay:name},classList:{add:cls=>classes.add(cls),remove:cls=>classes.delete(cls),contains:cls=>classes.has(cls)},closest(){return this;},getBoundingClientRect:()=>({top:0,height:100}),
+    get nextSibling(){return items[items.indexOf(this)+1]||null;},get nextElementSibling(){return this.nextSibling;}};
+  return element;
+}
+const first=card('A'),second=card('B');items.push(first,second);
+const context=vm.createContext({
+  container,window:{addEventListener:(name,fn)=>windowEvents.set(name,fn)},
+  document:{addEventListener(){},elementFromPoint:()=>under},
+  persistDayOrder:async()=>{writes++;},
+});
+vm.runInContext(reorder+"\nbindReorderContainer(container,'day','self');",context);
+function dragToSecond(){
+  callbacks.get('pointerdown')({target:first,pointerId:3,button:0,preventDefault(){},stopPropagation(){}});
+  under=second;callbacks.get('pointermove')({pointerId:3,clientY:80,preventDefault(){}});
+  assertModule.deepEqual(items.map(item=>item.name),['B','A']);
+}
+for(const interrupt of [()=>callbacks.get('pointercancel')({pointerId:3}),()=>callbacks.get('lostpointercapture')({pointerId:3}),()=>windowEvents.get('blur')()]){
+  dragToSecond();interrupt();assertModule.deepEqual(items.map(item=>item.name),['A','B']);assertModule.equal(first.classList.contains('is-dragging'),false);assertModule.equal(writes,0);
+}
+dragToSecond();
+await callbacks.get('pointerup')({pointerId:3,preventDefault(){},stopPropagation(){}});
+assertModule.equal(writes,1,'A completed drag still saves the new order');
+assertModule(!styles.includes('body.reorder-active #app'),'Dragging cannot disable tab scroll');
+for(const [file,id,renderName] of [['modules/diet-scroll-fix-v10_10_9.js','screen-diet-detail','renderMealsList'],['modules/workout-ux-fix-v10_10_9.js','screen-workout','renderWorkout']]){
+  const screen={id,classList:{contains:()=>true},scrollTop:0};
+  const app={scrollTop:160,scrollHeight:1600,clientHeight:400};
+  const pending=[];
+  const browser={scrollY:0,innerWidth:390,[renderName]:()=>{app.scrollTop=0;}};
+  const model=vm.createContext({window:browser,NAVIGATION_SEQ:0,requestAnimationFrame:fn=>pending.push(fn),setTimeout:fn=>pending.push(fn),
+    document:{readyState:'complete',querySelector:()=>screen,getElementById:id=>id==='app'?app:screen,scrollingElement:{scrollTop:0,scrollHeight:400,clientHeight:400}}});
+  vm.runInContext(fs.readFileSync(file,'utf8'),model);
+  browser[renderName]();
+  assertModule.equal(app.scrollTop,160,'Redrawing an open tab must preserve the scroll position');
+  app.scrollTop=370;
+  for(const callback of pending)callback();
+  assertModule.equal(app.scrollTop,370,'A redraw must not undo a subsequent swipe');
+}
+console.log('PASS native scroll: interrupted reorder rolls back and redraws leave later gestures intact.');

@@ -71,67 +71,29 @@
     catch(primaryError){try{await orientation.lock('portrait');return true;}catch(error){return false;}}
   }
 
-  function nearestVerticalScroller(target,limit){
-    let node=target instanceof Element?target:null;
-    while(node&&node!==document.body&&node!==document.documentElement){
-      if(node===limit)return limit;
-      const style=getComputedStyle(node),overflow=style.overflowY;
-      if((overflow==='auto'||overflow==='scroll'||overflow==='overlay')&&node.scrollHeight>node.clientHeight+1)return node;
-      node=node.parentElement;
-    }
-    return limit;
-  }
-  function canScrollInDirection(element,delta){
-    if(!element||Math.abs(delta)<.5)return false;
-    if(delta<0)return element.scrollTop>0;
-    return element.scrollTop+element.clientHeight<element.scrollHeight-1;
-  }
   function wheelPixels(event,scroller){
     if(event.deltaMode===1)return event.deltaY*18;
-    if(event.deltaMode===2)return event.deltaY*Math.max(320,scroller?.clientHeight||window.innerHeight);
+    if(event.deltaMode===2)return event.deltaY*scroller.clientHeight;
     return event.deltaY;
   }
   function bindDesktopWheel(){
     document.addEventListener('wheel',event=>{
-      if(window.innerWidth<900||event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      if(window.innerWidth<900||event.defaultPrevented||!event.cancelable||event.ctrlKey||event.metaKey||event.shiftKey)return;
       if(Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
-      const scroller=appScroller();
-      if(!scroller||scroller.scrollHeight<=scroller.clientHeight+1)return;
-      const delta=wheelPixels(event,scroller);if(Math.abs(delta)<.5)return;
-      const modal=event.target instanceof Element?event.target.closest('.modal-backdrop.open'):null;
-      if(modal){
-        const modalScroller=nearestVerticalScroller(event.target,modal);
-        event.preventDefault();
-        if(modalScroller!==modal&&canScrollInDirection(modalScroller,delta))modalScroller.scrollTop+=delta;
-        return;
+      const scroller=appScroller(),target=event.target;
+      if(!scroller||!(target instanceof Element))return;
+      // Let the browser scroll the actual panel, including nested dialogs and sidebars.
+      // The fallback is only for wheel input over the desktop gutter.
+      if(scroller.contains(target)||target.closest('.modal-backdrop,[role="dialog"],nav,aside')||topModal())return;
+      for(let node=target;node&&node!==document.body;node=node.parentElement){
+        const {overflowY}=getComputedStyle(node);
+        if(['auto','scroll','overlay'].includes(overflowY)&&node.scrollHeight>node.clientHeight+1)return;
       }
-      const nested=nearestVerticalScroller(event.target,scroller);
+      const delta=wheelPixels(event,scroller);
+      if(!delta||(delta<0?scroller.scrollTop<=0:scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1))return;
       event.preventDefault();
-      if(nested!==scroller&&canScrollInDirection(nested,delta)){nested.scrollTop+=delta;return;}
       scroller.scrollTop+=delta;
-    },{capture:true,passive:false});
-  }
-
-  function bindScreenReset(){
-    const base=window.showScreen;
-    if(typeof base!=='function'||base.__v108ScrollWrapped)return;
-    const wrapped=function(){
-      const result=base.apply(this,arguments);
-      if(result!==false)requestAnimationFrame(()=>{const scroller=appScroller();if(scroller)scroller.scrollTop=0;});
-      return result;
-    };
-    wrapped.__v108ScrollWrapped=true;
-    window.showScreen=wrapped;
-  }
-
-  function cancelInterruptedDrag(){
-    const reset=()=>{
-      if(!document.body.classList.contains('reorder-active'))return;
-      document.body.classList.remove('reorder-active');
-      document.querySelectorAll('.reorderable-card.is-dragging').forEach(card=>card.classList.remove('is-dragging'));
-    };
-    window.addEventListener('blur',reset,{passive:true});
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();},{passive:true});
+    },{passive:false});
   }
 
   function waitForWorkerState(worker,state,timeout=3500){
@@ -248,8 +210,6 @@
 
   function boot(){
     bindDesktopWheel();
-    bindScreenReset();
-    cancelInterruptedDrag();
     bindPullToRefresh();
     syncOrientationState();
     requestPortraitLock(false);
