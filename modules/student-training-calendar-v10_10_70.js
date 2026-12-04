@@ -688,7 +688,7 @@
       const name=variant?.name||exercise.name;
       const video=navigator.onLine!==false&&canUseCatalogVideos()&&extractYouTubeId(variant?variant.videoUrl:resolveExerciseVideoUrl(exercise));
       const prescription=prescriptionCompactSummary(exercise,guide.week);
-      const techniques=typeof studentTechniqueLabels==='function'?studentTechniqueLabels(exercise,guide.week):'';
+      const techniques=typeof studentTechniqueLabels==='function'?studentTechniqueLabels(exercise,guide.week,true):'';
       step=`<div class="student-guided-step"><h3 tabindex="-1">${escapeHtml(name)}</h3>
         ${variant?`<p class="student-guided-context">Substitui ${escapeHtml(exercise.name)}</p>`:''}
         ${prescription?.rx?.sets?.length?`<p class="student-guided-prescription">${escapeHtml(prescription.reps)} · ${escapeHtml(prescription.ger)}</p>`:''}

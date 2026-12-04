@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite17';
+  const VERSION='10.10.58-intelsuite18';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -36,7 +36,7 @@
     ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync3',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync3'],
     ['./modules/workflow-drafts-v10_10_71.js?v=10.10.71-workflowdrafts2',()=>window.TeamBullsWorkflowDrafts?.version==='10.10.71-workflowdrafts2'],
     ['./modules/prescription-workflow-v10_10_71.js?v=10.10.72-prescriptionworkflow2',()=>window.TeamBullsPrescriptionWorkflow?.version==='10.10.72-prescriptionworkflow2'],
-    ['./modules/isometry-series-timer-v10_10_71.js?v=10.10.71-isometrytimer1',()=>window.TeamBullsIsometrySeriesTimer?.version==='10.10.71-isometrytimer1'],
+    ['./modules/isometry-series-timer-v10_10_71.js?v=10.10.71-isometrytimer2',()=>window.TeamBullsIsometrySeriesTimer?.version==='10.10.71-isometrytimer2'],
     ['./modules/feedback-video-tools-v10_10_72.js?v=10.10.72-videotools1',()=>window.TeamBullsFeedbackVideoTools?.version==='10.10.72-videotools1'],
     ['./modules/feedback-media-v10_10_71.js?v=10.10.72-feedbackmedia2',()=>window.TeamBullsFeedbackMedia?.version==='10.10.72-feedbackmedia2']
   ];

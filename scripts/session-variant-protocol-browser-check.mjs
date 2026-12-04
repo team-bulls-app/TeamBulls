@@ -2,7 +2,7 @@
 // All accounts/data are synthetic; external requests are blocked.
 import assert from 'node:assert/strict';import fs from 'node:fs';import http from 'node:http';import os from 'node:os';import path from 'node:path';import {spawn,spawnSync} from 'node:child_process';import {waitForChromePage} from './chrome-readiness.mjs';
 import {core,source,variantFunctions} from './session-variant-protocol-check.mjs';
-const names=[...variantFunctions,'updateSessionExecutionVideo',...(core.includes('function validClusterReps(')?['validClusterReps','clusterBlockInputs','readSessionSetRows','usesTraditionalCluster']:[]),'captureSessionDraftContext','sessionExerciseForSave','openLogSessionModal','showConfirm','openEditSession','addEditSetRow','populateSessionEditorForWeek','addSetRow','removeSet','renderSessionPrescriptionSummary','beginAction','endAction','openModal','closeModal','saveWorkout','saveWorkoutFromButton','setWorkoutSaveStatus','buildColorPicker','pickColor','openEditWorkoutTs','v109PersistWorkoutCycle','v109CyclePayload',...(core.includes('function workoutUpdateDate(')?['workoutUpdateDate']:[]),'hasManualOrder','createdMillis','orderedWorkouts','activeWorkoutId','prepareFontScaleRules','renumberPerformedSetRows','renumberEditSetRows','updateBackoffLoadSuggestion','renderGerMeter','formatGerLevel','renderRestTimerPresetsForExercise','timerLabel'];
+const names=[...variantFunctions,'updateSessionExecutionVideo',...(core.includes('function validClusterReps(')?['validClusterReps','clusterBlockInputs','readSessionSetRows','usesTraditionalCluster']:[]),'captureSessionDraftContext','sessionExerciseForSave','openLogSessionModal','showConfirm','openEditSession','addEditSetRow','populateSessionEditorForWeek','addSetRow','removeSet','renderSessionPrescriptionSummary','beginAction','endAction','openModal','closeModal','saveWorkout','saveWorkoutFromButton','setWorkoutSaveStatus','buildColorPicker','pickColor','openEditWorkoutTs','v109PersistWorkoutCycle','v109CyclePayload',...(core.includes('function workoutUpdateDate(')?['workoutUpdateDate']:[]),'hasManualOrder','createdMillis','orderedWorkouts','activeWorkoutId','prepareFontScaleRules','renumberPerformedSetRows','renumberEditSetRows','updateBackoffLoadSuggestion','updateEditSessionResultLabel','normalizeTechniqueItem','normalizeTechniqueCatalog','renderGerMeter','formatGerLevel','renderRestTimerPresetsForExercise','timerLabel'];
 const techniqueNames=['studentTechniqueLabels','studentTechniqueGuide','openTechniqueDetail',...(core.includes('function studentMyoRepGuide(')?['studentMyoRepBand','studentMyoRepGuide','studentGerGuide']:[])];
 const hasTechniqueGuide=core.includes('function studentTechniqueGuide(');
 if(hasTechniqueGuide)names.push(...techniqueNames);
@@ -46,6 +46,7 @@ let useResistedTime=false,FONT_SCALE_RULES_PREPARED=false;
 function saveSession(){throw new Error('The registered-student durable save module must handle this click');}window.TeamBulls107={flushPendingMutationSync:async()=>{}};
 const normalizePrescriptionSet=s=>s?.targetMin?s:null,prescribedRangeLabel=()=> '8–12',resolveWeekPrescription=()=>({sets:[{targetMin:8,targetMax:12,ger:2}]}),prescriptionCompactSummary=e=>({rx:resolveWeekPrescription(),reps:'8–12',ger:'2'});
 const effectivePrescriptionSets=(_exercise,sets)=>sets,exerciseResultUnit=()=> 'reps';
+${core.slice(core.indexOf('const DEFAULT_TECHNIQUE_DEFINITIONS='),core.indexOf('let GENERAL_INSTRUCTIONS='))}
 const TECHNIQUE_CATALOG={items:[
   {id:'unl',code:'UNL',name:'Unilateral',description:'Faça um lado de cada vez.'},
   {id:'mp',code:'MP',name:'Myo Reps com nome personalizado para a prescrição do treinador',description:'Siga a técnica prescrita.'}
@@ -328,6 +329,27 @@ try{
   if(hasTechniqueGuide){
     const summary=await evaluate("document.querySelector('#session-prescription-summary .student-technique-guide')?.textContent");
     assert.match(summary,/semana 2.*Myo Reps.*Opcional.*Como fazer/i);
+  }
+  if(width===390&&theme==='dark'){
+    const backOff=await evaluate(`(()=>{
+      const original=TECHNIQUE_CATALOG.items;
+      TECHNIQUE_CATALOG.items=normalizeTechniqueCatalog({items:[{id:'bos',code:'BOS',name:'Back off Set',description:' '},{id:'cs',code:'CS',name:'Cluster',description:'Orientação personalizada'}]}).items;
+      openTechniqueDetail('bos');
+      const result={explanation:document.getElementById('technique-detail-body').textContent,custom:TECHNIQUE_CATALOG.items.find(item=>item.id==='cs').description};
+      TECHNIQUE_CATALOG.items=original;
+      return result;
+    })()`);
+    assert.match(backOff.explanation,/50 kg para 40 kg/);
+    assert.match(backOff.explanation,/série extra marcada BOS/);
+    assert.equal(backOff.custom,'Orientação personalizada');
+    const exportDir=process.env.TEAM_BULLS_BACKOFF_SCREENSHOT;
+    if(exportDir){
+      fs.mkdirSync(exportDir,{recursive:true});
+      const capture=await command('Page.captureScreenshot',{format:'png'});
+      fs.writeFileSync(path.join(exportDir,'back-off-set.png'),Buffer.from(capture.data,'base64'));
+    }
+    await evaluate("closeModal('modal-technique-detail')");
+    assert.equal(await evaluate("document.querySelector('#sets-editor [data-f=\\\"r\\\"]').value"),'10');
   }
   if(width<=520){
     await evaluate('renderRestTimerPresetsForExercise(exercise);addSetRow(66,8,{targetMin:8,targetMax:12,ger:3,backoff:true});void 0');
