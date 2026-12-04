@@ -5386,9 +5386,10 @@ function fillLastSessionWeights(){
   });
   const last=history.reverse().find(session=>session.sets?.some(set=>set.weight!=null&&Number.isFinite(Number(set.weight))));
   if(!last){showToast('Ainda não há carga registrada para esta variação.');return;}
+  const normalLoads=last.sets.filter(set=>set.backoff!==true);
   let filled=0;
   document.querySelectorAll('#sets-editor .performed-set-row').forEach((row,index)=>{
-    const input=row.querySelector('[data-f="w"]'),weight=last.sets[index]?.weight;
+    const input=row.querySelector('[data-f="w"]'),weight=row.dataset?.backoff==='1'?last.sets.find(set=>set.backoff===true)?.weight:normalLoads[index]?.weight;
     if(input&&input.value===''&&weight!=null&&weight!==''&&Number.isFinite(Number(weight))){
       input.value=String(weight);input.dispatchEvent(new Event('input',{bubbles:true}));filled++;
     }
@@ -5571,7 +5572,7 @@ function readSessionSetRows(editorId){
     if(!values.some(Boolean)||invalidResult||invalidLoad||!Number.isFinite(weight)||weight<0||weight>10000
       ||!Number.isInteger(reps)||reps<0||reps>(unit==='seconds'?3600:100)
       ||(blocks&&!validClusterReps(clusterReps,reps,unit))){
-      alert(blocks?'Confira as repetições dos dois blocos e a carga da série.':'Confira a carga e as repetições das séries realizadas.');
+      alert(blocks?'Confira as repetições dos dois blocos e a carga da série.':unit==='seconds'?'Confira a carga e o tempo em segundos da série.':'Confira a carga e as repetições das séries realizadas.');
       return null;
     }
     const performed={weight,reps};
@@ -6045,8 +6046,10 @@ function openEditSession(sid){
   const rx=resolveWeekPrescription(owner.exercise,sess.week||1);
   sess.sets.forEach((s,index) => {
     const cluster=validClusterReps(s.clusterReps,s.reps,s.unit)?s.clusterReps:null;
-    addEditSetRow(s.weight,s.reps,normalizePrescriptionSet(s)||rx.sets[index]||null,cluster);
+    const target=normalizePrescriptionSet(s)||rx.sets[index]||null;
+    addEditSetRow(s.weight,s.reps,{...target,backoff:s.backoff===true,unit:s.unit||target?.unit},cluster);
   });
+  updateEditSessionResultLabel();
   renderSessionPrescriptionSummary(owner.exercise,sess.week||1,'edit-session-prescription-summary');
   populateVariantSelect(owner.exercise,'edit-session-variant','edit-session-variant-group',sess.performedExerciseItemId,sess.performedExerciseName||sess.exerciseName||owner.exercise.name);
   renderEditOptionalTechniqueMode(owner.exercise,sess.performedTechniqueMode);
@@ -6513,17 +6516,17 @@ Veja todos os vídeos para obter todas as orientações necessárias.
 
 EM CASO DE CANSAÇO EXTREMO, DESCANSE 2 DIAS SEGUIDOS.`;
 const DEFAULT_TECHNIQUE_DEFINITIONS=[
-  {id:'ss',code:'SS',name:'Super set',description:'',videoUrl:'',locked:true,order:0},
+  {id:'ss',code:'SS',name:'Super set',description:"Faça o exercício indicado e, em seguida, o exercício conjugado da mesma semana. Use a faixa de repetições e o GER de cada exercício. Descanse entre as rodadas pelo tempo indicado pelo treinador.",videoUrl:'',locked:true,order:0},
   {id:'cs',code:'CS',name:'Cluster Set Tradicional',description:'Divida cada série em dois blocos de repetições, com 15 a 25 segundos de pausa entre eles. Os dois blocos contam como uma série. Por exemplo, 8 repetições ficam em 4 + 4. Se houver outra série, descanse cerca de 2 minutos antes de repeti-la.',videoUrl:'',locked:true,order:1},
-  {id:'mp',code:'MP',name:'Myo Reps',description:'',videoUrl:'',locked:true,order:2},
-  {id:'bos',code:'BOS',name:'Back off Set',description:'',videoUrl:'',locked:true,order:3},
-  {id:'rest-pause',code:'RP',name:'Rest and Pause',description:'',videoUrl:'',locked:true,order:4},
-  {id:'it',code:'IT',name:'Isometria tradicional',description:'',videoUrl:'',locked:true,order:5},
-  {id:'is',code:'IS',name:'Isometria de sustentação',description:'',videoUrl:'',locked:true,order:6},
-  {id:'fs',code:'FS',name:'Feeder Set',description:'',videoUrl:'',locked:true,order:7},
-  {id:'partial-reps',code:'RP',name:'Repetições Parciais',description:'',videoUrl:'',locked:true,order:8},
-  {id:'dead-stop',code:'DP',name:'Dead Stop',description:'',videoUrl:'',locked:true,order:9},
-  {id:'dcs',code:'DCS',name:'Doggcrapp Stretches',description:'',videoUrl:'',locked:true,order:10}
+  {id:'mp',code:'MP',name:'Myo Reps',description:"Faça a série inicial na faixa indicada para Myo Reps. Depois, faça pausas curtas entre os blocos adicionais, seguindo as repetições e os intervalos indicados pelo treinador. Quando a técnica for opcional, você pode escolher séries normais no registro.",videoUrl:'',locked:true,order:2},
+  {id:'bos',code:'BOS',name:'Back off Set',description:"1. Faça primeiro as séries convencionais do exercício, com as repetições e o GER prescritos.\n2. Depois do descanso, reduza em cerca de 20% a carga da última série convencional. Exemplo: de 50 kg para 40 kg. Ajuste ao peso disponível.\n3. Faça a série extra marcada BOS e registre nela a carga e o resultado que você realmente realizou.",videoUrl:'',locked:true,order:3},
+  {id:'rest-pause',code:'RP',name:'Rest and Pause',description:"Faça a série na faixa prescrita, faça a pausa curta indicada pelo treinador e retome com a mesma carga. Siga a quantidade de pausas e o esforço prescritos.",videoUrl:'',locked:true,order:4},
+  {id:'it',code:'IT',name:'Isometria tradicional',description:"Mantenha a posição indicada pelo treinador pelo tempo prescrito. Toque em Iniciar série para cronometrar. Encerre ao atingir o objetivo ou quando deixar de sustentar a posição. Registre o tempo realizado e a carga usada.",videoUrl:'',locked:true,order:5},
+  {id:'is',code:'IS',name:'Isometria de sustentação',description:"Sustente a posição indicada pelo treinador sob a carga prescrita. Use o cronômetro da série e registre em segundos o tempo que conseguiu manter a posição, junto com a carga usada.",videoUrl:'',locked:true,order:6},
+  {id:'fs',code:'FS',name:'Feeder Set',description:"Faça esta série preparatória com a carga e as repetições indicadas. Em seguida, passe às séries de trabalho prescritas.",videoUrl:'',locked:true,order:7},
+  {id:'partial-reps',code:'RP',name:'Repetições Parciais',description:"Execute as repetições na parte do movimento indicada pelo treinador. Siga a orientação do exercício para saber onde começa e termina a amplitude parcial.",videoUrl:'',locked:true,order:8},
+  {id:'dead-stop',code:'DP',name:'Dead Stop',description:"Na posição indicada pelo treinador, interrompa o movimento antes de iniciar a próxima repetição. Reinicie sem usar o impulso da repetição anterior.",videoUrl:'',locked:true,order:9},
+  {id:'dcs',code:'DCS',name:'Doggcrapp Stretches',description:"Faça o alongamento indicado para este exercício na posição e pelo tempo orientados pelo treinador. Consulte a orientação específica antes de executar.",videoUrl:'',locked:true,order:10}
 ];
 let GENERAL_INSTRUCTIONS=defaultGeneralInstructionsLibrary();
 let TECHNIQUE_CATALOG=defaultTechniqueCatalog();
@@ -6580,7 +6583,7 @@ function normalizeTechniqueCatalog(value){
   const source=value&&typeof value==='object'?value:{};
   const incoming=(Array.isArray(source.items)?source.items:[]).map(normalizeTechniqueItem);
   const byId=new Map(incoming.map(item=>[item.id,item]));
-  for(const standard of DEFAULT_TECHNIQUE_DEFINITIONS){const stored=byId.get(standard.id);byId.set(standard.id,{...standard,...stored,id:standard.id,locked:true});}
+  for(const standard of DEFAULT_TECHNIQUE_DEFINITIONS){const stored=byId.get(standard.id);byId.set(standard.id,{...standard,...stored,id:standard.id,description:stored?.description||standard.description,locked:true});}
   const items=[...byId.values()].sort((a,b)=>a.order-b.order||a.name.localeCompare(b.name,'pt-BR')).map((item,index)=>({...item,order:index}));
   return{catalogVersion:1,revision:Math.max(1,parseInt(source.revision,10)||1),items};
 }
@@ -6784,7 +6787,7 @@ async function openTechniques(){
 }
 function closeTechniquesScreen(){if(CURRENT_USER?.role==='trainer')goTrainer();else goHome();}
 function renderTechniques(){const admin=CURRENT_USER?.role==='trainer';document.getElementById('techniques-add-btn').style.display=admin?'flex':'none';document.getElementById('techniques-list').innerHTML=TECHNIQUE_CATALOG.items.map((item,index)=>`<div class="technique-card" onclick="openTechniqueDetail(${jsArg(item.id)})"><div class="technique-code">${esc(item.code)}</div><div class="technique-card-main"><div class="technique-card-name">${esc(item.name)}</div><div class="technique-card-summary">${esc(item.description||'Explicação a ser cadastrada pelo treinador.')}</div></div>${admin?`<div class="technique-card-actions"><button onclick="event.stopPropagation();moveTechnique(${jsArg(item.id)},-1)" title="Mover ${esc(item.name)} para cima" aria-label="Mover ${esc(item.name)} para cima" ${index===0?'disabled':''}>↑</button><button onclick="event.stopPropagation();moveTechnique(${jsArg(item.id)},1)" title="Mover ${esc(item.name)} para baixo" aria-label="Mover ${esc(item.name)} para baixo" ${index===TECHNIQUE_CATALOG.items.length-1?'disabled':''}>↓</button><button onclick="event.stopPropagation();openTechniqueEditor(${jsArg(item.id)})">✎</button>${item.locked?'':`<button onclick="event.stopPropagation();deleteTechnique(${jsArg(item.id)})">🗑</button>`}</div>`:'<div class="exercise-row-arrow">›</div>'}</div>`).join('');}
-function openTechniqueDetail(id){const item=TECHNIQUE_CATALOG.items.find(entry=>entry.id===id);if(!item)return;document.getElementById('technique-detail-title').textContent=item.name;document.getElementById('technique-detail-body').innerHTML=`<div class="technique-detail-code">${esc(item.code)}</div><div class="technique-detail-text">${esc(item.description||'O treinador ainda não cadastrou a explicação desta técnica.')}</div>`;const video=document.getElementById('technique-detail-video-btn');video.style.display=item.videoUrl?'block':'none';video.onclick=()=>{closeModal('modal-technique-detail');if(MODE==='cloud')openCatalogVideo(item.videoUrl,item.name);else showToast('Conecte-se à internet para assistir ao vídeo.',true);};openModal('modal-technique-detail');}
+function openTechniqueDetail(id){const item=TECHNIQUE_CATALOG.items.find(entry=>entry.id===id);if(!item)return;document.getElementById('technique-detail-title').textContent=item.name;document.getElementById('technique-detail-body').innerHTML=`<div class="technique-detail-code">${esc(item.code)}</div><div class="technique-detail-text">${esc(item.description||(item.videoUrl?'Confira o vídeo para ver a execução.':'Peça ao treinador a orientação de execução desta técnica.'))}</div>`;const video=document.getElementById('technique-detail-video-btn');video.style.display=item.videoUrl?'block':'none';video.onclick=()=>{closeModal('modal-technique-detail');if(MODE==='cloud')openCatalogVideo(item.videoUrl,item.name);else showToast('Conecte-se à internet para assistir ao vídeo.',true);};openModal('modal-technique-detail');}
 function openTechniqueEditor(id=''){if(CURRENT_USER?.role!=='trainer')return;captureCatalogEditor('modal-technique-editor','techniques');EDIT_TECHNIQUE_ID=id;const item=TECHNIQUE_CATALOG.items.find(entry=>entry.id===id);document.getElementById('technique-editor-title').textContent=item?'Editar técnica':'Nova técnica';document.getElementById('input-technique-code').value=item?.code||'';document.getElementById('input-technique-name').value=item?.name||'';document.getElementById('input-technique-description').value=item?.description||'';document.getElementById('input-technique-video').value=item?.videoUrl||'';openModal('modal-technique-editor');}
 
 function normalizeExerciseTechniqueIds(value){if(!Array.isArray(value))return[];const out=[];for(const id of value){const clean=String(id||'').slice(0,100);if(clean&&!out.includes(clean))out.push(clean);}return out;}
@@ -6888,7 +6891,9 @@ function renderClusterSetRow(row,target,values=[],withTimer=false){
   const ger=row.querySelector('.performed-ger'),remove=row.querySelector('.btn-rm-set');
   const header=document.createElement('div');
   header.className='cluster-set-head';
+  const backoffLabel=prescribed.querySelector('.backoff-label');
   prescribed.textContent=target?prescribedRangeLabel(target)+' reps no total':'Série extra';
+  if(backoffLabel)prescribed.append(backoffLabel);
   remove.type='button';
   remove.setAttribute('aria-label','Remover série');
   header.append(number,prescribed,ger,remove);
@@ -6969,7 +6974,19 @@ addSetRow=function(weight='',reps='',prescription=null){
   updateBackoffLoadSuggestion();
 };
 removeSet=function(btn){const row=btn?.closest('.performed-set-row');if(!row||row.dataset.backoff==='1')return;row.remove();renumberPerformedSetRows();updateBackoffLoadSuggestion();};
-function updateBackoffLoadSuggestion(){const rows=[...document.querySelectorAll('#sets-editor .performed-set-row')],normal=rows.filter(row=>row.dataset.backoff!=='1'),last=[...normal].reverse().map(row=>parseFloat(row.querySelector('[data-f="w"]').value)).find(value=>Number.isFinite(value)&&value>0),backoff=rows.find(row=>row.dataset.backoff==='1');if(!backoff)return;const label=backoff.querySelector('.backoff-suggestion');if(!label)return;if(!last){label.textContent='Sugestão de carga: preencha as séries convencionais.';return;}const suggestion=Math.round(last*.8*2)/2;label.textContent=`Sugestão aproximada: ${suggestion.toLocaleString('pt-BR')} kg (-20% sobre ${last.toLocaleString('pt-BR')} kg). Ajuste ao peso disponível.`;}
+function updateBackoffLoadSuggestion(){
+  const editor=document.getElementById('sets-editor');
+  const label=editor?.querySelector('.backoff-suggestion');
+  if(!label)return;
+  const weights=Array.from(editor.querySelectorAll('.performed-set-row:not([data-backoff="1"]) [data-f="w"]'),input=>Number(input.value));
+  const last=weights.reverse().find(value=>Number.isFinite(value)&&value>0);
+  if(!last){
+    label.textContent='Faça esta série após as convencionais. Informe a carga da última delas para calcular a sugestão.';
+    return;
+  }
+  const suggestion=Math.round(last*.8*2)/2;
+  label.textContent=`Sugestão para o Back off Set: ${suggestion.toLocaleString('pt-BR')} kg, cerca de 20% a menos que ${last.toLocaleString('pt-BR')} kg. Registre a carga usada e o resultado.`;
+}
 const openLogSessionModalV101=openLogSessionModal;
 openLogSessionModal=function(){const result=openLogSessionModalV101.apply(this,arguments);const exercise=sessionExerciseForSave(SESSION_WID,SESSION_EID);renderRestTimerPresetsForExercise(exercise);return result;};
 
@@ -6982,8 +6999,6 @@ function sessionPerformedResult(set,unit){
 function buildSessionsV102(e,elId,readonly,homeWid,ws){const el=document.getElementById(elId),sessions=getSharedSessions(e,ws),time=exerciseUsesResistedTime(e),unit=time?'s':'×';if(!sessions.length){el.innerHTML='<div class="no-data-inline">Nenhuma sessão registrada.</div>';return;}const sorted=[...sessions].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));el.innerHTML=sorted.map(sess=>{const recorded=new Set((sess.sets||[]).map(set=>set.unit).filter(Boolean)),time=recorded.size===1?recorded.has('seconds'):exerciseUsesResistedTime(e,sess.week),unit=time?'s':'×';const sets=Array.isArray(sess.sets)?sess.sets:[],vol=sets.reduce((a,s)=>a+(time?Number(s.reps)||0:(Number(s.weight)||0)*(Number(s.reps)||0)),0),rows=sets.map((s,i)=>{const target=normalizePrescriptionSet(s),inRange=target&&Number(s.reps)>=target.targetMin&&Number(s.reps)<=target.targetMax,below=target&&Number(s.reps)<target.targetMin;return`<tr class="${s.backoff?'backoff-row':''}"><td><span class="set-idx">${i+1}${s.backoff?' BOS':''}</span></td><td><span class="set-chip">${target?esc(prescribedRangeLabel(target))+(time?'s':''):'—'}${s.backoff?'<span class="backoff-label">-20%</span>':''}</span></td><td><span class="ger-pill">${target?formatGerLevel(target.ger)+' '+renderGerMeter(target.ger):'—'}</span></td><td><span class="set-chip">${Number(s.weight)||0} kg</span></td><td><span class="set-chip ${inRange?'set-performance-ok':below?'set-performance-low':''}">${sessionPerformedResult(s,unit)}</span></td></tr>`;}).join(''),del=(readonly||sess._archived)?'':`<button class="btn-icon ghost" style="width:28px;height:28px;font-size:13px;margin-right:2px" onclick="openEditSession(${jsArg(sess.id)})">✏️</button><button class="btn-icon ghost" style="width:28px;height:28px;font-size:13px" onclick="deleteSession(${jsArg(sess.id)})">🗑</button>`,srcBadge=sess._archived?`<span class="session-week-badge">treino anterior</span>`:(homeWid&&sess._wid&&sess._wid!==homeWid)?`<span class="session-week-badge">${esc(sess._wName)}</span>`:'',weekBadge=sess.week?`<span class="session-week-badge">Sem. ${esc(sess.week)}</span>`:'',variantBadge=sess.performedExerciseName&&normalizedName(sess.performedExerciseName)!==normalizedName(e.name)?`<span class="session-week-badge">↺ ${esc(sess.performedExerciseName)}</span>`:'',modeBadge=sess.performedTechniqueMode?`<span class="session-week-badge">${sess.performedTechniqueMode==='myo'?'MP':'NORMAL'}</span>`:'',noteBlock=sess.note?`<div class="session-note"><b>📝 Anotação:</b> ${esc(sess.note)}</div>`:'';return`<div class="session-block"><div class="session-header"><span class="session-date-badge">📅 ${fmt(sess.date)}</span>${weekBadge}${variantBadge}${modeBadge}${srcBadge}${sessionSyncBadge(sess)}<div style="display:flex;align-items:center;gap:6px;margin-left:auto"><span class="session-vol">${time?'Tempo total (seg)':'Vol'}: ${vol}</span>${del}</div></div><table class="sets-table"><thead><tr><th>#</th><th>Prescrito</th><th>GER</th><th>Carga</th><th>${time?'Tempo':'Feito'}</th></tr></thead><tbody>${rows}</tbody></table>${noteBlock}</div>`;}).join('');}
 buildSessions=buildSessionsV102;
 
-const openEditSessionV101=openEditSession;
-openEditSession=function(sid){const result=openEditSessionV101.apply(this,arguments);const exercise=getE(EDIT_SESSION_WID,EDIT_SESSION_EID),label=document.getElementById('edit-session-result-label');if(label)label.textContent=exerciseUsesResistedTime(exercise)?'Tempo':'Reps';document.querySelectorAll('#edit-sets-editor .performed-set-row').forEach((row,index)=>{const session=findSessionOwner(sid)?.session,set=session?.sets?.[index];if(set?.backoff){row.dataset.backoff='1';row.classList.add('backoff-row');const target=row.querySelector('.performed-target');if(target)target.innerHTML+='<span class="backoff-label">-20% carga</span>';}});return result;};
 const addEditSetRowV101=addEditSetRow;
 function renumberEditSetRows(){document.querySelectorAll('#edit-sets-editor .performed-set-row').forEach((row,index)=>{const num=row.querySelector('.set-edit-num');if(num)num.innerHTML=`${index+1}${row.dataset.backoff==='1'?'<span class="backoff-label">BOS</span>':''}`;});EDIT_SET_COUNT=document.querySelectorAll('#edit-sets-editor .performed-set-row').length;}
 addEditSetRow=function(weight='',reps='',prescription=null,cluster){
@@ -6994,11 +7009,15 @@ addEditSetRow=function(weight='',reps='',prescription=null,cluster){
   if(!row)return result;
   const exercise=getE(EDIT_SESSION_WID,EDIT_SESSION_EID);
   const backoff=prescription?.backoff===true;
-  if(row&&exerciseUsesResistedTime(exercise)){
+  const week=Number(document.getElementById('edit-session-week')?.value)||1;
+  const time=prescription?.unit?prescription.unit==='seconds':exerciseUsesResistedTime(exercise,week);
+  row.dataset.unit=time?'seconds':'reps';
+  if(time){
     const target=normalizePrescriptionSet(prescription);
     row.querySelector('.performed-target').innerHTML=target?esc(prescribedRangeLabel(target))+' seg':'extra';
     const input=row.querySelector('[data-f="r"]');
     input.placeholder='seg';
+    input.max='3600';
     input.setAttribute('aria-label','Tempo resistido em segundos');
     row.querySelector('.performed-field-result .performed-field-label').textContent='Tempo';
   }
@@ -7020,25 +7039,16 @@ onEditSessionWeekChange=function(){
   const week=Number(document.getElementById('edit-session-week').value)||1;
   const exercise=getE(EDIT_SESSION_WID||CUR_WORKOUT,EDIT_SESSION_EID||CUR_EX);
   if(!exercise)return;
-  const editor=document.getElementById('edit-sets-editor');
-  const actual=[...editor.querySelectorAll('.performed-set-row')].map(row=>({
-    weight:row.querySelector('[data-f="w"]').value,
-    reps:row.querySelector('[data-f="r"]').value,
-    backoff:row.dataset.backoff==='1',
-    cluster:clusterBlockInputs(row)?.map(input=>input.value)??null
-  }));
-  const targets=effectivePrescriptionSets(exercise,resolveWeekPrescription(exercise,week).sets,week);
-  EDIT_SET_COUNT=0;
-  editor.replaceChildren();
-  for(let index=0;index<Math.max(actual.length,targets.length);index++){
-    const source=actual[index],target=targets[index];
-    const prescription=target||source?.backoff?{...target,backoff:!!(target?.backoff||source?.backoff)}:null;
-    addEditSetRow(source?.weight||'',source?.reps||'',prescription,source?.cluster??null);
-  }
-  const label=document.getElementById('edit-session-result-label');
-  if(label)label.textContent=exerciseUsesResistedTime(exercise,week)?'Tempo':'Reps';
+  // A new week changes the reference prescription, not the recorded sets.
+  updateEditSessionResultLabel();
   renderSessionPrescriptionSummary(exercise,week,'edit-session-prescription-summary');
 };
+function updateEditSessionResultLabel(){
+  const rows=document.querySelectorAll('#edit-sets-editor .performed-set-row');
+  const units=new Set(Array.from(rows,row=>row.dataset.unit));
+  const label=document.getElementById('edit-session-result-label');
+  if(label)label.textContent=units.size>1?'Reps ou tempo':units.has('seconds')?'Tempo':'Reps';
+}
 
 const workoutPdfHtmlV101=workoutPdfHtml;
 workoutPdfHtml=function(workout,studentName){let html=workoutPdfHtmlV101(workout,studentName);for(const exercise of(workout?.exercises||[])){const items=techniqueItemsForExercise(exercise);if(!items.length)continue;const needle=`<h3>${pdfEscape(exercise.name)}</h3>`;const technique=`${needle}<div class="instruction"><b>Técnicas:</b> ${items.map(item=>pdfEscape(item.code+' — '+item.name+(exerciseHasOptionalTechnique(exercise,item.id)?' (opcional)':''))).join(' · ')}</div>`;html=html.replace(needle,technique);}return html.replace(/Team Bulls v10\.1/g,'Team Bulls v10.5').replace(/Team Bulls v10\.2/g,'Team Bulls v10.5').replace(/Team Bulls v10\.3/g,'Team Bulls v10.5');};
@@ -8047,7 +8057,7 @@ renderSessionPrescriptionSummary=function(exercise,week,elId){
   const info=summary.rx.sets.length?`${esc(summary.reps)} · ${esc(summary.ger)}.${partner?` <b>Super set com ${esc(partner.name)}.</b>`:''} Preencha somente o que você conseguiu realizar.`:'Sem prescrição de séries. Confirme a orientação com o treinador.';
   el.innerHTML=`<strong>Semana ${week}:</strong> ${info}${studentTechniqueGuide(exercise,week)}${studentMyoRepGuide(exercise,week,summary.rx.sets)}${studentGerGuide(summary.rx.sets)}`;
 };
-populateSessionEditorForWeek=function(week){const exercise=sessionExerciseForSave(SESSION_WID,SESSION_EID);SET_COUNT=0;document.getElementById('sets-editor').innerHTML='';const rx=resolveWeekPrescription(exercise,week),sets=effectivePrescriptionSets(exercise,rx.sets,week);if(sets.length)sets.forEach(set=>addSetRow('','',set));else{for(let i=0;i<3;i++)addSetRow();if(exerciseHasTechnique(exercise,'bos',week))addSetRow('','',{targetMin:8,targetMax:12,ger:3,backoff:true});}document.getElementById('session-result-label').textContent=exerciseUsesResistedTime(exercise,week)?'Tempo':'Reps';renderSessionPrescriptionSummary(exercise,week,'session-prescription-summary');renderRestTimerPresetsForExercise(exercise,week);renderOptionalTechniqueMode(exercise);};
+populateSessionEditorForWeek=function(week){const exercise=sessionExerciseForSave(SESSION_WID,SESSION_EID);SET_COUNT=0;document.getElementById('sets-editor').innerHTML='';const rx=resolveWeekPrescription(exercise,week),sets=effectivePrescriptionSets(exercise,rx.sets,week);if(sets.length)sets.forEach(set=>addSetRow('','',set));else{for(let i=0;i<3;i++)addSetRow();if(exerciseHasTechnique(exercise,'bos',week))addSetRow('','',{backoff:true});}document.getElementById('session-result-label').textContent=exerciseUsesResistedTime(exercise,week)?'Tempo':'Reps';renderSessionPrescriptionSummary(exercise,week,'session-prescription-summary');renderRestTimerPresetsForExercise(exercise,week);renderOptionalTechniqueMode(exercise);};
 
 function currentWeekTechniqueEditorConfig(){
   const exercise=getPlanEditExercise();if(!exercise)return null;const ids=[...document.querySelectorAll('#week-technique-picker input[type="checkbox"]:checked')].map(input=>input.value),optional=ids.includes('mp')&&document.getElementById('week-input-myo-optional')?.checked?['mp']:[],supersetExerciseId=ids.includes('ss')?String(document.getElementById('week-input-superset-exercise')?.value||''):'';

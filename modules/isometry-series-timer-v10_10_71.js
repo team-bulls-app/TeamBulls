@@ -1,7 +1,7 @@
 /* One wall-clock timer tied to the performed set. Never saves a session automatically. */
 (()=>{
   'use strict';if(window.TeamBullsIsometrySeriesTimer)return;
-  const version='10.10.71-isometrytimer1';let active=null,ticker=0;
+  const version='10.10.71-isometrytimer2';let active=null,ticker=0;
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||String(typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.uid||typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID||'');
   const elapsed=(started,now,target)=>Math.max(0,Math.min(Number(target)||3600,Math.floor((Number(now)-Number(started))/1000)));
   const format=seconds=>String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
@@ -31,12 +31,17 @@
   }
   function decorate(editor,ctx){
     if(!editor||!ctx?.exercise)return;
-    [...editor.querySelectorAll('.performed-set-row')].forEach((row,index)=>{
-      let recorded='',recordedSet=null;if(ctx.edit)try{const history=findSessionOwner(EDIT_SESSION_ID)?.session?.sets||[];recordedSet=history[index];const known=[...new Set(history.map(set=>set.unit).filter(Boolean))];recorded=recordedSet?.unit||(known.length===1?known[0]:'');}catch{}
-      const timed=recorded?recorded==='seconds':exerciseUsesResistedTime(ctx.exercise,ctx.week),unit=timed?'seconds':'reps';row.dataset.unit=unit;
-      const input=row.querySelector('[data-f="r"]'),label=row.querySelector('.performed-field-result .performed-field-label');if(input){input.max=timed?'3600':'100';input.placeholder=timed?'seg':'reps';input.setAttribute('aria-label',timed?'Tempo realizado em segundos':'Repetições realizadas');}if(label)label.textContent=timed?'Tempo (seg)':'Reps';
-      if(ctx.edit&&recordedSet&&normalizePrescriptionSet(recordedSet)){row.dataset.targetMin=recordedSet.targetMin;row.dataset.targetMax=recordedSet.targetMax;row.dataset.ger=recordedSet.ger;}
-      const target=row.querySelector('.performed-target');if(target&&ctx.edit&&recordedSet&&normalizePrescriptionSet(recordedSet))target.textContent=prescribedRangeLabel(recordedSet)+' '+(timed?'seg':'reps');else if(target)target.textContent=String(target.textContent||'').replace(/\b(reps|seg)\b/g,timed?'seg':'reps');
+    [...editor.querySelectorAll('.performed-set-row')].forEach(row=>{
+      const timed=row.dataset.unit?row.dataset.unit==='seconds':exerciseUsesResistedTime(ctx.exercise,ctx.week);
+      row.dataset.unit=timed?'seconds':'reps';
+      const input=row.querySelector('[data-f="r"]'),label=row.querySelector('.performed-field-result .performed-field-label');
+      if(input){
+        input.max=timed?'3600':'100';input.placeholder=timed?'seg':'reps';
+        input.setAttribute('aria-label',timed?'Tempo realizado em segundos':'Repetições realizadas');
+      }
+      if(label)label.textContent=timed?'Tempo (seg)':'Reps';
+      const text=row.querySelector('.performed-target')?.firstChild;
+      if(text?.nodeType===3)text.nodeValue=text.nodeValue.replace(/\b(reps|seg)\b/g,timed?'seg':'reps');
       if(!timed){row.querySelector('[data-series-timer]')?.remove();return;}
       if(row.querySelector('[data-series-timer]'))return;
       const panel=document.createElement('div');panel.dataset.seriesTimer='1';panel.className='tb-series-timer';panel.innerHTML='<label>Tempo do cronômetro (seg)<input type="number" min="1" max="3600" step="1" data-series-target aria-label="Duração do cronômetro desta série em segundos"></label><button type="button" data-series-start>INICIAR SÉRIE</button><button type="button" data-series-stop disabled>ENCERRAR SÉRIE</button><span data-series-time role="status">Encerre antes se não conseguir manter a isometria. O tempo será preenchido; a carga e o salvamento ficam sob seu controle.</span>';

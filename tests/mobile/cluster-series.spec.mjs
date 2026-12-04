@@ -72,3 +72,24 @@ test('cluster applies only to the chosen repetition-based week and handles odd t
   await expect(modal.getByRole('button',{name:'INICIAR SÉRIE'})).toBeVisible();
   expect(await page.evaluate(()=>errors)).toEqual([]);
 });
+
+test('editing the week preserves which set was registered as Back off Set',async({page})=>{
+  await page.goto('/');
+  await page.evaluate(()=>{
+    saved.push([
+      {weight:50,reps:8,unit:'reps'},
+      {weight:40,reps:9,unit:'reps',backoff:true},
+    ]);
+    editClusterExample();
+  });
+  const modal=page.locator('#modal-edit-session');
+  await expect(modal.locator('.backoff-row .backoff-label').first()).toBeVisible();
+  await modal.locator('#edit-session-week').selectOption('2');
+  await expect(modal.locator('.performed-set-row')).toHaveCount(2);
+  await expect(modal.locator('.backoff-row [data-f="w"]')).toHaveValue('40');
+  await modal.getByRole('button',{name:'SALVAR ALTERAÇÕES'}).click();
+  expect(await page.evaluate(()=>saved.at(-1))).toEqual([
+    {weight:50,reps:8,unit:'reps'},
+    {weight:40,reps:9,unit:'reps',backoff:true},
+  ]);
+});

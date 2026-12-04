@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026113001,
-  "revision": "student-daily-tools-1",
-  "publishedAt": "2026-11-30T00:00:00Z",
+  "build": 2026120401,
+  "revision": "student-series-guide-1",
+  "publishedAt": "2026-12-04T00:00:00Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Acrescenta acesso offline, recuperação de séries, descanso guiado, favoritos de refeições e detalhes do calendário."
+  "message": "Explica Back off Set e outras técnicas e preserva a execução das séries ao corrigir um registro."
 }
