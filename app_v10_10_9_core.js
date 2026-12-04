@@ -1770,10 +1770,6 @@ function showScreen(id,expectedToken=null){
   document.querySelectorAll('.screen').forEach(screen=>screen.classList.remove('active'));
   target.classList.add('active');
   resetScreenScroll(target);
-  const navigation=NAVIGATION_SEQ;
-  requestAnimationFrame(()=>{
-    if(isNavigationCurrent(navigation)&&target.classList.contains('active'))resetScreenScroll(target);
-  });
   const isReadonly=CURRENT_USER?.role==='trainer'&&VIEW_STUDENT!==null;
   const display=(elementId,visible)=>{const element=document.getElementById(elementId);if(element)element.style.display=visible?'flex':'none';};
   display('fab-home',id==='screen-home'&&!isReadonly&&canSelfManagePlan());
@@ -5827,31 +5823,49 @@ async function renderTrainerStudent(s){
 
 
 let ACTIVE_REORDER_DRAG=null;
+function cancelActiveReorder(){
+  const drag=ACTIVE_REORDER_DRAG;
+  if(!drag)return;
+  ACTIVE_REORDER_DRAG=null;
+  drag.card.classList.remove('is-dragging');
+  if(drag.moved&&drag.card.parentElement===drag.container){
+    const next=drag.originalNext;
+    if(!next||next.parentElement===drag.container)drag.container.insertBefore(drag.card,next);
+  }
+}
+window.addEventListener('blur',cancelActiveReorder);
+window.addEventListener('pagehide',cancelActiveReorder);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelActiveReorder();});
+
 function bindReorderContainer(container,type,target){
   if(!container||container.dataset.reorderBound==='1')return;
   container.dataset.reorderBound='1';
   container.addEventListener('pointerdown',event=>{
+    if(event.isPrimary===false||event.button!==0)return;
     const handle=event.target.closest(`[data-drag-handle="${type}"]`);if(!handle)return;
     const selector=type==='day'?'[data-reorder-day]':'[data-reorder-exercise]';
     const card=handle.closest(selector);if(!card)return;
     event.preventDefault();event.stopPropagation();
-    ACTIVE_REORDER_DRAG={container,card,type,target,pointerId:event.pointerId,moved:false};
-    card.classList.add('is-dragging');document.body.classList.add('reorder-active');
-    try{handle.setPointerCapture(event.pointerId);}catch(error){}
+    cancelActiveReorder();
+    ACTIVE_REORDER_DRAG={container,card,type,target,pointerId:event.pointerId,moved:false,originalNext:card.nextElementSibling};
+    card.classList.add('is-dragging');
+    try{container.setPointerCapture(event.pointerId);}catch(error){}
   });
   container.addEventListener('pointermove',event=>{
     const drag=ACTIVE_REORDER_DRAG;if(!drag||drag.container!==container||drag.pointerId!==event.pointerId)return;
-    event.preventDefault();drag.moved=true;
+    event.preventDefault();
     const selector=drag.type==='day'?'[data-reorder-day]':'[data-reorder-exercise]';
     const under=document.elementFromPoint(event.clientX,event.clientY)?.closest(selector);
     if(!under||under===drag.card||under.parentElement!==container)return;
     const rect=under.getBoundingClientRect(),after=event.clientY>rect.top+rect.height/2;
     container.insertBefore(drag.card,after?under.nextSibling:under);
+    drag.moved=true;
   });
   const finish=async event=>{
-    const drag=ACTIVE_REORDER_DRAG;if(!drag||drag.container!==container||drag.pointerId!==event.pointerId)return;
+    const drag=ACTIVE_REORDER_DRAG;
+    if(drag?.container!==container||drag.pointerId!==event.pointerId)return;
     event.preventDefault();event.stopPropagation();ACTIVE_REORDER_DRAG=null;
-    drag.card.classList.remove('is-dragging');document.body.classList.remove('reorder-active');
+    drag.card.classList.remove('is-dragging');
     if(!drag.moved)return;
     if(drag.type==='day'){
       const names=[...container.querySelectorAll('[data-reorder-day]')].map(item=>item.dataset.reorderDay);
@@ -5862,7 +5876,12 @@ function bindReorderContainer(container,type,target){
     }
   };
   container.addEventListener('pointerup',finish);
-  container.addEventListener('pointercancel',finish);
+  for(const name of ['pointercancel','lostpointercapture']){
+    container.addEventListener(name,event=>{
+      const drag=ACTIVE_REORDER_DRAG;
+      if(drag?.container===container&&drag.pointerId===event.pointerId)cancelActiveReorder();
+    });
+  }
 }
 async function persistDayOrder(dayNames,target='self'){
   const workout=workoutForDayTarget(target);if(!workout)return false;

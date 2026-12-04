@@ -268,8 +268,8 @@ for(const screen of screens){
   assert(navigation.showScreen(screen.id));
   for(const node of [page,application,screen])assert.equal(node.scrollTop+node.scrollLeft,0,screen.id);
   for(const node of [page,application,screen])node.scrollTop=40;
-  frames.shift()();
-  for(const node of [page,application,screen])assert.equal(node.scrollTop,0,screen.id);
+  while(frames.length)frames.shift()();
+  for(const node of [page,application,screen])assert.equal(node.scrollTop,40,screen.id+' must preserve scrolling after entry');
 }
 application.scrollTop=120;
 assert.equal(navigation.showScreen(screens[0].id,-1),false);

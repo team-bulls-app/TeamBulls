@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120401,
-  "revision": "student-series-guide-1",
+  "build": 2026120402,
+  "revision": "tab-scroll-1",
   "publishedAt": "2026-12-04T00:00:00Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Explica Back off Set e outras técnicas e preserva a execução das séries ao corrigir um registro."
+  "message": "Corrige a rolagem das abas, tabelas e janelas e libera o toque após arrastos interrompidos."
 }

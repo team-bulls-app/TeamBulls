@@ -73,18 +73,7 @@
   }
 
   function activeDietScreen(){return document.querySelector('#screen-ts-diet-detail.active,#screen-diet-detail.active')||null;}
-  function captureScroll(){const screen=activeDietScreen();return screen?{id:screen.id,windowY:window.scrollY||window.pageYOffset||0,screenTop:screen.scrollTop||0}:null;}
-  function restoreScroll(state){
-    if(!state)return;
-    const apply=()=>{const screen=document.getElementById(state.id);if(!screen?.classList.contains('active'))return;try{window.scrollTo({top:state.windowY,left:0,behavior:'instant'});}catch(error){window.scrollTo(0,state.windowY);}screen.scrollTop=state.screenTop;};
-    requestAnimationFrame(()=>{apply();requestAnimationFrame(apply);});setTimeout(apply,80);
-  }
-  function wrapDietRenderer(name){
-    const base=window[name];if(typeof base!=='function'||base.__tbPreserveScroll)return;
-    const wrapped=function(...args){const state=captureScroll();const result=base.apply(this,args);restoreScroll(state);return result;};wrapped.__tbPreserveScroll=true;window[name]=wrapped;
-  }
   function prepareDietScrollStability(){
-    ['renderDietSupportTables','renderMealsList','renderDietVariantTabs','v104ActivateVariantMeals'].forEach(wrapDietRenderer);
     document.addEventListener('click',event=>{const screen=activeDietScreen();if(!screen||!screen.contains(event.target))return;screen.querySelectorAll('button:not([type])').forEach(button=>button.type='button');},true);
   }
 

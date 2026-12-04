@@ -37,44 +37,21 @@
     scroller.scrollTop=state.appTop;
     if(screen.scrollTop!==state.screenTop)screen.scrollTop=state.screenTop;
   }
-  function scheduleRestore(state){
-    if(!state)return;
-    const restore=()=>restoreDietScroll(state);
-    requestAnimationFrame(()=>{restore();requestAnimationFrame(restore);});
-    setTimeout(restore,45);
-    setTimeout(restore,110);
-  }
   function wrapRenderer(name){
     const base=window[name];
     if(typeof base!=='function'||base.__tbRealDietScrollFix)return;
     const wrapped=function(...args){
       const state=captureDietScroll();
       const result=base.apply(this,args);
-      scheduleRestore(state);
+      restoreDietScroll(state);
       return result;
     };
     wrapped.__tbRealDietScrollFix=true;
     window[name]=wrapped;
   }
-  function wrapAsyncAction(name){
-    const base=window[name];
-    if(typeof base!=='function'||base.__tbRealDietScrollFix)return;
-    const wrapped=async function(...args){
-      const state=captureDietScroll();
-      try{return await base.apply(this,args);}
-      finally{scheduleRestore(state);}
-    };
-    wrapped.__tbRealDietScrollFix=true;
-    window[name]=wrapped;
-  }
-
   // Renderizações que substituem blocos dentro da mesma tela de dieta.
   ['renderDietSupportTables','renderMealsList','renderDietVariantTabs','v104ActivateVariantMeals']
     .forEach(wrapRenderer);
-
-  // Ações assíncronas mantêm a posição capturada antes de fechar o modal e salvar.
-  ['saveDietSupportItem','saveMeal','saveDietVariant','saveTrainerSupplementCatalogItem']
-    .forEach(wrapAsyncAction);
 
   window.TeamBullsDietScrollFix=Object.freeze({captureDietScroll,restoreDietScroll});
 })();

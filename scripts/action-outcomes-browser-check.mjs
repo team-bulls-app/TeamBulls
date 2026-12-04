@@ -172,6 +172,44 @@ try {
     await command('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/`});
     for(let i=0;i<60;i++){if(await evaluate('document.readyState === "complete" && !!window.TeamBullsReportPhotoUX && !!window.TeamBullsNavigation'))break;await sleep(50);}
     assert.deepEqual(exceptions,[]);assert.deepEqual(await evaluate('window.errors'),[]);
+    if(width===390){
+      await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      const bounds=await evaluate(`(()=>{
+        const screen=document.querySelector('.screen.active'),board=document.createElement('div');
+        board.id='mobile-scroll-probe';board.className='weekly-plan-scroll';
+        board.style.cssText='width:100%;height:260px;margin:0';
+        board.innerHTML='<div style="width:900px;height:240px"></div>';
+        screen.prepend(board);
+        const extra=document.createElement('div');extra.id='scroll-probe-spacer';extra.style.height='1800px';screen.append(extra);
+        document.getElementById('app').scrollTop=0;
+        const r=board.getBoundingClientRect();return {x:r.left+100,y:r.top+230};
+      })()`);
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[bounds]});
+      for(const distance of [30,60,90,130,160]){
+        await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:bounds.x,y:bounds.y-distance}]});
+        await sleep(25);
+      }
+      await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await waitForUi("document.getElementById('app').scrollTop>50",'Vertical swipe from a horizontal training table should scroll the tab');
+      await evaluate("document.getElementById('mobile-scroll-probe').remove();document.getElementById('scroll-probe-spacer').remove();document.getElementById('app').scrollTop=0");
+      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
+    }
+    if(width===1440){
+      const target=await evaluate(`(()=>{
+        const parent=document.createElement('div');
+        parent.id='nested-scroll-probe';
+        parent.style.cssText='position:fixed;top:150px;right:100px;width:320px;height:240px;overflow:auto;z-index:50;background:#111';
+        parent.innerHTML='<div id="nested-scroll-child" style="height:130px;overflow:auto"><div style="height:500px"></div></div><div style="height:900px"></div>';
+        document.querySelector('.screen.active').append(parent);
+        const child=parent.firstElementChild;child.scrollTop=child.scrollHeight;
+        const extra=document.createElement('div');extra.id='scroll-probe-spacer';extra.style.height='1800px';document.querySelector('.screen.active').append(extra);
+        const r=child.getBoundingClientRect();return {x:r.x+70,y:r.y+70};
+      })()`);
+      await command('Input.dispatchMouseEvent',{type:'mouseWheel',...target,deltaX:0,deltaY:160});
+      await waitForUi("document.getElementById('nested-scroll-probe').scrollTop>80",'Mouse wheel should continue scrolling the enclosing panel after the inner list reaches its end');
+      assert.equal(await evaluate("document.getElementById('app').scrollTop"),0,'Nested wheels must not scroll the main tab in the background');
+      await evaluate("document.getElementById('nested-scroll-probe').remove();document.getElementById('scroll-probe-spacer').remove()");
+    }
     await evaluate('void openPhotoView("a",true);void openPhotoView("b",true)');await sleep(40);
     await evaluate('release("b")');await sleep(30);assert((await evaluate('document.getElementById("photo-view-img").getAttribute("src")')).endsWith('full-b.png'));
     await evaluate('release("a")');await sleep(30);assert((await evaluate('document.getElementById("photo-view-img").getAttribute("src")')).endsWith('full-b.png'),'Stale A must not replace B');
