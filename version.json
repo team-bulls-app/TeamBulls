@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120402,
-  "revision": "tab-scroll-1",
-  "publishedAt": "2026-12-04T00:00:00Z",
+  "build": 2026120701,
+  "revision": "report-delivery-1",
+  "publishedAt": "2026-12-07T00:00:00Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Corrige a rolagem das abas, tabelas e janelas e libera o toque após arrastos interrompidos."
+  "message": "Mostra o estado real do envio de relatórios e reduz o trabalho necessário para preparar cada foto."
 }

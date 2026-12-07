@@ -4466,7 +4466,7 @@ async function openAnswerQuestionnaire(qid){
       return`${heading}<div class="quest-answer-item"><label>${i+1}. ${esc(qt)} <span aria-hidden="true">*</span></label><textarea class="form-input" data-qi="${i}" required aria-required="true" rows="2" maxlength="5000" style="resize:vertical;min-height:50px"></textarea></div>`;
     }).join('');
     resetQuestionnaireReportPhotos();
-    openModal('modal-answer-quest');
+    document.getElementById('questionnaire-send-status')?.setAttribute?.('hidden','');openModal('modal-answer-quest');
   }catch(e){ alert('Erro ao carregar o relatório.'); }
 }
 async function submitQuestionnaireAnswers(){
@@ -7433,6 +7433,9 @@ function openWeeklyCheckinModal(){
   document.getElementById('weekly-checkin-weight').value='';
   document.getElementById('weekly-checkin-questions').innerHTML=questions.map((question,index)=>`${sectionAt[index]?`<div class="quest-section-title">${esc(sectionAt[index])}</div>`:''}<div class="quest-answer-item"><label>${index+1}. ${esc(question)}</label><textarea class="form-input" data-weekly-question="${index}" required aria-required="true" maxlength="5000" rows="2"></textarea></div>`).join('');
   clearWeeklyCheckinPreviews();WEEKLY_CHECKIN_FILES=Array(6).fill(null);for(let i=0;i<6;i++){const input=document.getElementById('weekly-photo-'+i),preview=document.getElementById('weekly-photo-preview-'+i);if(input)input.value='';if(preview){preview.removeAttribute('src');preview.classList.remove('active');}}
+  const submit=document.getElementById('weekly-checkin-submit-button');
+  if(submit)submit.textContent='ENVIAR RELATÓRIO + 6 FOTOS';
+  document.getElementById('weekly-checkin-send-status')?.setAttribute?.('hidden','');
   openModal('modal-weekly-checkin');
 }
 function clearWeeklyCheckinPreviews(){
@@ -9382,7 +9385,7 @@ openAnswerQuestionnaire=async function(qid){
     await window.TeamBullsMonthlyReports.assertAvailable(report);
     CUR_ANSWER_QUEST_ID=qid;CURRENT_ANSWER_REPORT=report;const mode=v109ReportMode(report),form=document.getElementById('quest-answer-form');
     form.innerHTML=v109ModeRequiresAnswers(mode)?(report.questions||[]).map((question,index)=>`${report.sectionAt&&report.sectionAt[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:''}<div class="quest-answer-item"><label>${index+1}. ${esc(question)} <span aria-hidden="true">*</span></label><textarea class="form-input" data-qi="${index}" required aria-required="true" rows="2" maxlength="5000" style="resize:vertical;min-height:50px"></textarea></div>`).join(''):'';
-    resetQuestionnaireReportPhotos();v109SetQuestionnaireAnswerUi(report);openModal('modal-answer-quest');if(v109ModeRequiresPhotos(mode))await renderReportGuideBlocks(report.trainerId);
+    resetQuestionnaireReportPhotos();v109SetQuestionnaireAnswerUi(report);document.getElementById('questionnaire-send-status')?.setAttribute?.('hidden','');openModal('modal-answer-quest');if(v109ModeRequiresPhotos(mode))await renderReportGuideBlocks(report.trainerId);
   }catch(error){alert(error?.message||'Erro ao carregar o relatório.');}
 };
 submitQuestionnaireAnswers=async function(){

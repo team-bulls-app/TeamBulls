@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity9';
+  const VERSION='10.10.58-weeklyintegrity10';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -277,23 +277,28 @@
       const wrapped=async function(){
         const uid=String(CURRENT_USER?.uid||'');
         if(!student()||!uid)return base.apply(this,arguments);
-        if(navigator.onLine===false){notify('Sem conexão. O relatório não foi enviado.',true);return false;}
+        const status=(message,stage,error)=>{
+          const reportStatus=window.TeamBullsStudentReportSubmitReconciliation?.reportStatus;
+          if(reportStatus)reportStatus('w',message,stage,error);else if(error)notify(message,true);
+        };
+        if(navigator.onLine===false){status('Sem internet. Suas respostas e fotos continuam no formulário.','report-period',{code:'team-bulls/offline'});return false;}
         if(wrapped.busy)return false;
         wrapped.busy=true;
         try{
         const pending=await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.();
         if(pending===true||pending===false)return pending;
         const opened=formRequest;
-        if(!opened||opened.studentId!==uid){notify('Abra o relatório novamente antes de enviar.',true);return false;}
+        if(!opened||opened.studentId!==uid){status('Abra o relatório novamente antes de enviar.','report-period',new Error('Período indisponível'));return false;}
         const modal=document.getElementById('modal-weekly-checkin');
         try{
+          status('Confirmando o período do relatório…');
           const fresh=await refreshCanonicalRequest(uid);
           if(formRequest!==opened||(modal&&!modal.classList.contains('open')))return false;
-          if(!fresh.pending||identity(opened)!==identity(fresh)){formRequest=null;notify('Esta solicitação já foi atendida ou mudou. Suas respostas não foram enviadas para outro período. Feche e abra o relatório novamente.',true);return false;}
+          if(!fresh.pending||identity(opened)!==identity(fresh)){formRequest=null;status('Esta solicitação mudou ou já foi atendida. Abra a lista de relatórios para conferir o período atual.','report-period',new Error('Conflito de período'));return false;}
           submissionRequest=Object.freeze({...fresh,studentId:uid});
         }catch(error){
           console.warn('[Team Bulls] envio semanal bloqueado por estado não confirmado',error?.code||error?.message||error);
-          notify('A confirmação do período está indisponível. Suas respostas e fotos continuam neste formulário. Toque em Enviar novamente.',true);
+          if(CURRENT_USER?.uid===uid&&formRequest===opened)status('Não foi possível confirmar o período. Suas respostas e fotos continuam neste formulário. Toque em Enviar novamente.','report-period',error);
           return false;
         }
         const result=await base.apply(this,arguments);
@@ -339,6 +344,7 @@
     fingerprint:legacyFingerprint,
     canOpenForm:()=>!!formRequest&&student()&&formRequest.studentId===CURRENT_USER.uid,
     submissionRequest:()=>submissionRequest,
+    openedRequest:()=>formRequest,
     assertSubmissionCurrent:async opened=>{
       const fresh=await refreshCanonicalRequest(String(opened?.studentId||''));
       if(!fresh.pending||identity(opened)!==identity(fresh))throw new Error('A programação mudou. A atualização mensal tem prioridade quando estiver disponível. Suas respostas continuam neste formulário.');

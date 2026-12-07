@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
 let source=fs.readFileSync('modules/student-report-submit-reconciliation-v10_10_57.js','utf8');
-source=source.replace('  install();[120,500,1400].forEach(delay=>setTimeout(install,delay));',`  window.testSubmit=robustQuestionnaireSubmit;
+source=source.replace('  install();[120,500,1400].forEach(delay=>setTimeout(install,delay));',`  window.testSubmit=robustQuestionnaireSubmit;window.overridePhoto=fn=>preparePhoto=fn;
   window.configure=(commit,get)=>{restCommit=commit;restGet=get;authHeaders=async()=>({});preparePhoto=async(file,options)=>({data:{userId:options.userId,dataUrl:file.content,...options.extra}});};`);
 const fields=value=>({stringValue:value});
 function environment(){
@@ -16,7 +16,7 @@ function environment(){
    document:{querySelectorAll:()=>[{value:'Bem'}],getElementById:id=>id==='questionnaire-submit-button'?button:null},
    beginAction:()=>true,endAction(){},alert(){},showToast(){},closeModal(id){closed.push(id);},resetQuestionnaireReportPhotos(){},
    ensureReportCycleRuntime:async()=>{},today:()=> '2026-09-23',CFG:{firebase:{projectId:'test-project'}},
-   setTimeout(fn){queueMicrotask(fn);return 0;},clearTimeout(){}};
+   setTimeout(fn,delay){if(!delay)queueMicrotask(fn);return 0;},clearTimeout(){}};
  context.QUESTIONNAIRE_REPORT_FILES=Array.from({length:6},()=>new context.File());
  vm.createContext(context);vm.runInContext(source.replace('  function pendingLabel(count)',"  pendingQuestionnaires=async()=>[];\n  function pendingLabel(count)"),context);
  const fresh={name:'projects/test-project/databases/(default)/documents/questionnaires/report-a',updateTime:'2026-09-23T12:00:00.000000Z',fields:{studentId:fields('student-a'),trainerId:fields('trainer-a'),questions:{arrayValue:{values:[fields('Como foi?')]}},answered:{booleanValue:false}}};
@@ -118,5 +118,46 @@ for(const mismatch of [false,true]){
  assert.equal(await pending,false);
  assert.deepEqual(e.closed,[]);
  assert.equal(e.context.QUESTIONNAIRE_REPORT_FILES.length,6);
+}
+// A refused write keeps the draft, but cannot leave a false pending receipt.
+{
+ const e=environment(),states=[];
+ e.context.window.TeamBullsWorkflowStorage={list:async()=>[],put:async(_scope,value)=>states.push(value)};
+ e.context.window.configure(async()=>{throw {definite:true,status:403};},async()=>e.fresh);
+ assert.equal(await e.context.window.testSubmit(),false);
+ assert.deepEqual(states.map(item=>item.status),['pending','retry-available']);
+ assert.equal(states[1].writes,undefined);
+ assert.equal(e.closed.length,0);
+ assert.equal(e.context.QUESTIONNAIRE_REPORT_FILES.length,6);
+}
+// A photo error names the exact slot and uses inline diagnostics without showing a blocking error.
+{
+ const e=environment(),message={},copy={},diagnostics=[];
+ const panel={hidden:true,classList:{toggle(){}},closest:()=>({classList:{contains:()=>true}}),
+   querySelector:selector=>selector.includes('message')?message:copy};
+ const find=e.context.document.getElementById;
+ e.context.document.getElementById=id=>id==='questionnaire-send-status'?panel:find(id);
+ e.context.window.TeamBullsWorkflowSync={recordError:(...args)=>diagnostics.push(args),copyDiagnostic:async()=>{}};
+ let photo=0,commits=0;
+ e.context.window.configure(async()=>{commits++;},async()=>e.fresh);
+ e.context.window.overridePhoto(async file=>{if(++photo===3)throw new Error('decode');return {data:{dataUrl:file.content}};});
+ assert.equal(await e.context.window.testSubmit(),false);
+ assert.equal(commits,0);
+ assert.equal(panel.hidden,false);
+ assert.equal(copy.hidden,false);
+ assert.match(message.textContent,/preparar a foto 3/);
+ assert.equal(diagnostics.at(-1)[1],'report-photo-3');
+ assert.equal(diagnostics.at(-1)[2],false);
+ assert.equal(e.context.QUESTIONNAIRE_REPORT_FILES.length,6);
+}
+// The receipt can still be checked after reopening with only the ID stored locally.
+{
+ const e=environment();let commits=0;
+ const receipt={owner:'student-a',source:'report',status:'pending',reportKind:'q',recordId:'report-a',updatedAt:Date.now()};
+ e.context.window.TeamBullsWorkflowStorage={list:async()=>[receipt],get:async()=>receipt,put:async()=>{}};
+ e.context.window.configure(async()=>{commits++;},async()=>({...e.fresh,fields:{...e.fresh.fields,answered:{booleanValue:true}}}));
+ await e.context.window.testSubmit();
+ assert.equal(commits,0);
+ assert.deepEqual(e.closed,['modal-answer-quest']);
 }
 console.log('APROVADO — mensal/questionário confirma conteúdo, 6 fotos, versão do documento, ciclo e sessão.');
