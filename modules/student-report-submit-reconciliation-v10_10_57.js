@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate12';
+  const VERSION='10.10.57-submitstate13';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -12,6 +12,7 @@
   const FIRESTORE_DATA_URL_MAX=620000;
   const MAX_COMMIT_BODY=7*1024*1024;
   const uncertain=new Map();
+  let recoveredUser=null,recoveryFlight=null;
   let weeklyReceipt=null;
   let installedQuestionnaire=false;
   let installedWeekly=false;
@@ -26,6 +27,24 @@
     Promise.resolve(task).then(value=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);},error=>{if(settled)return;settled=true;clearTimeout(timer);reject(error);});
   });
   const notify=(message,isError=false)=>{try{if(typeof showToast==='function')showToast(message,!!isError);else console[isError?'warn':'info']('[Team Bulls]',message);}catch(error){}};
+  function reportStatus(kind,message,stage='',error=null){
+    const panel=document.getElementById(kind==='q'?'questionnaire-send-status':'weekly-checkin-send-status');
+    const line=panel?.querySelector?.('[data-report-send-message]');
+    if(line&&!panel.closest('.modal-backdrop')?.classList.contains('open'))return;
+    if(error){
+      const code=({401:'unauthenticated',403:'permission-denied',409:'conflict',429:'unavailable',503:'unavailable'})[error.status];
+      window.TeamBullsWorkflowSync?.recordError?.(code?{code}:error,stage,false);
+    }
+    if(!line){if(message)notify(message,!!error);return;}
+    panel.hidden=!message;
+    panel.classList.toggle('has-error',!!error);
+    line.textContent=message;
+    const copy=panel.querySelector('[data-report-copy-diagnostic]');
+    const diagnostic=window.TeamBullsWorkflowSync?.copyDiagnostic;
+    copy.hidden=!error||!diagnostic;
+    copy.onclick=diagnostic?()=>void diagnostic():null;
+  }
+
   const safeId=value=>{const raw=String(value||'');if(!raw||raw.length>190||raw.includes('/'))throw Object.assign(new Error('Identificador de relatório inválido.'),{code:'team-bulls/invalid-report-id'});return raw;};
   const projectId=()=>{try{return String(CFG?.firebase?.projectId||'').trim();}catch(error){return'';}};
   const documentName=(collection,id)=>`projects/${projectId()}/databases/(default)/documents/${collection}/${safeId(id)}`;
@@ -147,19 +166,18 @@
       from:[{collectionId:'weeklyCheckins'}],
       where:{fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}}
     }});
-    const rows=await fetchJson(url,{method:'POST',headers,body},REST_GET_TIMEOUT,'confirmar histórico semanal');
-    assertOwner();
-    if(!Array.isArray(rows))throw new Error('O histórico semanal não foi confirmado pelo servidor.');
     const monthlyBody=JSON.stringify({structuredQuery:{from:[{collectionId:'questionnaires'}],
       where:{compositeFilter:{op:'AND',filters:[
         {fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}},
         {fieldFilter:{field:{fieldPath:'reportType'},op:'EQUAL',value:{stringValue:'monthly'}}}
       ]}}}});
-    const [protocol,monthlyRows]=await Promise.all([
+    const [rows,protocol,monthlyRows]=await Promise.all([
+      fetchJson(url,{method:'POST',headers,body},REST_GET_TIMEOUT,'confirmar histórico semanal'),
       restGet('protocolReviewSchedules',uid,headers),
       fetchJson(url,{method:'POST',headers,body:monthlyBody},REST_GET_TIMEOUT,'confirmar histórico mensal')
     ]);
     assertOwner();
+    if(!Array.isArray(rows))throw new Error('O histórico semanal não foi confirmado pelo servidor.');
     if(!Array.isArray(monthlyRows))throw new Error('O histórico mensal não foi confirmado pelo servidor.');
     const decodeRows=list=>list.filter(row=>row.document).map(({document})=>({
       ...decodeRestReportFields(document.fields),id:document.name.split('/').at(-1)
@@ -220,25 +238,33 @@
     return{confirmed,pending};
   }
 
-  async function firestorePhotoData(file,current){
-    if(typeof current==='string'&&current.length<=FIRESTORE_DATA_URL_MAX)return current;
-    if(typeof decodeImageForCompression!=='function'||typeof encodeImageVariant!=='function')throw new Error('Não foi possível otimizar a fotografia para o Firestore.');
-    const decoded=await decodeImageForCompression(file);
-    try{return encodeImageVariant(decoded,1280,.74,FIRESTORE_DATA_URL_MAX);}finally{decoded.close?.();}
+  async function preparePhoto(file,{userId,extra}){
+    const data={userId,date:typeof today==='function'?today():new Date().toISOString().slice(0,10),pose:extra.pose,...extra};
+    data.dataUrl=await compressImageFile(file,1280,.78,FIRESTORE_DATA_URL_MAX);
+    return{data};
   }
 
-  async function preparePhoto(file,{userId,extra}){
-    const variants=await buildProgressPhotoVariants(file);
-    const data={userId,date:typeof today==='function'?today():new Date().toISOString().slice(0,10),pose:extra.pose,...extra};
-    data.dataUrl=await firestorePhotoData(file,variants.full);
-    return{data};
+  async function prepareReportPhoto(file,options,index){
+    try{return await timeout(preparePhoto(file,options),25000,'preparar foto','team-bulls/report-photo-timeout');}
+    catch(error){
+      throw Object.assign(new Error('Não foi possível preparar a foto '+(index+1)+'. Troque apenas essa foto e tente enviar novamente.'),{
+        code:error?.code||'team-bulls/report-photo',cause:error
+      });
+    }
+  }
+
+  async function yieldPhotoPreparation(){
+    window.TeamBullsPhotoQuality?.releaseReportPreviews?.();
+    await new Promise(resolve=>setTimeout(resolve,0));
   }
 
   function friendly(error){
     const code=String(error?.code||'');
     if(code==='team-bulls/app-check-unavailable')return error.message;
-    if(code==='team-bulls/rest-timeout'||code==='team-bulls/rest-network')return'O servidor ainda não confirmou o envio. Não envie novamente agora; aguarde a confirmação.';
-    if(error?.status===403)return'O Firebase recusou este envio pelas regras de segurança. O relatório não foi marcado como enviado.';
+    if(code==='team-bulls/offline')return 'Sem internet. As fotos e respostas continuam no formulário. Tente enviar quando a conexão voltar.';
+    if(code==='team-bulls/auth-token-timeout'||code==='team-bulls/no-user')return 'Não foi possível validar sua sessão. Confira a conexão e tente novamente.';
+    if(code==='team-bulls/rest-timeout'||code==='team-bulls/rest-network')return 'A conexão falhou antes do envio. As fotos e respostas continuam no formulário. Tente novamente.';
+    if(error?.status===403)return 'O servidor recusou o envio deste relatório. Suas fotos e respostas continuam no formulário. Envie o diagnóstico ao suporte.';
     if(error?.status===401)return'Sua sessão expirou. Entre novamente antes de enviar o relatório.';
     if(code==='team-bulls/report-payload-too-large')return error.message;
     return String(error?.message||'Não foi possível enviar o relatório.').slice(0,260);
@@ -283,10 +309,11 @@
     const parent=kind==='q'?await restGet('questionnaires',id,headers):await readWeeklyReceipt(id,scope,headers);
     assertReportScope(scope);
     if(!parent)return 'absent';
-    const expected=writes.at(-1).update;
-    if(parent.name!==expected.name||parent.fields?.studentId?.stringValue!==scope.uid)throw new Error('A entrega não pertence ao aluno atual.');
+    const expected=writes?.at(-1)?.update;
+    const expectedName=expected?.name||documentName(kind==='q'?'questionnaires':'weeklyCheckins',id);
+    if(parent.name!==expectedName||parent.fields?.studentId?.stringValue!==scope.uid)throw new Error('A entrega não pertence ao aluno atual.');
     if(kind==='q'&&!restAnswered(parent))return 'absent';
-    if(!sameRestFields(expected.fields,parent.fields))return 'registered';
+    if(!expected||!sameRestFields(expected.fields,parent.fields))return 'registered';
     try{
       const verified=await Promise.all(writes.slice(0,-1).map(async write=>{
         const photoId=write.update.name.split('/').at(-1);
@@ -304,7 +331,7 @@
   }
   function receiptScope(attempt){return{owner:attempt.scope.uid,kind:'receipt',subject:attempt.scope.uid,id:'report:'+attempt.kind+':'+attempt.id};}
   async function rememberAttempt(attempt,status='pending'){
-    try{return await window.TeamBullsWorkflowStorage?.put?.(receiptScope(attempt),{source:'report',reportKind:attempt.kind,recordId:attempt.id,status,until:attempt.until||Date.now()+UNCERTAIN_RETRY_DELAY,...(status==='confirmed'?{}:{writes:attempt.writes})});}catch{return null;}
+    try{return await window.TeamBullsWorkflowStorage?.put?.(receiptScope(attempt),{source:'report',reportKind:attempt.kind,recordId:attempt.id,status,until:attempt.until||Date.now()+UNCERTAIN_RETRY_DELAY,...(status==='pending'?{writes:attempt.writes}:{})});}catch{return null;}
   }
   async function recoverAttempts(){
     const scope=reportScope();if(!scope.current())return[];
@@ -313,10 +340,20 @@
     for(const metadata of records){
       if(metadata.source!=='report'||metadata.status!=='pending')continue;
       const record=await window.TeamBullsWorkflowStorage.get(metadata);if(!scope.current())return[];if(!record)continue;
-      if(record.source!=='report'||record.status!=='pending'||record.owner!==scope.uid||!['w','q'].includes(record.reportKind)||!Array.isArray(record.writes)||!record.writes.length)continue;
+      if(record.source!=='report'||record.status!=='pending'||record.owner!==scope.uid||!['w','q'].includes(record.reportKind)||!record.recordId)continue;
       const key=attemptKey(record.reportKind,record.recordId,scope.uid);
-      if(!uncertain.has(key))uncertain.set(key,{kind:record.reportKind,id:record.recordId,key,scope,writes:record.writes,until:record.until||Date.now()+UNCERTAIN_RETRY_DELAY,viewCurrent:()=>false});
+      if(!uncertain.has(key))uncertain.set(key,{kind:record.reportKind,id:record.recordId,key,scope,writes:record.writes,until:record.until||Date.now()+UNCERTAIN_RETRY_DELAY,viewCurrent:()=>{const request=window.TeamBullsWeeklyReportIntegrity?.openedRequest?.();return request?.studentId===scope.uid&&weeklyCheckinDocId(scope.uid,request.documentKey||request.requestKey)===record.recordId;}});
     }return records.filter(record=>record.source==='report').map(record=>({id:record.reportKind+':'+record.recordId,type:'report',label:record.reportKind==='w'?'Relatório semanal':'Relatório solicitado',status:record.status,date:new Date(record.updatedAt).toISOString().slice(0,10)}));
+  }
+  async function restorePendingReceipts(){
+    const user=auth?.currentUser;
+    const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
+    if(!user||(recoveredUser?.user===user&&recoveredUser.revision===revision))return;
+    if(recoveryFlight?.user===user&&recoveryFlight.revision===revision)return recoveryFlight.promise;
+    const flight={user,revision,promise:null};
+    flight.promise=recoverAttempts().then(()=>{if(auth?.currentUser===user)recoveredUser=flight;}).catch(()=>{}).finally(()=>{if(recoveryFlight===flight)recoveryFlight=null;});
+    recoveryFlight=flight;
+    return flight.promise;
   }
   async function retryReceipt(id){
     await recoverAttempts();const scope=reportScope();if(!scope.current())return false;
@@ -332,7 +369,10 @@
   }
   function showVerification(attempt){
     const button=attemptButton(attempt);
-    if(button)button.textContent='VERIFICAR ENVIO';
+    if(button){
+      if(!attempt.sendLabel&&button.textContent!=='VERIFICAR ENVIO')attempt.sendLabel=button.textContent;
+      button.textContent='VERIFICAR ENVIO';
+    }
   }
   function refreshWeeklyAfterDelivery(){
     return Promise.resolve().then(()=>loadWeeklyCheckinState(true)).then(()=>renderCalendar()).catch(()=>{});
@@ -341,7 +381,12 @@
     const {kind,id,scope}=attempt;
     if(!scope.current())return false;
     await rememberAttempt(attempt,'confirmed');
-    await window.TeamBullsWorkflowDrafts?.confirmed?.(kind==='q'?'modal-answer-quest':'modal-weekly-checkin');
+    if(!scope.current())return false;
+    if(kind==='q'?questionnaireOpen(id):attempt.viewCurrent()){
+      await window.TeamBullsWorkflowDrafts?.confirmed?.(kind==='q'?'modal-answer-quest':'modal-weekly-checkin');
+      if(!scope.current())return false;
+      reportStatus(kind,'');
+    }
     const button=attemptButton(attempt);
     if(button&&attempt.sendLabel)button.textContent=attempt.sendLabel;
     if(kind==='q'){
@@ -368,8 +413,8 @@
     if(!attempt.scope.current())return false;
     if(attempt.flight)return attempt.flight;
     const task=(async()=>{
-      let result='wait';
-      try{if(navigator.onLine!==false)result=await confirmReportAttempt(attempt);}catch(error){}
+      let result='wait',verificationError=null;
+      try{if(navigator.onLine!==false)result=await confirmReportAttempt(attempt);}catch(error){verificationError=error;}
       if(!attempt.scope.current())return false;
       if(result==='confirmed'||result==='registered'){
         uncertain.delete(attempt.key);
@@ -380,17 +425,20 @@
         await rememberAttempt(attempt,'retry-available');
         const button=attemptButton(attempt);
         if(button&&attempt.sendLabel)button.textContent=attempt.sendLabel;
-        if(!quiet)notify('O servidor confirmou que o relatório continua pendente. As fotos e respostas seguem no formulário. Toque em Enviar para tentar novamente.');
+        if(button)reportStatus(attempt.kind,'O relatório continua pendente. Toque em Enviar para tentar novamente.');
+        else if(!quiet)notify('O relatório continua pendente. Abra o formulário para tentar novamente.');
         return false;
       }
       showVerification(attempt);
-      if(!quiet)notify(result==='absent'?'O envio ainda pode estar em andamento. Aguarde um pouco e toque em Verificar envio.':'A confirmação está indisponível. As fotos e respostas seguem no formulário. Toque em Verificar envio quando a conexão voltar.',true);
+      if(attemptButton(attempt))reportStatus(attempt.kind,result==='absent'?'Aguarde a confirmação e toque em Verificar envio.':'A confirmação está indisponível. Use Verificar envio quando a conexão voltar.','report-confirmation',verificationError);
+      else if(!quiet)notify(result==='absent'?'O envio ainda pode estar em andamento. Aguarde um pouco e toque em Verificar envio.':'A confirmação está indisponível. As fotos e respostas seguem no formulário. Toque em Verificar envio quando a conexão voltar.',true);
       return false;
     })().finally(()=>{attempt.flight=null;});
     attempt.flight=task;
     return task;
   }
   async function reconcileWeeklyPending(){
+    await restorePendingReceipts();
     const uid=studentUid();
     for(const attempt of uncertain.values()){
       if(attempt.kind==='w'&&attempt.scope.uid===uid&&attempt.scope.current())return checkAttempt(attempt);
@@ -402,7 +450,8 @@
     try{
       await restCommit(attempt.writes,attempt.kind==='q'?'enviar relatório':'enviar relatório semanal',attempt.scope);
     }catch(error){
-      if(error?.definite!==false||!attempt.scope.current())throw error;
+      if(error?.definite!==false){await rememberAttempt(attempt,'retry-available');throw error;}
+      if(!attempt.scope.current())throw error;
       attempt.until=Date.now()+UNCERTAIN_RETRY_DELAY;
       uncertain.set(attempt.key,attempt);
       showVerification(attempt);
@@ -414,6 +463,8 @@
     const reportId=String(typeof CUR_ANSWER_QUEST_ID!=='undefined'?CUR_ANSWER_QUEST_ID||'':'');
     const report=typeof CURRENT_ANSWER_REPORT!=='undefined'?CURRENT_ANSWER_REPORT:null;
     const scope=reportScope(),uid=scope.uid;if(!reportId||!report||!scope.current())return;
+    await restorePendingReceipts();
+    if(!scope.current()||!questionnaireOpen(reportId))return false;
     const key=attemptKey('q',reportId,uid),pending=uncertain.get(key);
     if(pending)return checkAttempt(pending);
     const mode=typeof v109ReportMode==='function'?v109ReportMode(report):String(report.requestMode||'full');
@@ -425,6 +476,10 @@
     if(requiresPhotos&&(QUESTIONNAIRE_REPORT_FILES.length!==6||QUESTIONNAIRE_REPORT_FILES.some(file=>!(file instanceof File)))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
 
     if(!beginAction('answer-questionnaire','modal-answer-quest'))return;
+    const files=requiresPhotos?QUESTIONNAIRE_REPORT_FILES.slice():[];
+    const current=()=>scope.current()&&questionnaireOpen(reportId)&&files.every((file,index)=>QUESTIONNAIRE_REPORT_FILES[index]===file);
+    let stage='report-request';
+    reportStatus('q','Confirmando o relatório…');
     try{
       if(navigator.onLine===false)throw Object.assign(new Error('Sem conexão com a internet.'),{code:'team-bulls/offline',definite:true});
       const fresh=await restGet('questionnaires',reportId);
@@ -435,24 +490,33 @@
       if(fresh.fields?.studentId?.stringValue===uid&&restAnswered(fresh))return settleDelivery(attempt,'registered');
       if(!fresh.updateTime||!sameRestFields(restFields({studentId:uid,trainerId:report.trainerId,questions:report.questions}),fresh.fields))throw new Error('O relatório mudou. Feche e abra novamente antes de enviar.');
       if(report.reportType==='monthly'){await ensureReportCycleRuntime();await window.TeamBullsMonthlyReports.assertAvailable(report);}
-      const files=QUESTIONNAIRE_REPORT_FILES.slice();
+
       const photoIds=[],writes=[];
       if(requiresPhotos){
         for(let index=0;index<6;index++){
-          notify('Preparando foto '+(index+1)+' de 6...');
+          if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
+          stage='report-photo-'+(index+1);
+          reportStatus('q','Preparando foto '+(index+1)+' de 6…');
+          await yieldPhotoPreparation();
           const photoId=(reportId+'-r'+(index+1)).slice(0,190);photoIds.push(photoId);
-          const prepared=await preparePhoto(files[index],{userId:uid,extra:{reportId,questionnaireId:reportId,pose:CHECKIN_POSES[index]}});writes.push(createWrite('progressPhotos',photoId,prepared.data));
+          const prepared=await prepareReportPhoto(files[index],{userId:uid,extra:{reportId,questionnaireId:reportId,pose:CHECKIN_POSES[index]}},index);writes.push(createWrite('progressPhotos',photoId,prepared.data));
         }
       }
-      if(!scope.current()||!questionnaireOpen(reportId))throw new Error('A sessão ou o formulário mudou durante o preparo. Nenhum envio foi feito.');
+      if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
+      stage='report-period';
+      reportStatus('q','Confirmando período do relatório…');
       if(report.reportType==='monthly')await window.TeamBullsMonthlyReports.assertAvailable(report);
       writes.push(patchWrite('questionnaires',reportId,{answers,answered:true,photoIds},['answers','answered','photoIds'],'answeredAt'));
       writes[writes.length-1].currentDocument={updateTime:fresh.updateTime};
       if(!questionnaireOpen(reportId))return false;
+      if(!current())throw new Error('As fotos ou o relatório mudaram. Toque em Enviar novamente.');
+      stage='report-delivery';
+      reportStatus('q','Enviando e aguardando confirmação…');
       return await deliver({...attempt,writes});
     }catch(error){
       console.warn('[Team Bulls] envio canônico do questionário falhou',error?.code||error?.message||error);
-      notify(friendly(error),true);return false;
+      if(scope.current()&&questionnaireOpen(reportId))reportStatus('q',friendly(error),stage,error);
+      return false;
     }finally{endAction('answer-questionnaire','modal-answer-quest');}
   }
   robustQuestionnaireSubmit.__tbRestCanonical101057=true;
@@ -462,13 +526,16 @@
     const scope=reportScope(),uid=scope.uid;
     const pending=await reconcileWeeklyPending();if(pending!==null)return pending;
     const request=window.TeamBullsWeeklyReportIntegrity?.submissionRequest?.();
-    if(!request||!scope.current()||request.studentId!==uid||!request.pending){notify('Abra o relatório atualizado antes de enviar.',true);return false;}
+    if(!scope.current())return false;
+    if(!request||request.studentId!==uid||!request.pending){reportStatus('w','Abra o relatório atualizado antes de enviar.','report-period',new Error('Período indisponível'));return false;}
     const weight=Number(String(document.getElementById('weekly-checkin-weight')?.value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
     const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
     const selectedFiles=WEEKLY_CHECKIN_FILES,files=selectedFiles.slice();
     if(files.length!==6||files.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
     const checkinId=weeklyCheckinDocId(uid,request.documentKey||request.requestKey);
     if(!beginAction('weekly-checkin-submit','modal-weekly-checkin'))return;
+    const current=()=>scope.current()&&WEEKLY_CHECKIN_FILES===selectedFiles&&files.every((file,index)=>selectedFiles[index]===file);
+    let stage='report-request';
     try{
       if(navigator.onLine===false)throw Object.assign(new Error('Sem conexão com a internet.'),{code:'team-bulls/offline',definite:true});
       /* Não faça GET de weeklyCheckins/{checkinId} antes do create. Quando o documento
@@ -477,21 +544,30 @@
          currentDocument.exists:false do commit já impede duplicação sem abrir regra. */
       const {questions,sectionAt}=buildWeeklyCheckinQuestions(),photoIds=[],writes=[];
       for(let index=0;index<6;index++){
-        notify('Preparando foto '+(index+1)+' de 6...');
+        if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
+        stage='report-photo-'+(index+1);
+        reportStatus('w','Preparando foto '+(index+1)+' de 6…');
+        await yieldPhotoPreparation();
         const photoId=(checkinId+'-p'+(index+1)).slice(0,190);photoIds.push(photoId);
-        const prepared=await preparePhoto(files[index],{userId:uid,extra:{weight:Math.round(weight*10)/10,checkinId,pose:CHECKIN_POSES[index]}});writes.push(createWrite('progressPhotos',photoId,prepared.data));
+        const prepared=await prepareReportPhoto(files[index],{userId:uid,extra:{weight:Math.round(weight*10)/10,checkinId,pose:CHECKIN_POSES[index]}},index);writes.push(createWrite('progressPhotos',photoId,prepared.data));
       }
       const checkinData={studentId:uid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:typeof today==='function'?today():new Date().toISOString().slice(0,10),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds};
       if(answers.length!==questions.length)throw Object.assign(new Error('As perguntas mudaram. Abra o relatório novamente.'),{definite:true});
-      if(!scope.current()||WEEKLY_CHECKIN_FILES!==selectedFiles)throw Object.assign(new Error('A sessão ou o formulário mudou durante o preparo.'),{definite:true});
+      if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
+      stage='report-period';
+      reportStatus('w','Confirmando período do relatório…');
       await window.TeamBullsWeeklyReportIntegrity?.assertSubmissionCurrent?.(request);
+      if(!current())throw new Error('As fotos ou o relatório mudaram. Toque em Enviar novamente.');
       writes.push(createWrite('weeklyCheckins',checkinId,checkinData));
+      stage='report-delivery';
+      reportStatus('w','Enviando e aguardando confirmação…');
       return await deliver({kind:'w',id:checkinId,key:attemptKey('w',checkinId,uid),scope,writes,
         viewCurrent:()=>typeof WEEKLY_CHECKIN_FILES!=='undefined'&&WEEKLY_CHECKIN_FILES===selectedFiles,
         sendLabel:document.getElementById('weekly-checkin-submit-button')?.textContent});
     }catch(error){
       console.warn('[Team Bulls] envio canônico do relatório semanal falhou',error?.code||error?.message||error);
-      notify(friendly(error),true);return false;
+      if(scope.current())reportStatus('w',friendly(error),stage,error);
+      return false;
     }finally{endAction('weekly-checkin-submit','modal-weekly-checkin');}
   }
   robustWeeklySubmit.__tbRestCanonical101057=true;
@@ -545,5 +621,5 @@
     if(document.visibilityState==='visible')resumeConfirmations();
   });
 
-  window.TeamBullsStudentReportSubmitReconciliation=Object.freeze({version:VERSION,install,syncItems:recoverAttempts,retry:retryReceipt,reconcile:reconcileQuestionnaires,reconcileWeeklyPending,readWeeklyPeriod,weeklyReceipt:()=>weeklyReceipt,state:()=>({pending:installedPending,questionnaire:installedQuestionnaire,weekly:installedWeekly,uncertain:uncertain.size,transport:'firestore-rest-commit'})});
+  window.TeamBullsStudentReportSubmitReconciliation=Object.freeze({version:VERSION,install,reportStatus,syncItems:recoverAttempts,retry:retryReceipt,reconcile:reconcileQuestionnaires,reconcileWeeklyPending,readWeeklyPeriod,weeklyReceipt:()=>weeklyReceipt,state:()=>({pending:installedPending,questionnaire:installedQuestionnaire,weekly:installedWeekly,uncertain:uncertain.size,transport:'firestore-rest-commit'})});
 })();

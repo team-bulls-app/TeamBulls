@@ -4282,3 +4282,16 @@ html[data-theme="light"] [data-feedback-media] {
 @media (max-width: 340px) {
   .student-guided-card .student-guided-primary { grid-template-columns: 1fr; }
 }
+
+.tb-report-send-status {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border-l);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+}
+.tb-report-send-status.has-error { border-color: var(--accent); }
+.tb-report-send-status[hidden], .tb-report-send-status button[hidden] { display: none; }
+.tb-report-send-status p { margin: 0; line-height: 1.45; }
+.tb-report-send-status button { margin-top: 8px; }
