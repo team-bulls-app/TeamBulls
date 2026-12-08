@@ -2,7 +2,7 @@
   "version": "10.10.9",
   "build": 2026120804,
   "revision": "student-food-choice-fallback-1",
-  "publishedAt": "2026-12-08T21:22:15 UTC:00Z",
+  "publishedAt": "2026-12-08T21:24:55Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
   "message": "Avisa e permite tentar novamente se as opções de alimentos não carregarem."
