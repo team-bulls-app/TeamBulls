@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   const CURRENT_VERSION='10.10.9';
-  const CURRENT_BUILD=2026120802;
+  const CURRENT_BUILD=2026120803;
   const CHECK_INTERVAL_MS=2*60*1000;
   const UPDATE_REQUEST_TIMEOUT_MS=10000;
   const VERSION_URL='./version.json';
