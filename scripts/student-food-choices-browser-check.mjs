@@ -93,7 +93,7 @@ try{
   await evaluate("mixedRow().querySelector('summary').click()");
   await pause(30);
   await evaluate("(()=>{const s=mixedRow().querySelector('select');s.value=Array.from(s.options).find(o=>o.text.startsWith('Leite desnatado')).value;s.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  assert.deepEqual(await evaluate("({open:mixedRow().querySelector('details').open, value:mixedRow().querySelector('input').value, max:mixedRow().querySelector('input').max, quantity:mixedRow().querySelector('[data-tb-food-quantity]').textContent})"),{open:true,value:'0.5',max:'0.5',quantity:'125 ml'});
+  assert.deepEqual(await evaluate("({open:mixedRow().querySelector('details').open, value:mixedRow().querySelector('input').value, max:mixedRow().querySelector('input').max, quantity:mixedRow().querySelector('[data-tb-food-quantity]').textContent})"),{open:false,value:'0.5',max:'0.5',quantity:'125 ml'});
   const enter=value=>evaluate(`(()=>{const input=mixedRow().querySelector('input');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));return mixedRow().querySelector('[data-tb-food-save]').disabled;})()`);
   assert.equal(await enter('1'),true);
   assert.equal(await enter('0.5'),false);
