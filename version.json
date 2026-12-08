@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120804,
-  "revision": "student-food-choice-fallback-1",
-  "publishedAt": "2026-12-08T21:24:55Z",
+  "build": 2026120805,
+  "revision": "student-food-choice-fallback-retry-1",
+  "publishedAt": "2026-12-08T23:10:36Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Avisa e permite tentar novamente se as opções de alimentos não carregarem."
+  "message": "Avisa e força nova busca se as opções de alimentos não carregarem."
 }
