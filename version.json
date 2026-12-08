@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120802,
-  "revision": "student-access-label-fix-1",
-  "publishedAt": "2026-12-08T15:54:52Z",
+  "build": 2026120803,
+  "revision": "student-food-choice-visibility-1",
+  "publishedAt": "2026-12-08T20:31:41Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Corrige o nível de acesso exibido na ficha do aluno."
+  "message": "Exibe as opções de alimentos nas dietas por porções."
 }
