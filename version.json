@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120803,
-  "revision": "student-food-choice-visibility-1",
-  "publishedAt": "2026-12-08T20:31:41Z",
+  "build": 2026120804,
+  "revision": "student-food-choice-fallback-1",
+  "publishedAt": "2026-12-08T21:22:15 UTC:00Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Exibe as opções de alimentos nas dietas por porções."
+  "message": "Avisa e permite tentar novamente se as opções de alimentos não carregarem."
 }
