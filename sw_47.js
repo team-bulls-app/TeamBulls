@@ -2,7 +2,7 @@
 'use strict';
 
 const APP_VERSION='10.10.9';
-const BUILD_REVISION=2026120802;
+const BUILD_REVISION=2026120803;
 const CACHE_REVISION='studentaccess2';
 const CACHE_HOTFIX='heic-recovery1';
 const CACHE_TAG=`${APP_VERSION.replace(/\./g,'-')}-${CACHE_REVISION}-${CACHE_HOTFIX}-${BUILD_REVISION}`;
@@ -24,7 +24,7 @@ const AUDIO_NAME_PATTERN=/^team-bulls-music-[a-z0-9-]+\.mp3$/i;
  * reaquecimento explícito, mas não é baixado inteiro durante a ativação.
  */
 const REQUIRED_SHELL=[
-  './modules/student-food-choices-v10_10_64.js?v=10.10.64-foodchoices11','./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar10','./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite3',
+  './modules/student-food-choices-v10_10_64.js?v=10.10.64-foodchoices12','./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar10','./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite3',
   './modules/workflow-model-v10_10_71.js?v=10.10.72-workflowmodel2',
   './modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage1',
   './modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync3',

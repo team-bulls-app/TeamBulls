@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   const CURRENT_VERSION='10.10.9';
-  const CURRENT_BUILD=2026120802;
+  const CURRENT_BUILD=2026120803;
   const CHECK_INTERVAL_MS=2*60*1000;
   const UPDATE_REQUEST_TIMEOUT_MS=10000;
   const VERSION_URL='./version.json';
@@ -19,7 +19,7 @@
   const BACKGROUND_CHECK_DELAY_MS=1800;
   const CRITICAL_REFRESH_CONCURRENCY=4;
   const CRITICAL_ASSETS=[
-    './modules/student-food-choices-v10_10_64.js?v=10.10.64-foodchoices11','./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar10','./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite3','./modules/student-offline-health-v10_10_73.js?v=10.10.73-offline1',SUPPORT_DIAGNOSTICS_MODULE,
+    './modules/student-food-choices-v10_10_64.js?v=10.10.64-foodchoices12','./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar10','./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite3','./modules/student-offline-health-v10_10_73.js?v=10.10.73-offline1',SUPPORT_DIAGNOSTICS_MODULE,
     './modules/workflow-model-v10_10_71.js?v=10.10.72-workflowmodel2',
     './modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage1',
     './modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync3',
