@@ -2826,6 +2826,18 @@ function isMealDoneToday(m){
 }
 
 
+function retryDietFoodChoiceModule(){
+  const retry=async()=>{
+    try{
+      const runtime=window.TeamBullsRuntimeLoader;
+      if(typeof runtime?.retry==='function')await runtime.retry(true);
+      const choices=window.TeamBullsStudentFoodChoices;
+      if(typeof choices?.refresh==='function')await choices.refresh();
+    }catch(error){console.warn('retryDietFoodChoiceModule',error);}
+    renderMealsList();
+  };
+  return retry();
+}
 function renderMealsList(){
   const {listId,emptyId,canEditContent,canToggleDone}=MEAL_CTX;
   const list=document.getElementById(listId);
@@ -2834,9 +2846,15 @@ function renderMealsList(){
   if(!meals.length){list.innerHTML='';if(empty)empty.style.display='block';return;}
   if(empty)empty.style.display='none';
   const sorted=[...meals].sort((a,b)=>(a.time||'').localeCompare(b.time||''));
-  list.innerHTML=sorted.map((m,index)=>{
+  const studentDietView=CURRENT_USER?.role==='student'&&listId==='diet-meals-list';
+  let foodChoicesUnavailable=false;
+  const mealCards=sorted.map((m,index)=>{
     const done=isMealDoneToday(m);
-    const items=window.TeamBullsStudentFoodChoices?.items(m)??(m.items||'').split('\n').map(i=>i.trim()).filter(Boolean).map(i=>`<li>${esc(i)}</li>`).join('');
+    let choiceItems=null;
+    try{choiceItems=window.TeamBullsStudentFoodChoices?.items(m)??null;}catch(error){choiceItems=null;}
+    const fallbackItems=(m.items||'').split('\n').map(i=>i.trim()).filter(Boolean).map(i=>`<li>${esc(i)}</li>`).join('');
+    if(studentDietView&&choiceItems===null&&fallbackItems)foodChoicesUnavailable=true;
+    const items=choiceItems??fallbackItems;
     const editBtn=canEditContent?`<button class="meal-edit-btn" onclick="openEditMealModal(${jsArg(m.id)})">✏️</button>`:'';
     const doneBtn=canToggleDone
       ?`<button class="meal-done-btn${done?' done':''}" onclick="toggleMealDone(${jsArg(m.id)})">${done?'✓ Concluído hoje':'Marcar como concluído'}</button>`
@@ -2847,7 +2865,9 @@ function renderMealsList(){
       ${m.notes?`<div class="meal-card-notes">💡 ${esc(m.notes)}</div>`:''}
       ${doneBtn}
     </div>`;
-  }).join('');
+  });
+  const retryBanner=foodChoicesUnavailable?`<div role="alert" style="padding:12px;margin:0 0 12px;border:1px solid #a93535;border-radius:10px;background:#211313;color:#f2dede;line-height:1.5"><strong>Opções de alimentos indisponíveis.</strong> A prescrição em porções continua visível. Tente carregar as opções novamente. <button type="button" onclick="retryDietFoodChoiceModule()" style="margin-top:8px;min-height:40px;padding:8px 12px;border:1px solid #a93535;border-radius:8px;background:#321919;color:#fff;font:inherit;font-weight:700">Tentar novamente</button></div>`:'';
+  list.innerHTML=retryBanner+mealCards.join('');
 }
 function openAddMealModal(){
   if(!MEAL_CTX.canEditContent)return;
