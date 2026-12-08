@@ -1,8 +1,8 @@
 {
   "version": "10.10.9",
-  "build": 2026120801,
+  "build": 2026120802,
   "revision": "student-access-label-fix-1",
-  "publishedAt": "2026-12-08T15:24:14Z",
+  "publishedAt": "2026-12-08T15:54:52Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
   "message": "Corrige o nível de acesso exibido na ficha do aluno."
