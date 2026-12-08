@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026120701,
-  "revision": "report-delivery-1",
-  "publishedAt": "2026-12-07T00:00:00Z",
+  "build": 2026120801,
+  "revision": "student-access-label-fix-1",
+  "publishedAt": "2026-12-08T15:24:14Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Mostra o estado real do envio de relatórios e reduz o trabalho necessário para preparar cada foto."
+  "message": "Corrige o nível de acesso exibido na ficha do aluno."
 }
