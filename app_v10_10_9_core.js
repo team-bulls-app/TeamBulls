@@ -2832,7 +2832,7 @@ function retryDietFoodChoiceModule(){
       const runtime=window.TeamBullsRuntimeLoader;
       if(typeof runtime?.retry==='function')await runtime.retry(true);
       const choices=window.TeamBullsStudentFoodChoices;
-      if(typeof choices?.refresh==='function')await choices.refresh();
+      if(typeof choices?.refresh==='function')await choices.refresh(true);
     }catch(error){console.warn('retryDietFoodChoiceModule',error);}
     renderMealsList();
   };
