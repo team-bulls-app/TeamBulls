@@ -2,7 +2,7 @@
 'use strict';
 
 const APP_VERSION='10.10.9';
-const BUILD_REVISION=2026120802;
+const BUILD_REVISION=2026120803;
 const CACHE_REVISION='studentaccess2';
 const CACHE_HOTFIX='heic-recovery1';
 const CACHE_TAG=`${APP_VERSION.replace(/\./g,'-')}-${CACHE_REVISION}-${CACHE_HOTFIX}-${BUILD_REVISION}`;
