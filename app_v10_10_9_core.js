@@ -5776,7 +5776,7 @@ async function renderTrainerStudent(s){
   const loadSeq=++TRAINER_STUDENT_LOAD_SEQ;
   document.getElementById('ts-title').textContent='ARQUIVO // '+s.name.toUpperCase();
   const archive=document.getElementById('ts-archive-card');
-  if(archive)archive.innerHTML=`<div class="archive-file-kicker">Arquivo confidencial // ${studentArchiveCode(s.uid)}</div><div class="archive-file-name">${esc(s.name||'Aluno')}</div><div class="archive-file-meta">STATUS: ${s.status==='inactive'?'PAUSADO':'ATIVO'}${s.email?'<br>E-MAIL: '+esc(s.email):''}<br>ACESSO: NÍVEL TREINADOR</div>`;
+  if(archive)archive.innerHTML=`<div class="archive-file-kicker">Arquivo confidencial // ${studentArchiveCode(s.uid)}</div><div class="archive-file-name">${esc(s.name||'Aluno')}</div><div class="archive-file-meta">STATUS: ${s.status==='inactive'?'PAUSADO':'ATIVO'}${s.email?'<br>E-MAIL: '+esc(s.email):''}<br>ACESSO: NÍVEL ALUNO</div>`;
   try{
     const structure=await fetchCloudStructure(studentUid);
     if(loadSeq!==TRAINER_STUDENT_LOAD_SEQ||VIEW_STUDENT?.uid!==studentUid)return;
