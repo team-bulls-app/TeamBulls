@@ -107,5 +107,41 @@ ${slice('function renderMealsList(','function openAddMealModal(')}
 window.errors=[];addEventListener('error',e=>errors.push(e.error?.stack||e.message));addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));
 window.mixedRow=()=>[...document.querySelectorAll('[data-tb-food-row]')].find(row=>JSON.parse(row.dataset.tbFoodRow).at(-1)==='misc');`;
 const food='<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><div id="diet-meals-list"></div><div id="diet-meals-empty"></div><script src="/food-setup.js"></script><script src="/modules/student-food-choices-v10_10_64.js"></script></body></html>';
-const server=http.createServer((req,res)=>{let content,type='text/javascript';if(req.url==='/'){content=html;type='text/html';}else if(req.url==='/food'){content=food;type='text/html';}else if(req.url==='/trainer-queue'){content=queueHtml;type='text/html';}else if(req.url==='/queue-setup.js')content=queueSetup;else if(req.url==='/setup.js')content=setup;else if(req.url==='/food-setup.js')content=foodSetup;else if(req.url==='/styles.css'){content=read('styles_v10_10_9.css');type='text/css';}else if(/^\/modules\/[a-zA-Z0-9_-]+\.js$/.test(req.url)){try{content=read(req.url.slice(1));}catch{res.writeHead(404);res.end();return;}}else{res.writeHead(404);res.end();return;}res.setHeader('Content-Type',type+';charset=utf-8');res.end(content);});
+const trainerFoodPanel=read('index.html').match(/<section id="trainer-food-choice-review"[^>]*>[\s\S]*?<\/section>/)?.[0];
+if(!trainerFoodPanel)throw new Error('Painel de escolhas do treinador ausente no HTML');
+const trainerFoodHtml='<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><button type="button" onclick="openDietDetail(CURRENT_DIET_ID,true)">Abrir dieta de teste</button><main id="screen-ts-diet-detail" class="screen"><div class="content">'+trainerFoodPanel+'</div></main><script src="/trainer-food-setup.js"></script><script src="/modules/trainer-food-choice-review-v10_10_74.js"></script></body></html>';
+const trainerFoodSetup=`
+const MODE='cloud',CURRENT_USER={uid:'coach-test',role:'trainer'},VIEW_STUDENT={uid:'student-test',name:'Aluno de teste'},CURRENT_DIET_ID='diet-test';
+const DIET_CONTEXT={trainer:true,targetUid:VIEW_STUDENT.uid},MEAL_CTX={targetUid:VIEW_STUDENT.uid,listId:'ts-diet-meals-list'};
+const plan={id:CURRENT_DIET_ID,variants:[{id:'variant-test',name:'Dia de treino',meals:[{id:'meal-test',items:'1 porção de proteína'}]}]};
+const FOOD_OPTIONS={categories:[{id:'prot',items:[{id:'chicken',name:'Frango grelhado'},{id:'fish',name:'Peixe grelhado'}]}],misc:[]};
+function currentDiet(){return plan;}
+function renderMealsList(){}
+async function openDietDetail(){document.getElementById('screen-ts-diet-detail').classList.add('active');return true;}
+async function cloudGet(reference){return reference.get();}
+window.trainerFoodFixture={
+  queries:[],foodId:'',mode:'ready',errors:[],
+  snapshot(){
+    const data={studentUid:VIEW_STUDENT.uid,recordType:'food_choice',dietId:plan.id,variantId:'variant-test',mealId:'meal-test',lineKey:'prot_1_0',selections:[{foodId:this.foodId,portions:1}]};
+    return{docs:this.foodId?[{data:()=>data}]:[],metadata:{fromCache:false}};
+  }
+};
+addEventListener('error',event=>trainerFoodFixture.errors.push(event.message));
+addEventListener('unhandledrejection',event=>trainerFoodFixture.errors.push(String(event.reason)));
+const db={collection(name){
+  const filters=[];
+  const query={
+    where(field,operation,value){filters.push([field,operation,value]);return query;},
+    limit(count){query.count=count;return query;},
+    async get(options){
+      trainerFoodFixture.queries.push({name,filters:[...filters],limit:query.count,source:options?.source});
+      if(trainerFoodFixture.mode==='hold')await new Promise(resolve=>{trainerFoodFixture.release=resolve;});
+      if(trainerFoodFixture.mode==='fail')throw Object.assign(new Error('Conexão indisponível'),{code:'unavailable'});
+      return trainerFoodFixture.snapshot();
+    }
+  };
+  return query;
+}};
+`;
+const server=http.createServer((req,res)=>{let content,type='text/javascript';if(req.url==='/'){content=html;type='text/html';}else if(req.url==='/food'){content=food;type='text/html';}else if(req.url==='/trainer-queue'){content=queueHtml;type='text/html';}else if(req.url==='/trainer-food-review'){content=trainerFoodHtml;type='text/html';}else if(req.url==='/trainer-food-setup.js')content=trainerFoodSetup;else if(req.url==='/queue-setup.js')content=queueSetup;else if(req.url==='/setup.js')content=setup;else if(req.url==='/food-setup.js')content=foodSetup;else if(req.url==='/styles.css'){content=read('styles_v10_10_9.css');type='text/css';}else if(/^\/modules\/[a-zA-Z0-9_-]+\.js$/.test(req.url)){try{content=read(req.url.slice(1));}catch{res.writeHead(404);res.end();return;}}else{res.writeHead(404);res.end();return;}res.setHeader('Content-Type',type+';charset=utf-8');res.end(content);});
 server.listen(43871,'127.0.0.1');

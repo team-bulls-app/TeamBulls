@@ -3,48 +3,81 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
 const source=fs.readFileSync('modules/trainer-food-choice-review-v10_10_74.js','utf8');
-const host={innerHTML:''},activeScreen={value:false},screen={classList:{contains:()=>activeScreen.value}},listeners=new Map(),queries=[];
+const button={addEventListener(){}},status={},results={},listeners=new Map(),queries=[];
+const host={querySelector:selector=>({'[data-tb-food-review-refresh]':button,'[data-tb-food-review-status]':status,'[data-tb-food-review-results]':results})[selector]};
+const activeScreen={value:false},screen={classList:{contains:()=>activeScreen.value}};
 const plan={id:'diet-a',variants:[
-  {id:'variant-a',name:'Divisão A',meals:[{id:'meal-a',items:'1 porção de proteína\n1 porção de gordura'}]},
+  {id:'variant-a',name:'Divisão A',meals:[{id:'meal-a',time:'20:00',items:'1 porção de proteína\n1 porção de gordura'},{id:'meal-early',time:'08:00',items:'1 porção de fruta'}]},
   {id:'variant-b',name:'Divisão B',meals:[{id:'meal-b',items:'1 porção de fruta'}]}
 ]};
 const docs=[{studentUid:'student-a',dietId:'diet-a',variantId:'variant-a',mealId:'meal-a',lineKey:'prot_1_0',recordType:'food_choice',foodId:'chicken',selections:[{foodId:'chicken',portions:1}]}];
+let holdRead=null,readError=null,lookupCount=0;
 const context={console:{warn(){}},Intl,Map,Set,Promise,Number,String,Array,Math,
   CURRENT_USER:{uid:'trainer-a',role:'trainer'},MODE:'cloud',VIEW_STUDENT:{uid:'student-a',name:'Bianca'},
   DIET_CONTEXT:{targetUid:'student-a',trainer:true},MEAL_CTX:{targetUid:'student-a',listId:'ts-diet-meals-list'},CURRENT_DIET_ID:'diet-a',
-  currentDiet:()=>plan,FOOD_OPTIONS:{categories:[{id:'prot',items:[{id:'chicken',name:'Frango grelhado'}]}],misc:[]},
+  currentDiet:()=>plan,FOOD_OPTIONS:{categories:[],misc:[]},
   cloudGet:async reference=>reference.get(),openDietDetail:async()=>true,renderMealsList(){},
   document:{readyState:'complete',getElementById:id=>id==='trainer-food-choice-review'?host:id==='screen-ts-diet-detail'?screen:null,addEventListener(name,handler){const group=listeners.get(name)||[];group.push(handler);listeners.set(name,group);}},
-  window:{addEventListener(){},dispatchEvent(){},},
-  db:{collection(name){assert.equal(name,'mealCompletions');const filters=[];const query={where(field,op,value){assert.equal(op,'==');filters.push([field,value]);return this;},limit(value){query.limitValue=value;return this;},async get(options){queries.push({filters:[...filters],limit:query.limitValue,source:options?.source});return{docs:docs.map(data=>({data:()=>data}))};}};return query;}}
+  window:{addEventListener(name,handler){listeners.set(name,handler);}},
+  db:{collection(name){
+    if(name==='foodOptions')return{doc(id){assert.equal(id,'main');return{async get(options){assert.equal(options.source,'server');lookupCount++;return{exists:true,data:()=>({categories:[{id:'prot',items:[{id:'chicken',name:'Frango grelhado'}]}]})};}};}};
+    assert.equal(name,'mealCompletions');
+    const filters=[];
+    return{
+      where(field,op,value){assert.equal(op,'==');filters.push([field,value]);return this;},
+      limit(value){this.limitValue=value;return this;},
+      async get(options){
+        queries.push({filters:[...filters],limit:this.limitValue,source:options?.source});
+        if(holdRead)await holdRead;
+        if(readError)throw readError;
+        return{docs:docs.map(data=>({data:()=>data}))};
+      }
+    };
+  }}
 };
 context.window.window=context.window;
 vm.createContext(context);vm.runInContext(source,context);
 
 const api=context.window.TeamBullsTrainerFoodChoiceReview;
-assert.equal(api.version,'10.10.74-trainerfood1');
+assert.equal(api.version,'10.10.74-trainerfood2');
 assert.equal(await api.refresh(true),false,'The panel must not read while the student detail screen is closed.');
 assert.equal(queries.length,0);
 activeScreen.value=true;
 assert.equal(await context.openDietDetail('diet-a',true),true,'Opening a trainer diet must load the read-only choice panel.');
 assert.equal(queries.length,1);
-assert.ok(host.innerHTML.includes('Divisão A'));
-assert.ok(host.innerHTML.includes('Divisão B'));
-assert.ok(host.innerHTML.includes('Frango grelhado · 1 porção'));
-assert.ok(host.innerHTML.includes('Ainda sem escolha registrada'));
+assert.match(results.innerHTML,/Divisão A · Refeição 2[\s\S]+Frango grelhado · 1 porção/);
+assert.match(results.innerHTML,/Divisão B/);
+assert.match(results.innerHTML,/Ainda sem escolha registrada/);
 assert.deepEqual(queries[0].filters,[['studentUid','student-a'],['recordType','food_choice'],['dietId','diet-a']]);
 assert.equal(queries[0].limit,500);
 assert.equal(queries[0].source,'server');
+assert.equal(lookupCount,1,'A late catalog must resolve names using a read-only server request.');
+
+readError=Object.assign(new Error(),{code:'permission-denied'});
+assert.equal(await api.refresh(true),false);
+assert.match(status.textContent,/Sem permissão/);
+assert.equal(results.innerHTML,'','A revoked permission must clear previously shown choices.');
+readError=null;
 
 context.CURRENT_USER={uid:'student-a',role:'student'};
 assert.equal(await api.refresh(true),false);
-assert.equal(queries.length,1,'A student session must never query trainer review data.');
+assert.equal(queries.length,2,'A student session must never query trainer review data.');
 context.CURRENT_USER={uid:'trainer-a',role:'trainer'};
 context.DIET_CONTEXT.targetUid='someone-else';
 assert.equal(await api.refresh(true),false);
-assert.equal(queries.length,1,'A trainer must never query an unselected student scope.');
+assert.equal(queries.length,2,'A trainer must never query an unselected student scope.');
+context.DIET_CONTEXT.targetUid='student-a';
+let releaseRead;
+holdRead=new Promise(resolve=>{releaseRead=resolve;});
+const pending=api.refresh(true);
+await Promise.resolve();
+assert.equal(queries.length,3);
+context.CURRENT_USER={uid:'trainer-b',role:'trainer'};
+releaseRead();
+assert.equal(await pending,false);
+assert.equal(results.innerHTML,'','The previous account response cannot render for the next trainer.');
 
-for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes('trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood1'),file);
+for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes('trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood2'),file);
 assert.ok(fs.readFileSync('index.html','utf8').includes('id="trainer-food-choice-review"'));
 
 console.log('APROVADO — escolhas do treinador: consulta confirmada, isolamento por aluno/dieta, leitura das divisões e bloqueio fora do contexto autorizado.');

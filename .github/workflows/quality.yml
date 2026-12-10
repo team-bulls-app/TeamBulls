@@ -86,6 +86,7 @@ jobs:
           node scripts/diet-builder-browser-check.mjs
           node scripts/student-food-choices-check.mjs
           node scripts/student-food-choices-browser-check.mjs
+          node scripts/trainer-food-choice-review-check.mjs
           node scripts/diet-copy-check.mjs
           node scripts/pdf-export-check.mjs
           node scripts/destructive-actions-supply-check.mjs
