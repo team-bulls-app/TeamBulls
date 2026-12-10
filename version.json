@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121001,
-  "revision": "diet-choice-ios-stability-trainer-review-1",
-  "publishedAt": "2026-12-10T16:17:35Z",
+  "build": 2026121002,
+  "revision": "trainer-food-review-refresh-2",
+  "publishedAt": "2026-12-10T17:31:07Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Estabiliza a seleção e restaura escolhas de alimentos após falhas de leitura; adiciona conferência do treinador."
+  "message": "Corrige a atualização das escolhas de alimentos no painel do treinador."
 }
