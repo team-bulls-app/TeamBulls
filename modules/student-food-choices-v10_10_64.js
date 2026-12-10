@@ -2,10 +2,10 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices12',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices13',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
   const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),interactedRows=new Set(),diagnosticCache=new Map();
-  let loaded='',loading=null,epoch=0;
+  let loaded='',loading=null,epoch=0,loadErrorKey='',loadErrorMessage='';
   const FOOD_SYNC_ERROR_CATEGORIES=new Set(['network','permission','storage','conflict','other']);
   const emptyFoodDiagnostics=()=>({version:1,failures:Object.create(null)});
   function foodDiagnosticId(value){
@@ -511,12 +511,17 @@
   }
   async function refresh(force=false){
     const own=context();if(!own)return false;
-    const key=scopeKey(own);if(loading?.key===key)return loading.promise;if(!force&&loaded===key)return true;
+    const key=scopeKey(own);
+    if(loading?.key===key){const active=loading.promise;await active.catch(()=>false);if(!force)return loaded===key;if(loading?.key===key&&loading.promise!==active)return loading.promise;}
+    if(!force&&loaded===key)return true;
     const token=++epoch;
     const promise=(async()=>{
-      await loadFoodOptions();
-      if(canCloud(own.studentUid)){
-        try{
+      let verified=MODE!=='cloud'||navigator.onLine===false;
+      try{
+        await loadFoodOptions();
+        if(MODE==='cloud'&&navigator.onLine!==false){
+          if(typeof FOOD_OPTIONS_LOAD_ERROR!=='undefined'&&FOOD_OPTIONS_LOAD_ERROR)throw new Error('O catálogo de alimentos ainda não foi confirmado pelo servidor.');
+          if(!canCloud(own.studentUid))throw new Error('A sessão segura ainda não está pronta.');
           const query=db.collection('mealCompletions').where('studentUid','==',own.studentUid).where('recordType','==',TYPE).where('dietId','==',own.dietId);
           const baseline=read(own.studentUid);
           const snapshot=await cloudGet({get:()=>query.get({source:'server'})},'escolhas de alimentos');
@@ -530,10 +535,15 @@
             try{store(own.studentUid,recordKey,cached);}catch(error){console.warn('[Team Bulls] Cache de escolhas indisponível.');}
             clearFoodFailure(own.studentUid,recordKey);
           }
-        }catch(error){console.warn('[Team Bulls] Usando escolhas guardadas no aparelho.',error?.code||error?.message);}
+          verified=true;
+        }
+      }catch(error){
+        loadErrorKey=key;loadErrorMessage='Não foi possível confirmar as escolhas e opções de alimentos no servidor. As escolhas deste aparelho continuam visíveis; tente novamente antes de alterar.';
+        console.warn('[Team Bulls] Não foi possível confirmar escolhas de alimentos.',error?.code||error?.message);
       }
       if(token!==epoch||scopeKey(context()||{})!==key)return false;
-      loaded=key;paint();flush().catch(()=>{});return true;
+      if(MODE==='cloud'&&navigator.onLine!==false&&!verified){loaded='';paint();return false;}
+      loaded=key;loadErrorKey='';loadErrorMessage='';paint();flush().catch(()=>{});return true;
     })().finally(()=>{if(loading?.promise===promise)loading=null;});
     loading={key,promise};return promise;
   }
@@ -602,21 +612,24 @@
       return{key,available,entry,saved,values:draftFor(key,row,saved)};
     };
     const updateDraftUi=(node,ctx,row)=>{
-      const state=selectionForDraft(ctx,row),complete=distributionComplete(row,state.values,state.available),same=state.saved.length&&selectionsMatch(state.values,state.saved);
+      const state=selectionForDraft(ctx,row),complete=distributionComplete(row,state.values,state.available),changed=drafts.has(state.key)&&!selectionsMatch(state.values,state.saved),same=state.saved.length&&!changed;
+      const busy=inflight.has(state.key),pending=!!(state.saved.length&&state.entry?.pending),ready=loaded===scopeKey(ctx);
       const allocations=Array.from(node.querySelectorAll?.('[data-tb-food-allocation]')||[]);
       if(allocations.length){
         allocations.forEach((allocation,index)=>{
           const item=state.values[index],food=item&&state.available.find(option=>option.id===item.foodId),quantity=allocation.querySelector('[data-tb-food-quantity]');
           if(quantity)quantity.textContent=food?foodQuantity(row,food,item.portions):'—';
-          if(row.mixed&&item){
+          const select=allocation.querySelector('[data-tb-food-select]'),input=allocation.querySelector('[data-tb-food-portions]');
+          if(select&&item){
+            if(select.value!==item.foodId)select.value=item.foodId||'';
             const other=state.values.filter((_,position)=>position!==index),used=mixedUsed(other,state.available);
-            const select=allocation.querySelector('[data-tb-food-select]'),input=allocation.querySelector('[data-tb-food-portions]');
-            if(input)input.max=String(food?mixedLimit(row,food,used):row.count);
             for(const option of select?.options||[]){
               const candidate=state.available.find(food=>food.id===option.value);
-              if(candidate)option.disabled=option.value!==item.foodId&&(other.some(value=>value.foodId===option.value)||mixedLimit(row,candidate,used)===0);
+              if(!option.value){option.disabled=!ready||busy;continue;}
+              option.disabled=!ready||busy||option.value!==item.foodId&&(other.some(value=>value.foodId===option.value)||row.mixed&&(!candidate||mixedLimit(row,candidate,used)===0));
             }
           }
+          if(input){const nextPortions=String(item?.portions??'');if(input.value!==nextPortions)input.value=nextPortions;input.disabled=!ready||busy;if(food&&row.mixed)input.max=String(mixedLimit(row,food,mixedUsed(state.values.filter((_,position)=>position!==index),state.available)));}
         });
       }else{
         const first=state.values[0],food=first&&state.available.find(option=>option.id===first.foodId),quantity=node.querySelector('[data-tb-food-quantity]');
@@ -624,10 +637,25 @@
       }
       const distribution=node.querySelector('[data-tb-food-distribution]');
       if(distribution)distribution.textContent=distributionLabel(row,state.values,state.available,complete);
-      const button=node.querySelector('[data-tb-food-save]'),busy=inflight.has(state.key),pending=!!(state.saved.length&&state.entry?.pending),ready=loaded===scopeKey(ctx);
-      if(button){button.disabled=!complete||busy||!ready||(!state.saved.length?false:!!same&&!pending);button.textContent=busy?'Sincronizando…':pending&&same?'Sincronizar':state.saved.length?'Guardar':'Guardar escolha';}
-      const status=node.querySelector('[data-tb-food-status]');
-      if(status&&!busy&&!pending&&!errors.has(state.key))status.textContent=complete?'Toque em Guardar para salvar a distribuição para todos os dias.':row.mixed?'Escolha uma quantidade que caiba nos macros disponíveis.':'Distribua exatamente '+number(row.count)+' porções entre os alimentos.';
+      const displayValues=changed?state.values:state.saved,displayFoods=displayValues.map(item=>{const food=state.available.find(option=>option.id===item.foodId);return food?{...item,food,quantity:foodQuantity(row,food,item.portions)}:null;}).filter(Boolean);
+      const summaryName=node.querySelector('.tb-food-summary-copy>strong'),summaryAmount=node.querySelector('.tb-food-summary-value>span'),summaryText=node.querySelector('.tb-food-summary-copy>small');
+      if(summaryText)summaryText.textContent=row.prescribedCount===undefined?row.text:row.text+' · restam '+number(row.count);
+      if(summaryName)summaryName.textContent=displayFoods.length?displayFoods.map(item=>item.food.name).join(' + '):ready?(row.mixed?'Escolher alimento da tabela':'Escolher alimento'):'Carregando opções…';
+      if(summaryAmount)summaryAmount.textContent=displayFoods.length?displayFoods.map(item=>item.quantity).join(' + '):row.mixed?'':number(row.count)+' '+(row.count===1?'porção':'porções');
+      const actions=node.querySelector('.tb-food-actions'),addButton=node.querySelector('[data-tb-food-add]'),clearButton=node.querySelector('[data-tb-food-clear]');
+      if(addButton)addButton.disabled=!ready||busy||state.values.length>=8;
+      let button=node.querySelector('[data-tb-food-save]'),cancel=node.querySelector('[data-tb-food-cancel]');
+      const showSave=!state.saved.length||changed||pending,showCancel=!!state.saved.length&&changed;
+      if(showSave&&!button&&actions){button=document.createElement('button');button.type='button';button.dataset.tbFoodSave='';actions.insertBefore(button,cancel||clearButton||null);}
+      if(!showSave&&button){button.remove?.();button=null;}
+      if(showCancel&&!cancel&&actions){cancel=document.createElement('button');cancel.type='button';cancel.dataset.tbFoodCancel='';cancel.className='tb-food-small-btn';cancel.textContent='Cancelar';actions.insertBefore(cancel,clearButton||null);}
+      if(!showCancel&&cancel){cancel.remove?.();cancel=null;}
+      if(button){button.className=state.saved.length?'tb-food-small-btn':'tb-food-save';button.disabled=!complete||busy||!ready||!!(state.saved.length&&same&&!pending);button.textContent=busy?'Sincronizando…':pending&&same?'Sincronizar':state.saved.length?'Guardar':'Guardar escolha';}
+      if(clearButton)clearButton.disabled=busy;
+      let status=node.querySelector('[data-tb-food-status]'),message=errors.get(state.key)||(busy?'Salvo no aparelho · Sincronizando…':pending?'Salvo no aparelho · Sincronização pendente.':changed?'Seleção alterada. Toque em Guardar para salvar para todos os dias.':state.saved.length?'':'');
+      if(!message&&!ready)message='Carregando tabela e escolhas…';
+      if(message&&!status&&actions){status=document.createElement('small');status.dataset.tbFoodStatus='';status.setAttribute('role','status');actions.after(status);}
+      if(status){status.textContent=message;if(!message)status.remove?.();}
     };
     const controlIndex=control=>{
       const allocation=control.closest?.('[data-tb-food-allocation]');
@@ -668,6 +696,7 @@
       const state=selectionForDraft(ctx,row),values=state.values.map(item=>({...item})),index=controlIndex(control);
       if(index>=values.length)return;
       const foodId=String(control.value||'');
+      if(foodId&&(!state.available.some(food=>food.id===foodId)||values.some((item,position)=>position!==index&&item.foodId===foodId))){control.value=values[index].foodId||'';notify('A lista desta porção mudou. Confira a categoria e tente novamente.',true);return;}
       if(row.mixed&&foodId){
         const food=state.available.find(option=>option.id===foodId),other=values.filter((_,position)=>position!==index);
         const limit=food&&!other.some(item=>item.foodId===foodId)?mixedLimit(row,food,mixedUsed(other,state.available)):0;
@@ -675,11 +704,6 @@
         values[index].portions=Math.min(values[index].portions||1,limit);
       }
       values[index].foodId=foodId;drafts.set(state.key,values);errors.delete(state.key);updateDraftUi(node,ctx,row);
-      if(row.mixed||node.dataset.tbFoodCompact==='1'){
-        paint();
-        const fresh=Array.from(document.querySelectorAll?.('[data-tb-food-row]')||[]).find(item=>item.dataset.tbFoodRow===state.key);
-        const selects=Array.from(fresh?.querySelectorAll?.('[data-tb-food-select]')||[]);selects[index]?.focus();
-      }
     });
     document.addEventListener('input',event=>{
       const input=event.target.closest?.('[data-tb-food-portions]'),node=input?.closest('[data-tb-food-row]'),ctx=node&&rowContext(node);if(!ctx)return;
@@ -734,7 +758,8 @@
     window.addEventListener('storage',event=>{const uid=context()?.studentUid;if(uid&&(event.key===PREFIX+uid||event.key===FAVORITES_PREFIX+uid))paint();});
     paint();
   }
-  window.TeamBullsStudentFoodChoices=Object.freeze({version:VERSION,parse,rows,scale,foods,items,save,refresh,flush,diagnostics,
+  function status(){const own=context();if(!own)return{active:false,loadError:'',offline:false,loaded:false};const key=scopeKey(own);return{active:true,loadError:loadErrorKey===key?loadErrorMessage:'',offline:MODE==='cloud'&&navigator.onLine===false,loaded:loaded===key};}
+  window.TeamBullsStudentFoodChoices=Object.freeze({version:VERSION,parse,rows,scale,foods,items,save,refresh,flush,diagnostics,status,
     syncItems:()=>{const owner=String(CURRENT_USER?.role==='student'?CURRENT_USER.uid:'');return owner?Object.entries(recordsFor(owner)).filter(([,entry])=>entry.studentUid===owner).map(([id,entry])=>({id,type:'food',label:'Escolha de alimento',date:entry.date,dietId:entry.dietId,variantId:entry.variantId,status:entry.pending?'pending':'confirmed'})):[];},
     retry:async id=>{const owner=String(CURRENT_USER?.role==='student'?CURRENT_USER.uid:'');if(!owner)return false;const entry=read(owner)[String(id)];return entry?.studentUid===owner&&entry.pending&&valid(entry,entry)?sync(entry):false;}});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();

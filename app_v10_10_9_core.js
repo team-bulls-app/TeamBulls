@@ -2867,7 +2867,10 @@ function renderMealsList(){
     </div>`;
   });
   const retryBanner=foodChoicesUnavailable?`<div role="alert" style="padding:12px;margin:0 0 12px;border:1px solid #a93535;border-radius:10px;background:#211313;color:#f2dede;line-height:1.5"><strong>Opções de alimentos indisponíveis.</strong> A prescrição em porções continua visível. Tente carregar as opções novamente. <button type="button" onclick="retryDietFoodChoiceModule()" style="margin-top:8px;min-height:40px;padding:8px 12px;border:1px solid #a93535;border-radius:8px;background:#321919;color:#fff;font:inherit;font-weight:700">Tentar novamente</button></div>`:'';
-  list.innerHTML=retryBanner+mealCards.join('');
+  let foodChoicesStatus=null;
+  if(studentDietView)try{foodChoicesStatus=window.TeamBullsStudentFoodChoices?.status?.()||null;}catch(error){}
+  const choicesReadBanner=studentDietView&&foodChoicesStatus?.loadError?`<div role="alert" style="padding:12px;margin:0 0 12px;border:1px solid #a93535;border-radius:10px;background:#211313;color:#f2dede;line-height:1.5"><strong>Não foi possível confirmar seus alimentos salvos.</strong> ${esc(foodChoicesStatus.loadError)} <button type="button" onclick="retryDietFoodChoiceModule()" style="margin-top:8px;min-height:40px;padding:8px 12px;border:1px solid #a93535;border-radius:8px;background:#321919;color:#fff;font:inherit;font-weight:700">Tentar novamente</button></div>`:'';
+  list.innerHTML=retryBanner+choicesReadBanner+mealCards.join('');
 }
 function openAddMealModal(){
   if(!MEAL_CTX.canEditContent)return;
@@ -3239,6 +3242,7 @@ function deleteCurrentFreeMealLog(){
    alunos do treinador — não é por aluno. Só o treinador edita; os alunos
    (modo nuvem) só visualizam, para escolher substituições equivalentes. */
 let FOOD_OPTIONS={categories:[],misc:[]};
+let FOOD_OPTIONS_LOAD_ERROR='';
 let FOOD_OPTIONS_FROM='home'; // 'home' | 'trainer' — para onde voltar
 let EDIT_FOOD_CAT_ID=null,EDIT_FOOD_ITEM_ID=null,EDIT_FOOD_MISC_ID=null;
 let EXERCISE_OPTIONS={groups:[]};
@@ -3574,7 +3578,8 @@ function mergeFoodCatalogWithDefaults(stored){
 function cacheFoodCatalog(){try{localStorage.setItem('team_bulls_food_catalog_cache',JSON.stringify(FOOD_OPTIONS));}catch(e){}}
 function cachedFoodCatalog(){try{const raw=JSON.parse(localStorage.getItem('team_bulls_food_catalog_cache')||'null');return raw&&Array.isArray(raw.categories)?mergeFoodCatalogWithDefaults(raw):null;}catch(e){return null;}}
 async function loadFoodOptions(){
-  if(MODE==='local'){FOOD_OPTIONS=cachedFoodCatalog()||mergeFoodCatalogWithDefaults(null);return FOOD_OPTIONS;}
+  if(MODE==='local'){FOOD_OPTIONS=cachedFoodCatalog()||mergeFoodCatalogWithDefaults(null);FOOD_OPTIONS_LOAD_ERROR='';return FOOD_OPTIONS;}
+  if(navigator.onLine===false){FOOD_OPTIONS=cachedFoodCatalog()||mergeFoodCatalogWithDefaults(FOOD_OPTIONS);FOOD_OPTIONS_LOAD_ERROR='';return FOOD_OPTIONS;}
   try{
     const doc=await cloudGet(db.collection('foodOptions').doc('main'),'catálogo de alimentos');
     if(doc.exists){
@@ -3582,7 +3587,8 @@ async function loadFoodOptions(){
       if(CURRENT_USER?.role==='trainer'&&Number(stored.catalogVersion)!==FOOD_CATALOG_VERSION)await cloudWrite(db.collection('foodOptions').doc('main').set(FOOD_OPTIONS),'salvar opções de alimentos');
     }else if(CURRENT_USER?.role==='trainer'){FOOD_OPTIONS=defaultFoodOptions();await cloudWrite(db.collection('foodOptions').doc('main').set(FOOD_OPTIONS),'salvar opções de alimentos');}
     else FOOD_OPTIONS=cachedFoodCatalog()||defaultFoodOptions();
-  }catch(e){console.error('loadFoodOptions',e);FOOD_OPTIONS=cachedFoodCatalog()||defaultFoodOptions();}
+    FOOD_OPTIONS_LOAD_ERROR='';
+  }catch(e){console.error('loadFoodOptions',e);FOOD_OPTIONS_LOAD_ERROR='Não foi possível confirmar a lista de alimentos no servidor.';FOOD_OPTIONS=cachedFoodCatalog()||defaultFoodOptions();}
   cacheFoodCatalog();return FOOD_OPTIONS;
 }
 async function persistFoodOptions(){

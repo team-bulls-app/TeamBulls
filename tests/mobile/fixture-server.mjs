@@ -97,11 +97,12 @@ window.setQueueAccount=(uid,role)=>{CURRENT_USER={uid,role};dispatchEvent(new Ev
 // A separate food fixture runs the canonical catalog, rendering and choice persistence.
 const foodSetup=`let CURRENT_USER={uid:'student-test',role:'student'},MODE='local';
 const meal={id:'meal-test',items:'0,25 porção de carboidrato\\n1 porção de proteína\\nÁgua'},variant={id:'variant-test',meals:[meal]},plan={id:'diet-test',variants:[variant]};
+try{const fixtureItems=localStorage.getItem('tb-food-choice-fixture-meal');if(fixtureItems)meal.items=fixtureItems;}catch(error){}
 const DIET_CONTEXT={targetUid:'student-test'},MEAL_CTX={targetUid:'student-test',listId:'diet-meals-list',emptyId:'diet-meals-empty',canToggleDone:true},MEAL_PLAN_CACHE={meals:[meal]},FOOD_CATALOG_VERSION=2;
 const currentDiet=()=>plan,currentDietVariant=()=>variant,today=()=> '2026-11-18',uid=()=>crypto.randomUUID(),esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;'),jsArg=JSON.stringify,isMealDoneToday=()=>false,loadFoodOptions=async()=>FOOD_OPTIONS,showToast=()=>{};async function openDietDetail(){}
 ${slice('function normalizedName(','function sessionFingerprint(')}
 ${slice('function defaultFoodOptions(','const DEFAULT_EXERCISE_VIDEO_URLS=')}
-const FOOD_OPTIONS=defaultFoodOptions();
+const FOOD_OPTIONS=(()=>{const key='tb-food-choice-fixture-options';try{const saved=localStorage.getItem(key);if(saved)return JSON.parse(saved);}catch(error){}const value=defaultFoodOptions();try{localStorage.setItem(key,JSON.stringify(value));}catch(error){}return value;})();
 ${slice('function renderMealsList(','function openAddMealModal(')}
 window.errors=[];addEventListener('error',e=>errors.push(e.error?.stack||e.message));addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));
 window.mixedRow=()=>[...document.querySelectorAll('[data-tb-food-row]')].find(row=>JSON.parse(row.dataset.tbFoodRow).at(-1)==='misc');`;

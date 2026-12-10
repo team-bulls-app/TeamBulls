@@ -116,6 +116,16 @@ export async function checkFoodChoices(){
   const race=foodApp({remote:a.remote,readFailure:true,date:'2026-10-10'});await race.ready();await race.api.save(race.ctx(),race.chicken().id);
   assert.equal([...race.remote.values()][0].date,'2026-10-08');assert.equal(race.writes.length,1);
 
+  const failedReadOptions={local:a.local,remote:a.remote,readFailure:true},unverified=foodApp(failedReadOptions);await unverified.api.refresh(true);
+  assert.ok(unverified.api.status().loadError,'A failed online read must be visible to the diet screen.');
+  assert.ok(unverified.list.innerHTML.includes('Não foi possível confirmar seus alimentos salvos.'),'The student must see a retry banner for an unconfirmed server read.');
+  assert.ok(unverified.list.innerHTML.includes('100 g'),'A failed read must keep the last locally saved choice visible after reopening.');
+  assert.match(unverified.list.innerHTML,/disabled/,'Food changes must stay blocked until saved choices are confirmed.');
+  failedReadOptions.readFailure=false;assert.equal(await unverified.api.refresh(true),true);
+  assert.equal(unverified.api.status().loadError,'');assert.ok(unverified.list.innerHTML.includes('100 g'),'A successful retry must restore the server choice.');
+  const catalogFailed=foodApp({remote:a.remote});catalogFailed.context.FOOD_OPTIONS_LOAD_ERROR='catalogue unavailable';
+  await catalogFailed.api.refresh(true);assert.ok(catalogFailed.api.status().loadError,'A cached catalog must not be mistaken for a server-confirmed catalog.');
+
   let release;const gate=new Promise(resolve=>{release=resolve;});
   const late=foodApp({gate,shortTimeout:true});await late.ready();await late.api.save(late.ctx(),late.chicken().id);
   assert.equal(late.remote.size,0);assert.ok(late.list.innerHTML.includes('Sincronizando'));
@@ -158,7 +168,7 @@ export async function checkFoodChoices(){
   vm.runInNewContext(core.slice(core.indexOf('async function fetchCompletionsToday('),core.indexOf('function isMealDoneToday(')),completionContext);
   assert.deepEqual([...await completionContext.fetchCompletionsToday('student-a')],['done']);
   assert.ok(fs.readFileSync('modules/v107-operations.js','utf8').includes("filter(item=>item.recordType!=='food_choice')"));
-  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices12';
+  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices13';
   for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes(src),file);
   assert.ok(!source.includes('setInterval('));assert.ok(!source.includes("collection('mealPlans')"));
   console.log('APROVADO — escolhas por porção: tabela real, botões, quantidades, reabertura, offline, erro, confirmação tardia, isolamento e conclusão independente.');

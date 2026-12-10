@@ -6,6 +6,7 @@ export default defineConfig({
   projects:[
     {name:'android-small',use:{browserName:'chromium',viewport:{width:360,height:800},isMobile:true,hasTouch:true,deviceScaleFactor:2}},
     {name:'iphone-webkit',use:{browserName:'webkit',viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3}},
+    {name:'iphone-14-pro-max',use:{browserName:'webkit',viewport:{width:430,height:932},isMobile:true,hasTouch:true,deviceScaleFactor:3}},
     {name:'android-large',use:{browserName:'chromium',viewport:{width:412,height:915},isMobile:true,hasTouch:true,deviceScaleFactor:3}}
   ]
 });
