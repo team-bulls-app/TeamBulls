@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 
 test('gordura stays mapped to its own food selector and does not jump on iPhone',async({page})=>{
   await page.goto('/food');
+  await expect.poll(()=>page.evaluate(()=>!!window.TeamBullsStudentFoodChoices)).toBe(true);
+  await page.evaluate(async()=>{meal.items+='\n1 porção de gordura\n1 porção de fruta';localStorage.setItem('tb-food-choice-fixture-meal',meal.items);await window.TeamBullsStudentFoodChoices.refresh(true);});
   const fat=page.getByLabel('Alimento 1 para 1 porção de gordura');
   const fruit=page.getByLabel('Alimento 1 para 1 porção de fruta');
   const fatRow=page.locator('[data-tb-food-row]').filter({has:fat});
