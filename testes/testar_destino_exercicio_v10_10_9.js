@@ -25,6 +25,7 @@ const context={
   CURRENT_DIET_ID:'',CURRENT_DIET_VARIANT_ID:'',
   document:{
     readyState:'complete',
+    getElementById(){return null;},
     querySelector(selector){return selector==='.screen.active'?{id:activeScreen}:null;},
     querySelectorAll(selector){return selector==='.modal-backdrop.open'?[...modals].map(id=>({id})):[];},
     addEventListener(){}
