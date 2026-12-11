@@ -231,13 +231,15 @@
   const snapshots=new Map();let sequence=0,currentKey='',sentinelKey='',rootKey='',restoring=false,initialized=false,pendingModalBack='';
   const activeScreen=()=>document.querySelector('.screen.active')?.id||'screen-loading';
   const entityId=value=>String(value?.uid||value?.id||value||'');
+  const account=()=>typeof CURRENT_USER!=='undefined'&&CURRENT_USER?JSON.stringify([CURRENT_USER.uid,CURRENT_USER.role]):'';
+  const scrollers=screen=>[document.scrollingElement,document.getElementById('app'),document.getElementById(screen)];
   function capture(screen=activeScreen()){
-    return{screen,modals:[...document.querySelectorAll('.modal-backdrop.open')].map(modal=>modal.id),curWorkout:typeof CUR_WORKOUT!=='undefined'?CUR_WORKOUT:null,curDay:typeof CUR_DAY!=='undefined'?CUR_DAY:'',curEx:typeof CUR_EX!=='undefined'?CUR_EX:null,viewStudent:typeof VIEW_STUDENT!=='undefined'?VIEW_STUDENT:null,viewStudentWorkout:typeof VIEW_STUDENT_WORKOUT!=='undefined'?VIEW_STUDENT_WORKOUT:null,viewStudentDay:typeof VIEW_STUDENT_DAY!=='undefined'?VIEW_STUDENT_DAY:'',viewStudentExercise:typeof VIEW_STUDENT_EXERCISE!=='undefined'?VIEW_STUDENT_EXERCISE:null,currentDietId:typeof CURRENT_DIET_ID!=='undefined'?CURRENT_DIET_ID:'',dietVariantId:typeof CURRENT_DIET_VARIANT_ID!=='undefined'?CURRENT_DIET_VARIANT_ID:''};
+    return{screen,account:account(),scroll:scrollers(screen).map(el=>[el?.scrollLeft||0,el?.scrollTop||0]),modals:[...document.querySelectorAll('.modal-backdrop.open')].map(modal=>modal.id),curWorkout:typeof CUR_WORKOUT!=='undefined'?CUR_WORKOUT:null,curDay:typeof CUR_DAY!=='undefined'?CUR_DAY:'',curEx:typeof CUR_EX!=='undefined'?CUR_EX:null,viewStudent:typeof VIEW_STUDENT!=='undefined'?VIEW_STUDENT:null,viewStudentWorkout:typeof VIEW_STUDENT_WORKOUT!=='undefined'?VIEW_STUDENT_WORKOUT:null,viewStudentDay:typeof VIEW_STUDENT_DAY!=='undefined'?VIEW_STUDENT_DAY:'',viewStudentExercise:typeof VIEW_STUDENT_EXERCISE!=='undefined'?VIEW_STUDENT_EXERCISE:null,currentDietId:typeof CURRENT_DIET_ID!=='undefined'?CURRENT_DIET_ID:'',dietVariantId:typeof CURRENT_DIET_VARIANT_ID!=='undefined'?CURRENT_DIET_VARIANT_ID:''};
   }
   function contextSignature(snapshot){
     if(!snapshot)return'';
     return[
-      snapshot.screen||'',entityId(snapshot.curWorkout),snapshot.curDay||'',entityId(snapshot.curEx),
+      snapshot.account||'',snapshot.screen||'',entityId(snapshot.curWorkout),snapshot.curDay||'',entityId(snapshot.curEx),
       entityId(snapshot.viewStudent),entityId(snapshot.viewStudentWorkout),snapshot.viewStudentDay||'',
       entityId(snapshot.viewStudentExercise),snapshot.currentDietId||'',snapshot.dietVariantId||''
     ].join('|');
@@ -253,8 +255,19 @@
     const previousKey=String(state?.parentKey||'');
     return previousKey&&snapshots.has(previousKey)?[previousKey,snapshots.get(previousKey)]:null;
   }
+  function backFrom(screen){
+    const prior=previousEntry();
+    if(activeScreen()!==screen||!prior||prior[1].screen===screen||prior[1].account!==account())return false;
+    history.back();
+    return true;
+  }
   function restoreState(state){
     const snapshot=snapshots.get(state?.key);if(!snapshot)return;
+    if(snapshot.account!==account()){
+      const safe=stateFor(capture(),{root:true,parentKey:sentinelKey});
+      history.replaceState(safe,'',location.href);currentKey=safe.key;
+      return;
+    }
     const sameView=contextSignature(capture())===contextSignature(snapshot);
     restoring=true;
     try{
@@ -265,7 +278,15 @@
         if(!expected.has(modal.id)&&!reference)window.__TB_HISTORY_BASE_CLOSE__?.(modal.id);
       }
       restoreContext(snapshot);
-      if(!sameView)window.__TB_HISTORY_BASE_SHOW__?.(snapshot.screen);
+      if(!sameView){
+        window.__TB_HISTORY_BASE_SHOW__?.(snapshot.screen);
+        if(activeScreen()===snapshot.screen){
+          scrollers(snapshot.screen).forEach((el,index)=>{
+            const [left,top]=snapshot.scroll?.[index]||[0,0];
+            if(el)el.scrollTo?.({left,top,behavior:'instant'});
+          });
+        }
+      }
     }finally{restoring=false;}
     currentKey=state.key;
   }
@@ -275,9 +296,12 @@
     const baseShow=window.showScreen,baseOpen=window.openModal,baseClose=window.closeModal;window.__TB_HISTORY_BASE_SHOW__=baseShow;window.__TB_HISTORY_BASE_CLOSE__=baseClose;
     const initial=capture(),sentinel=stateFor(initial,{sentinel:true,parentKey:''}),root=stateFor(initial,{root:true,parentKey:sentinel.key});sentinelKey=sentinel.key;rootKey=root.key;history.replaceState(sentinel,'',location.href);history.pushState(root,'',location.href);currentKey=root.key;
     window.showScreen=function(id,token=null){
-      const before=activeScreen(),stored=snapshots.get(currentKey)||capture(before),result=baseShow.call(this,id,token);
+      const before=activeScreen(),stored=snapshots.get(currentKey)||capture(before);
+      const scroll=scrollers(before).map(el=>[el?.scrollLeft||0,el?.scrollTop||0]);
+      const result=baseShow.call(this,id,token);
       if(result===false||restoring||!id)return result;
       const snapshot=capture(id);
+      if(before!==id&&stored.account===snapshot.account)stored.scroll=scroll;
       if(id===before){
         if(contextSignature(stored)!==contextSignature(snapshot)){
           const next=stateFor(snapshot);history.pushState(next,'',location.href);currentKey=next.key;
@@ -321,7 +345,7 @@
       return result;
     };
     addEventListener('popstate',event=>{pendingModalBack='';const state=event.state;if(!state?.teamBulls){const guard=stateFor(capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}if(state.sentinel){const guard=stateFor(snapshots.get(state.key)||capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}restoreState(state);});
-    window.TeamBullsNavigation=Object.freeze({back:()=>history.back(),current:()=>history.state,syncCurrent:()=>syncCurrentSnapshot(capture()),signature:()=>contextSignature(capture())});
+    window.TeamBullsNavigation=Object.freeze({back:()=>history.back(),backFrom,current:()=>history.state,syncCurrent:()=>syncCurrentSnapshot(capture()),signature:()=>contextSignature(capture())});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(init,0),{once:true});else setTimeout(init,0);
 })();

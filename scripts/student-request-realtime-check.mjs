@@ -18,7 +18,7 @@ for(const modulePath of ['modules/student-request-realtime-v10_10_32.js',submitP
   assert(syntax.status===0,`Módulo possui JavaScript inválido (${modulePath}): ${String(syntax.stderr||'').trim()}`);
 }
 
-const moduleUrl='./modules/student-request-realtime-v10_10_32.js?v=10.10.32-studentrealtime6';
+const moduleUrl='./modules/student-request-realtime-v10_10_32.js?v=10.10.32-studentrealtime7';
 assert(config.includes(`'${moduleUrl}'`),'Loader prioritário do aluno não inclui a sincronização realtime atual.');
 const priority=config.match(/const studentPriorityModules=\[([\s\S]*?)\n  \];/)?.[1]||'';
 assert(priority.includes(moduleUrl),'Sincronização realtime precisa estar no runtime prioritário do aluno.');

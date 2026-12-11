@@ -12,11 +12,12 @@ test('cluster records two blocks per set and times both kinds of rest',async({pa
   const first=series.first(),last=series.last();
   await expect(first.locator('.cluster-blocks small')).toHaveText(['4–6 reps','4–6 reps']);
   await expect(first.getByText('Carga da série (kg)',{exact:true})).toBeVisible();
-  const [load,blocks]=await Promise.all([
-    first.getByLabel('Carga realizada').boundingBox(),
-    first.locator('.cluster-blocks').boundingBox()
-  ]);
-  expect(load.y+load.height).toBeLessThanOrEqual(blocks.y);
+  const verticalGap=await first.evaluate(row=>{
+    const load=row.querySelector('[aria-label="Carga realizada"]').getBoundingClientRect();
+    const blocks=row.querySelector('.cluster-blocks').getBoundingClientRect();
+    return blocks.top-load.bottom;
+  });
+  expect(verticalGap).toBeGreaterThanOrEqual(0);
   await first.getByLabel('Carga realizada').fill('40');
   await first.getByLabel('Repetições do bloco 1').fill('4');
   await first.getByRole('button',{name:'20 s',exact:true}).click();

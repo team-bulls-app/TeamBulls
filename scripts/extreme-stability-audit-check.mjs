@@ -55,7 +55,7 @@ for(const field of ['cacheExercises','cacheWorkouts']){
 }
 // The trainer reader follows the same partial-cache preservation rule.
 {
- const nodes=new Map(),c={VIEW_STUDENT:{uid:'s',workouts:structuredClone(original)},TRAINER_STUDENT_LOAD_SEQ:0,console:quiet,
+ const nodes=new Map(),c={CURRENT_USER:{uid:'coach',role:'trainer'},VIEW_STUDENT:{uid:'s',workouts:structuredClone(original)},TRAINER_STUDENT_LOAD_SEQ:0,console:quiet,
    document:{getElementById:id=>{if(!nodes.has(id))nodes.set(id,{style:{},textContent:'',innerHTML:''});return nodes.get(id);}},
    studentArchiveCode:()=>'',esc:value=>String(value||''),jsArg:JSON.stringify,loadSessionArchive:()=>[],hydrateWorkoutSessions:value=>value,
    normalizeWorkoutCollection:value=>value,buildHistoryByName:()=>({}),runWhenIdle(){},normalizedName:value=>String(value||''),activeWorkoutId:()=> 'w',lastDate:()=>'',getWorkoutDays:()=>[],v104CycleMeta:()=>'',HISTORY_BY_NAME:{},
@@ -65,6 +65,11 @@ for(const field of ['cacheExercises','cacheWorkouts']){
  assert.equal(c.VIEW_STUDENT.workouts[0].exercises[0].id,'chair');
  c.fetchCloudStructure=async()=>({source:'server',workouts:[]});
  assert.equal(await c.renderTrainerStudent({uid:'s',name:'Aluno'}),true);assert.equal(c.VIEW_STUDENT.workouts.length,0);
+ c.CURRENT_USER={uid:'s',role:'student'};
+ let studentReads=0;c.fetchCloudStructure=async()=>{studentReads++;return{source:'server',workouts:[]};};
+ await c.renderTrainerStudent({uid:'s',name:'Aluno'});
+ assert.equal(studentReads,0,'Student sessions must not start a trainer file read');
+ c.CURRENT_USER={uid:'coach',role:'trainer'};
  for(const base of ['V102_RENDER_TRAINER_STUDENT','V109_RENDER_TRAINER_STUDENT']){
   const line=core.split('\n').find(line=>line.startsWith('renderTrainerStudent=async function(student)')&&line.includes(base));assert(line);
   c[base]=async()=>false;c.loadTrainerCheckinSchedule=async()=>{};c.loadTrainerProtocolReview=async()=>{};

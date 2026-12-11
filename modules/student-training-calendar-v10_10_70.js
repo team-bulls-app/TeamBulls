@@ -261,6 +261,7 @@
   }
   function setCompletionPanel(workout,day,uid){
     const host=document.getElementById('student-workout-completion');if(!host||!workout||!day)return;
+    renderStudentScheduleNotice(workout,day,uid);
     const state=stateFor(workout,uid),week=currentWeek(workout,uid),record=completionFor(workout,week,day,uid),days=workoutDays(workout),done=days.filter(item=>completionFor(workout,week,item,uid)).length;
     const canWrite=studentCanComplete(uid),allDone=isWeekComplete(workout,week,uid),cycleDone=week===8&&allDone;
     const pending=Object.values(readLocal(uid).completions).filter(item=>item.workoutId===String(workout.id)&&item.startDate===cycleStartDate(workout)&&item.pendingSync);
@@ -287,11 +288,14 @@
     const host=document.getElementById('student-workout-completion');if(!host)return;
     let workout=null,dayName='',uid=ownerUid();try{if(typeof CUR_WORKOUT!=='undefined')workout=getW(CUR_WORKOUT);dayName=String(CUR_DAY||'');}catch(error){}
     const day=workoutDays(workout).find(item=>String(item.name)===dayName||normalizedDay(item.name)===normalizedDay(dayName));
-    if(!workout||!day){host.innerHTML='';return;}
+    if(!workout||!day){host.innerHTML='';renderStudentScheduleNotice(null,null,uid);return;}
     const before=currentWeek(workout,uid);try{LAST_SESSION_WEEK=before;}catch(error){}
     setCompletionPanel(workout,day,uid);
-    loadCycleData(workout,uid).then(()=>{
-      if(document.getElementById('student-workout-completion')!==host||ownerUid()!==uid||CUR_WORKOUT!==workout.id||normalizedDay(CUR_DAY)!==normalizedDay(day.name))return;
+    const active=uid?homeWorkout():null;
+    const loads=[loadCycleData(workout,uid)];
+    if(active&&String(active.id)!==String(workout.id))loads.push(loadCycleData(active,uid));
+    Promise.all(loads).then(()=>{
+      if(document.getElementById('student-workout-completion')!==host||ownerUid()!==uid||String(CUR_WORKOUT)!==String(workout.id)||normalizedDay(CUR_DAY)!==normalizedDay(day.name))return;
       const after=currentWeek(workout,uid);try{LAST_SESSION_WEEK=after;}catch(error){}
       setCompletionPanel(workout,day,uid);
       if(after!==before&&document.getElementById('screen-day')?.classList.contains('active'))setTimeout(()=>{if(typeof renderDay==='function')renderDay();},0);
@@ -413,7 +417,8 @@
     if(validDate(workout.startDate)&&date<workout.startDate)return {status:'future'};
     const days=workoutDays(workout),week=currentWeek(workout,uid),cycleStart=cycleStartDate(workout),data=readLocal(uid);
     const completions=Object.values(data.completions).filter(item=>item.workoutId===String(workout.id)&&item.startDate===cycleStart&&item.completedDate<=date);
-    if(completions.some(item=>item.completedDate===date))return {status:'today-complete',week};
+    const completedToday=completions.find(item=>item.completedDate===date);
+    if(completedToday)return {status:'today-complete',workout,week,day:days.find(day=>String(day.id)===String(completedToday.dayId))};
     const ordered=days.map(day=>{
       const exercises=exercisesForDay(workout,day.name);
       let latest='';
@@ -436,6 +441,33 @@
     const weekdays=workout.trainingRecommendations?.weekdays;
     const rest=Array.isArray(weekdays)&&weekdays.length&&!weekdays.includes(weekday);
     return next?{status:rest?'rest':'ready',workout,week,day:next.day}:{status:ordered.some(item=>item.exercises.length)?'cycle-complete':'empty',week};
+  }
+  function matchesScheduledDay(plan,workout,day){
+    return !!plan.workout&&!!plan.day&&String(plan.workout.id)===String(workout.id)&&String(plan.day.id)===String(day.id);
+  }
+  function renderStudentScheduleNotice(workout,day,uid){
+    let notice=document.getElementById('student-day-schedule-notice');
+    const planned=workout&&day&&uid&&currentUser()?.role!=='trainer'&&snapshots.has(uid)
+      ?homeTraining(homeWorkout(),uid,today()):null;
+    const show=planned?.day&&['ready','today-complete'].includes(planned.status)&&!matchesScheduledDay(planned,workout,day);
+    if(!show){
+      if(notice){notice.hidden=true;renderBattleContent(notice,'');}
+      return;
+    }
+    if(!notice){
+      const summary=document.getElementById('student-day-summary');
+      if(!summary)return;
+      notice=document.createElement('div');
+      notice.id='student-day-schedule-notice';
+      notice.className='student-day-schedule-notice';
+      notice.setAttribute('role','status');
+      summary.before(notice);
+    }
+    const detail=planned.status==='today-complete'?'Treino de hoje já concluído':'Programado para hoje';
+    const description=String(planned.workout.id)!==String(workout.id)
+      ?planned.workout.name+' · '+planned.day.name:planned.day.name;
+    notice.hidden=false;
+    renderBattleContent(notice,'<strong>Este não é o treino de hoje.</strong><span>'+detail+' · '+escapeHtml(description)+'</span>');
   }
   function beginGuide(workout,day,uid,week,repeat=false){
     if(!studentCanComplete(uid)||readGuide(uid)||!workout||!day||(!repeat&&completionFor(workout,week,day,uid)))return false;
@@ -468,7 +500,7 @@
     const recent=completions.sort((a,b)=>b.completedDate.localeCompare(a.completedDate)||(Number(b.completedAtMs)||0)-(Number(a.completedAtMs)||0))[0];
     const last=recent&&recent.workoutId===String(workout.id)&&recent.startDate===cycleStartDate(workout)&&recent.dayId===String(day.id);
     const planned=homeTraining(homeWorkout(),uid,date);
-    const samePlan=planned.workout?.id===workout.id&&planned.day?.id===day.id;
+    const samePlan=matchesScheduledDay(planned,workout,day);
     const recommendation=planned.status==='ready'&&!samePlan?` O treino recomendado agora é “${planned.day.name}”.`:'';
     let warning=null;
     if(last){
@@ -668,8 +700,32 @@
   function guideQueueText(context){
     const next=context.queue[1],pending=new Set([...(context.guide.occupied||[]),...(context.guide.deferred||[]),...(context.guide.waitingIds||[])]);
     const waiting=context.queue.filter(item=>pending.has(String(item.id))).map(item=>escapeHtml(item.name));
-    return (next?'<p class="student-guided-context">A seguir · '+escapeHtml(next.name)+'</p>':'')+
-      (waiting.length?'<p class="student-guided-context">Aguardando · '+waiting.join(', ')+'</p>':'');
+    return (next?'<p class="student-guided-context"><strong>A seguir</strong> '+escapeHtml(next.name)+'</p>':'')+
+      (waiting.length?'<p class="student-guided-context"><strong>Aguardando</strong> '+waiting.join(', ')+'</p>':'');
+  }
+  function guidedPrescription(exercise,week){
+    const prescription=prescriptionCompactSummary(exercise,week);
+    const sets=prescription?.rx?.sets||[];
+    if(!sets.length)return '<p class="student-guided-context">Nenhuma série prescrita para esta semana.</p>';
+
+    const bc=typeof exerciseHasBcTechnique==='function'&&exerciseHasBcTechnique(exercise,week);
+    const unit=exerciseResultUnit(exercise,week);
+    const targets=sets.map(set=>bc?prescription.reps:prescribedRangeLabel(set));
+    const sameTarget=targets.every(target=>target===targets[0]);
+    const variedEffort=sets.some(set=>set.ger!==sets[0].ger||set.backoff);
+    const targetLabel=bc?'Meta de carga':unit==='seg'?'Tempo por série':'Reps por série';
+    const targetValue=sameTarget?targets[0]:'Variam';
+    const detail=!sameTarget||variedEffort
+      ?'<ol class="student-guided-prescribed-sets" aria-label="Metas de cada série">'+sets.map((set,index)=>{
+        const target=targets[index]+(bc?'':' '+unit);
+        const effort=[formatGerLevel(set.ger),set.backoff?'Back Off Set':''].filter(Boolean).join(' · ');
+        return '<li><span>Série '+(index+1)+'</span><strong>'+escapeHtml(target)+'</strong><small>'+escapeHtml(effort)+'</small></li>';
+      }).join('')+'</ol>'
+      :prescription.ger?'<p class="student-guided-effort">'+escapeHtml(prescription.ger)+'</p>':'';
+    return '<div class="student-guided-prescription"><dl class="student-guided-metrics">'+
+      '<div><dt>Séries</dt><dd>'+sets.length+'</dd></div>'+
+      '<div><dt>'+targetLabel+'</dt><dd>'+escapeHtml(targetValue)+(sameTarget&&unit==='seg'&&!bc?' <small>s</small>':'')+'</dd></div>'+
+      '</dl>'+detail+'</div>';
   }
   function guidedPanel(guide){
     const context=guideContext(guide);
@@ -687,15 +743,14 @@
       const {alternatives,variant}=guidedVariant(exercise,guide);
       const name=variant?.name||exercise.name;
       const video=navigator.onLine!==false&&canUseCatalogVideos()&&extractYouTubeId(variant?variant.videoUrl:resolveExerciseVideoUrl(exercise));
-      const prescription=prescriptionCompactSummary(exercise,guide.week);
       const techniques=typeof studentTechniqueLabels==='function'?studentTechniqueLabels(exercise,guide.week,true):'';
       step=`<div class="student-guided-step"><h3 tabindex="-1">${escapeHtml(name)}</h3>
         ${variant?`<p class="student-guided-context">Substitui ${escapeHtml(exercise.name)}</p>`:''}
-        ${prescription?.rx?.sets?.length?`<p class="student-guided-prescription">${escapeHtml(prescription.reps)} · ${escapeHtml(prescription.ger)}</p>`:''}
-        ${techniques}${exercise.instructions?`<p class="student-guided-instructions">${escapeHtml(exercise.instructions)}</p>`:''}
+        ${guidedPrescription(exercise,guide.week)}
+        <div class="student-guided-actions student-guided-primary">${guideButton('Registrar séries','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Seguir','finishExercise()')}</div>
+        ${techniques}${exercise.instructions?`<div class="student-guided-instruction-box"><strong>Orientação do treinador</strong><p class="student-guided-instructions">${escapeHtml(exercise.instructions)}</p></div>`:''}
         ${video?`<div class="student-guided-video"><span>Vídeo de execução</span><iframe title="Vídeo de execução de ${escapeHtml(name)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/${escapeHtml(video)}?rel=0" allow="encrypted-media; picture-in-picture" allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation"></iframe><a href="https://www.youtube.com/watch?v=${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube</a></div>`:''}
         ${alternatives.length?`<label class="student-guided-substitution"><span>Substituir exercício</span><select class="form-input" onchange="TeamBullsWorkoutCompletion.selectGuidedVariant(this)"><option value="">${escapeHtml(exercise.name)} (prescrito)</option>${alternatives.map(item=>`<option value="${escapeHtml(item.id)}"${variant?.id===item.id?' selected':''}>${escapeHtml(item.name)}</option>`).join('')}</select></label>`:''}
-        <div class="student-guided-actions student-guided-primary">${guideButton('Registrar séries','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Seguir','finishExercise()')}</div>
         ${guidedRestPanel()}${guideQueueText(context)}
         ${remaining.length>1?`<details class="student-guided-options"><summary>Pular exercício</summary><div class="student-guided-actions">${guideButton('Aparelho ocupado','postponeExercise(true)')}${guideButton('Desconforto ou outro problema','postponeExercise(false)')}</div></details>`:''}</div>`;
     }
@@ -705,6 +760,22 @@
   }
   const style=document.createElement('style');style.textContent=`
     .student-guided-card{border:1px solid var(--border-l);border-left:3px solid var(--accent);background:var(--surface);padding:12px;margin:12px 0}
+    .student-guided-step .student-guided-prescription{display:grid;gap:7px;min-width:0}
+    .student-guided-step .student-guided-metrics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:0}
+    .student-guided-metrics>div{display:grid;gap:3px;align-content:center;min-width:0;min-height:72px;padding:10px 12px;border-radius:7px;background:#942332;color:#fff}
+    .student-guided-metrics dt{font:700 calc(.85rem * var(--font-scale,1))/1.2 'Barlow',system-ui,sans-serif}
+    .student-guided-metrics dd{margin:0;font:800 calc(1.8rem * var(--font-scale,1))/1.05 'Barlow Condensed','Arial Narrow',sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .student-guided-metrics dd small{font-size:.65em}
+    .student-guided-effort{margin:0;color:var(--text-dim);font:600 calc(.8rem * var(--font-scale,1))/1.4 'DM Mono',monospace}
+    .student-guided-prescribed-sets{display:grid;gap:4px;margin:0;padding:0;list-style:none}
+    .student-guided-prescribed-sets li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:2px 8px;padding:7px 9px;border-radius:5px;background:var(--card);color:var(--text);overflow-wrap:anywhere}
+    .student-guided-prescribed-sets small{grid-column:2;color:var(--text-dim)}
+    .student-guided-instruction-box{display:grid;gap:3px;padding:9px 11px;border:1px solid var(--border);border-radius:6px}
+    .student-guided-instruction-box>strong,.student-guided-context>strong{color:var(--text)}
+    .student-day-schedule-notice[hidden]{display:none}
+    .student-day-schedule-notice{display:grid;gap:4px;margin:0 0 12px;padding:9px 12px;border:1px solid var(--border-l);border-inline-start:3px solid var(--accent);border-radius:7px;background:var(--surface);font:500 calc(.875rem * var(--font-scale,1))/1.35 'Barlow',system-ui,sans-serif;color:var(--text-dim);overflow-wrap:anywhere}
+    .student-day-schedule-notice strong{color:var(--text)}
+    @media(max-width:340px){.student-guided-metrics>div{padding-inline:8px}.student-guided-metrics dd{font-size:calc(1.5rem * var(--font-scale,1))}}
     .student-guided-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
     .student-guided-card .student-guided-actions.guided-rest-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
     .student-guided-card [data-guide-clock]{align-self:center;font:700 1.3rem/1.2 monospace;font-variant-numeric:tabular-nums}
@@ -729,6 +800,11 @@
   if(originalRenderTsDay)renderTsDay=function(){const result=originalRenderTsDay.apply(this,arguments);document.getElementById('student-workout-completion')?.replaceChildren();return result;};
 
   function monthKey(year,month){return String(year)+'-'+String(month+1).padStart(2,'0');}
+  const calendarCacheKey=(year,month)=>JSON.stringify([currentUser()?.uid||'',currentUser()?.role||'',calendarUid(),monthKey(year,month)]);
+  function cacheCalendarMonth(key,events){
+    monthCache.set(key,events);
+    if(monthCache.size>6)monthCache.delete(monthCache.keys().next().value);
+  }
   function monthBounds(year,month){const start=monthKey(year,month)+'-01',last=new Date(year,month+1,0).getDate();return{start,end:monthKey(year,month)+'-'+String(last).padStart(2,'0'),prefix:monthKey(year,month)};}
   function calendarWorkouts(){try{if(currentUser()?.role==='trainer')return VIEW_STUDENT?.workouts||[];return getWorkouts()||[];}catch(error){return[];}}
   function calendarTrainingEvents(year,month){
@@ -745,12 +821,12 @@
       const diet=LOCAL_DB?.mealPlan;
       meals.push(...(diet?.meals||[]),...(diet?.plans||[]).flatMap(plan=>plan.variants?.length?plan.variants.flatMap(variant=>variant.meals||[]):plan.meals||[]));
     }
-    for(const meal of meals)for(const date of(Array.isArray(meal.doneDates)?meal.doneDates:[]))if(String(date).startsWith(prefix))pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:String(meal.name||'Refeição')});
+    for(const meal of meals)for(const date of(Array.isArray(meal.doneDates)?meal.doneDates:[]))if(String(date).startsWith(prefix))pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:String(meal.name||'Refeição'),mealId:meal.id});
     try{for(const log of(LOCAL_DB?.freeMealLogs||[])){const date=String(log.date||'');if((!log.userId||log.userId===uid)&&date.startsWith(prefix))(events[date]||(events[date]=[])).push({kind:'food',label:'Refeição livre',detail:String(log.mealName||'Refeição livre')});}}catch(error){}
     for(const record of Object.values(readLocal(uid).completions)){const date=String(record.completedDate||'');if(date.startsWith(prefix))(events[date]||(events[date]=[])).push({kind:'completion',label:'Treino concluído',detail:`${String(record.dayName||'Dia de treino')} · semana ${Number(record.week)||1}`});}
     return events;
   }
-  function pushUniqueEvent(events,date,event){const list=events[date]||(events[date]=[]),key=[event.kind,event.label,event.detail,event.sessionId].join('|');if(!list.some(item=>[item.kind,item.label,item.detail,item.sessionId].join('|')===key))list.push(event);}
+  function pushUniqueEvent(events,date,event){const list=events[date]||(events[date]=[]),key=[event.kind,event.label,event.detail,event.sessionId,event.mealId].join('|');if(!list.some(item=>[item.kind,item.label,item.detail,item.sessionId,item.mealId].join('|')===key))list.push(event);}
   function mealNameMap(documentData){
     const names=new Map(),add=meal=>{if(meal&&meal.id)names.set(String(meal.id),String(meal.name||meal.label||'Refeição'));};
     (documentData?.meals||[]).forEach(add);for(const plan of(documentData?.plans||[])){(plan.meals||[]).forEach(add);for(const variant of(plan.variants||[]))(variant.meals||[]).forEach(add);}
@@ -762,17 +838,18 @@
   }
   async function loadCalendarMonth(){
     if(typeof CAL_YEAR==='undefined'||typeof CAL_MONTH==='undefined')return;
-    const seq=++calendarLoadSeq,year=CAL_YEAR,month=CAL_MONTH,uid=calendarUid(),key=uid+'|'+monthKey(year,month),{start,end,prefix}=monthBounds(year,month);
+    const seq=++calendarLoadSeq,year=CAL_YEAR,month=CAL_MONTH,uid=calendarUid(),key=calendarCacheKey(year,month),{start,end,prefix}=monthBounds(year,month);
+    const current=()=>activeScreenId()==='screen-calendar'&&seq===calendarLoadSeq&&year===CAL_YEAR&&month===CAL_MONTH&&key===calendarCacheKey(year,month);
     if(!uid){if(currentUser()?.role==='trainer')showToast('Abra o arquivo de um aluno para ver o calendário.',true);return;}
     if(monthCache.has(key)){renderCalendar();return;}
     await ensureProgress(uid);
-    if(seq!==calendarLoadSeq||calendarUid()!==uid)return;
+    if(!current())return;
     const events=localCalendarFoodEvents(uid,year,month);
     if(mode()!=='cloud'||!currentUser()?.uid){
       const plan=await loadDietDocument().catch(()=>null);
-      if(seq!==calendarLoadSeq||uid!==calendarUid())return;
+      if(!current())return;
       addDietCalendarEvents(events,plan,start,end);
-      monthCache.set(key,events);renderCalendar();return;
+      cacheCalendarMonth(key,events);renderCalendar();return;
     }
     try{
       const [mealDocs,freeDocs,completionDocs,workoutDocs,dietDocument]=await Promise.all([
@@ -782,18 +859,20 @@
         queryMonth('sessions','userId',uid,start,end,'sessões do calendário'),
         loadDietDocument(uid).catch(()=>null)
       ]);
-      if(seq!==calendarLoadSeq||uid!==calendarUid()||year!==CAL_YEAR||month!==CAL_MONTH)return;
+      if(!current())return;
       addDietCalendarEvents(events,dietDocument,start,end);
       const mealNames=mealNameMap(dietDocument);
-      for(const doc of mealDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||item.recordType==='food_choice')continue;pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:mealNames.get(String(item.mealId||''))||'Refeição'});}
+      for(const doc of mealDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||item.recordType==='food_choice')continue;pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:mealNames.get(String(item.mealId||''))||'Refeição',mealId:item.mealId});}
       for(const doc of freeDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix))continue;pushUniqueEvent(events,date,{kind:'food',label:'Refeição livre',detail:String(item.mealName||'Refeição livre')});}
       for(const doc of completionDocs){const item=doc.data(),date=String(item.completedDate||'');if(!date.startsWith(prefix))continue;pushUniqueEvent(events,date,{kind:'completion',label:'Treino concluído',detail:`${String(item.dayName||'Dia de treino')} · semana ${Number(item.week)||1}`});}
-      for(const doc of workoutDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix))continue;const workout=calendarWorkouts().find(value=>String(value.id)===String(item.workoutId));const exercise=workout?.exercises?.find(value=>String(value.id)===String(item.exerciseId));if(!exercise)continue;const sameDate=calendarTrainingEvents(year,month)[date]||[];if(!sameDate.some(entry=>entry.sessionId===doc.id))pushUniqueEvent(events,date,{kind:'training',workoutId:workout.id,exerciseId:exercise.id,sessionId:doc.id,dayName:item.dayName||exercise.dayName||'Treino geral',exerciseName:item.exerciseName||exercise.name,workoutName:workout.name,workoutColor:workout.color,sets:Array.isArray(item.sets)?item.sets:[]});}
-      monthCache.set(key,events);renderCalendar();
-    }catch(error){if(seq===calendarLoadSeq){monthCache.set(key,events);renderCalendar();}}
+      const localSessions=new Set(Object.values(calendarTrainingEvents(year,month)).flat().map(entry=>entry.sessionId));
+      const workouts=new Map(calendarWorkouts().map(workout=>[String(workout.id),workout]));
+      for(const doc of workoutDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||localSessions.has(doc.id))continue;const workout=workouts.get(String(item.workoutId));const exercise=workout?.exercises?.find(value=>String(value.id)===String(item.exerciseId));if(!exercise)continue;pushUniqueEvent(events,date,{kind:'training',workoutId:workout.id,exerciseId:exercise.id,sessionId:doc.id,dayName:item.dayName||exercise.dayName||'Treino geral',exerciseName:item.exerciseName||exercise.name,workoutName:workout.name,workoutColor:workout.color,sets:Array.isArray(item.sets)?item.sets:[]});}
+      cacheCalendarMonth(key,events);renderCalendar();
+    }catch(error){if(current()){cacheCalendarMonth(key,events);renderCalendar();}}
   }
   function getCalendarMonthDataWithFood(year,month){
-    const data=calendarTrainingEvents(year,month),events=monthCache.get(calendarUid()+'|'+monthKey(year,month))||{};
+    const data=calendarTrainingEvents(year,month),events=monthCache.get(calendarCacheKey(year,month))||{};
     for(const [date,items] of Object.entries(events))data[date]=[...(data[date]||[]),...items];return data;
   }
   function renderCalendarMarkers(){
@@ -839,12 +918,12 @@
   const baseOpenCalendar=typeof openCalendar==='function'?openCalendar:null;
   openCalendar=function(){
     const user=currentUser();if(user?.role==='trainer'&&!trainerTargetUid()){showToast('Abra o arquivo de um aluno para ver o calendário.',true);return;}
-    calendarReturn=user?.role==='trainer'?'trainer-student':'home';const target=calendarUid();monthCache.delete(target+'|'+monthKey(new Date().getFullYear(),new Date().getMonth()));
+    calendarReturn=user?.role==='trainer'?'trainer-student':'home';const currentDate=new Date();monthCache.delete(calendarCacheKey(currentDate.getFullYear(),currentDate.getMonth()));
     if(baseOpenCalendar)baseOpenCalendar.apply(this,arguments);loadCalendarMonth();
     const title=document.querySelector('#screen-calendar .header-title');if(title&&user?.role==='trainer')title.textContent='CALENDÁRIO · '+String(VIEW_STUDENT?.name||'ALUNO');
   };
   const baseShiftMonth=typeof calShiftMonth==='function'?calShiftMonth:null;
-  if(baseShiftMonth)calShiftMonth=function(delta){const result=baseShiftMonth.apply(this,arguments);monthCache.delete(calendarUid()+'|'+monthKey(CAL_YEAR,CAL_MONTH));loadCalendarMonth();return result;};
+  if(baseShiftMonth)calShiftMonth=function(delta){const result=baseShiftMonth.apply(this,arguments);loadCalendarMonth();return result;};
   window.goBackFromCalendar=function(){if(calendarReturn==='trainer-student'&&trainerTargetUid()){goTrainerStudent();return;}if(currentUser()?.role==='trainer'){goTrainer();return;}goHome();};
 
   function dietForDate(dietDocument,date){
@@ -873,7 +952,7 @@
       const decision=dietForDate(dietDocument,date);
       if(!decision)continue;
       const {variant,reason}=decision;
-      if(variant?.meals?.length)pushUniqueEvent(events,date,{kind:'food',label:'Dieta programada',detail:variant.name,reason});
+      if(variant?.meals?.length)pushUniqueEvent(events,date,{kind:'diet-status',label:'Dieta programada',detail:variant.name,reason});
       else if(variant)pushUniqueEvent(events,date,{kind:'diet-status',label:'Dieta sem refeições',detail:variant.name,reason});
       else pushUniqueEvent(events,date,{kind:'diet-status',label:'Dieta sem programação',detail:reason});
     }
@@ -972,10 +1051,11 @@
     if(id==='screen-auth'){
       const home=document.getElementById('home-daily-summary');
       if(home){home.replaceChildren();battleContent.delete(home);}
+      renderStudentScheduleNotice(null,null,'');
       document.getElementById('battle-history-list')?.replaceChildren();
     }
   }if(result!==false&&id==='screen-home')setTimeout(refreshHomeSummary,0);if(result!==false&&id==='screen-day')setTimeout(()=>{if(activeScreenId()==='screen-day')renderStudentDay();},0);return result;};
-  window.addEventListener('online',()=>{const uid=ownerUid(),year=Number.isInteger(CAL_YEAR)?CAL_YEAR:new Date().getFullYear(),month=Number.isInteger(CAL_MONTH)?CAL_MONTH:new Date().getMonth();for(const key of cycleLoadedAt.keys())if(key.startsWith(uid+'|'))cycleLoadedAt.delete(key);monthCache.delete(calendarUid()+'|'+monthKey(year,month));syncPending(uid).then(()=>{if(activeScreenId()==='screen-day')renderStudentDay();refreshHomeSummary();if(activeScreenId()==='screen-calendar')loadCalendarMonth();});});
+  window.addEventListener('online',()=>{const uid=ownerUid(),year=Number.isInteger(CAL_YEAR)?CAL_YEAR:new Date().getFullYear(),month=Number.isInteger(CAL_MONTH)?CAL_MONTH:new Date().getMonth();for(const key of cycleLoadedAt.keys())if(key.startsWith(uid+'|'))cycleLoadedAt.delete(key);monthCache.delete(calendarCacheKey(year,month));syncPending(uid).then(()=>{if(activeScreenId()==='screen-day')renderStudentDay();refreshHomeSummary();if(activeScreenId()==='screen-calendar')loadCalendarMonth();});});
   window.addEventListener('team-bulls-runtime-ready',()=>syncPending(ownerUid()).catch(()=>{}));
 
   window.addEventListener('storage',event=>{
@@ -996,7 +1076,7 @@
   window.TeamBullsWorkoutCompletion=Object.freeze({
     syncItems:()=>{const owner=ownerUid();return owner?[...Object.entries(readLocal(owner).states),...Object.entries(readLocal(owner).completions)].map(([id,entry])=>({id,type:'workout',label:entry.dayName||'Progresso do protocolo',date:entry.completedDate,status:entry.pendingSync?(entry.syncError?'failed':'pending'):'confirmed'})):[];},
     retry:async id=>{const owner=ownerUid(),data=readLocal(owner);if(!owner||!(data.states[id]||data.completions[id]))return false;return syncPending(owner);},
-    currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,
+    currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,dietForDate,
     startGuidedWorkout,startGuidedFromHome,resumeGuided,pauseGuided,cancelGuided,finishGuided,
     guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState
   });

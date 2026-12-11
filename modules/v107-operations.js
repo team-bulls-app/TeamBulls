@@ -26,12 +26,15 @@
   }
   window.openV107Operations=function(tab='overview'){
     tab=String(tab||'overview');
+    if(tab==='notices'&&CURRENT_USER?.role==='student'&&window.TeamBullsStudentHome?.openNotifications){
+      return window.TeamBullsStudentHome.openNotifications();
+    }
     if(!isTrainer()&&!studentCanOpen(tab)){showToast('Esta área é exclusiva do treinador.',true);goHome();return false;}
     if(isTrainer()&&!VIEW_STUDENT?.uid&&['versions','templates','adherence','audit','notices'].includes(tab)){showToast('Abra primeiro o arquivo de um aluno.',true);goTrainer();return false;}
     activeTab=tab;setHeader();showScreen('screen-v107-operations');window.v107SelectTab(tab);return true;
   };
   window.TeamBullsOperationsCanOpen=tab=>isTrainer()||studentCanOpen(tab);
-  window.closeV107Operations=function(){if(CURRENT_USER?.role==='trainer'){if(VIEW_STUDENT?.uid)goTrainerStudent();else goTrainer();}else goHome();};
+  window.closeV107Operations=function(){if(window.TeamBullsNavigation?.backFrom('screen-v107-operations'))return;if(CURRENT_USER?.role==='trainer'){if(VIEW_STUDENT?.uid)goTrainerStudent();else goTrainer();}else goHome();};
   let renderSequence=0;
   window.v107SelectTab=async function(tab){
     const requestedTab=String(tab||'overview');
@@ -202,11 +205,9 @@
   };
   async function renderNotices(token){
     const studentId=CURRENT_USER?.role==='trainer'?requireTrainerStudent():CURRENT_USER?.uid;if(!studentId)throw new Error('Usuário não identificado.');
-    noticeCache=await TB.loadNotifications(studentId);
-    if(CURRENT_USER?.role==='student'){
-      try{const schedule=await cloudGet(db.collection('checkinSchedules').doc(studentId),'agenda de relatórios');const data=schedule.exists?schedule.data():null;if(data?.nextDueDate&&String(data.nextDueDate)<=today())noticeCache.unshift({id:'checkin-due',virtual:true,title:'Relatório semanal disponível',body:'Seu relatório e as seis fotos já podem ser enviados na área de Registros.',type:'checkin',createdAt:new Date(),readAt:null});}catch(error){}
-    }
-    if(!renderIsCurrent(token,'notices'))return;
+    const actor=CURRENT_USER?.uid,role=CURRENT_USER?.role,items=await TB.loadNotifications(studentId);
+    if(!renderIsCurrent(token,'notices')||CURRENT_USER?.uid!==actor||CURRENT_USER?.role!==role||role==='trainer'&&VIEW_STUDENT?.uid!==studentId)return;
+    noticeCache=items;
     const el=host();
     const rows=noticeCache.map((item,index)=>`<article class="v107-list-card notice ${item.readAt?'read':'unread'}"><div><strong>${escHtml(item.title||'Aviso')}</strong><span>${escHtml(item.body||'')}</span><small>${TB.formatDateTime(ms(item.createdAt))}${item.readAt?' · lido':' · novo'}</small></div>${item.virtual?`<button onclick="openCalendar()">ABRIR</button>`:CURRENT_USER?.role==='student'&&!item.readAt?`<button onclick="v107MarkNoticeRead(${index})">MARCAR LIDO</button>`:''}</article>`).join('');
     el.innerHTML=`<div class="v107-section-head"><div><h2>AVISOS</h2><p>${CURRENT_USER?.role==='trainer'?'Envie mensagens e acompanhe atualizações automáticas.':'Atualizações do treinador e do seu plano.'}</p></div>${CURRENT_USER?.role==='trainer'?'<button class="btn-primary" onclick="v107SendNotice()">+ ENVIAR AVISO</button>':''}</div>${rows||empty('Nenhum aviso','As atualizações do plano aparecerão aqui.')}`;

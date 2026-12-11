@@ -1761,6 +1761,7 @@ function resetScreenScroll(target){
   }
 }
 function showScreen(id,expectedToken=null){
+  if(/^(?:screen-trainer(?:-|$)|screen-ts-)/.test(id)&&CURRENT_USER?.role!=='trainer')return false;
   if(id!=='screen-ts-workout')closeModal('modal-training-recommendations');
   if(!['screen-trainer-student','screen-ts-workout','screen-ts-day','screen-ts-exercise'].includes(id))closeTrainerProgress();
   if(expectedToken!==null&&!isNavigationCurrent(expectedToken))return false;
@@ -1797,7 +1798,7 @@ function goTsWorkout(){VIEW_STUDENT_DAY='';renderTsWorkout(VIEW_STUDENT_WORKOUT)
 function goTsDay(){if(!VIEW_STUDENT_DAY)return goTsWorkout();renderTsDay();showScreen('screen-ts-day');}
 let SETTINGS_FROM='home';
 function openSettings(){SETTINGS_FROM=CURRENT_USER?.role==='trainer'?'trainer':'home';syncSettingsUi();showScreen('screen-settings');}
-function goBackFromSettings(){if(SETTINGS_FROM==='trainer')goTrainer();else goHome();}
+function goBackFromSettings(){if(window.TeamBullsNavigation?.backFrom('screen-settings'))return;if(SETTINGS_FROM==='trainer')goTrainer();else goHome();}
 
 /* ══════════════════════════════════════════════════
    LOCAL HOME
@@ -2949,7 +2950,8 @@ function confirmDeleteMeal(){
   });
 }
 async function toggleMealDone(mid){
-  if(!MEAL_CTX.canToggleDone)return;
+  if(!MEAL_CTX.canToggleDone||CURRENT_USER?.role==='trainer')return;
+  if(MODE==='cloud'&&(CURRENT_USER?.role!=='student'||MEAL_CTX.targetUid!==CURRENT_USER.uid))return;
   const m=MEAL_PLAN_CACHE.meals.find(x=>x.id===mid);if(!m)return;
   const actionKey='meal-completion-'+mid;if(!beginAction(actionKey))return;
   const t=today();
@@ -3597,11 +3599,12 @@ async function persistFoodOptions(){
   cacheFoodCatalog();return true;
 }
 async function openFoodOptions(){
+  const owner=CURRENT_USER?.uid;
   FOOD_OPTIONS_FROM=(CURRENT_USER?.role==='trainer')?'trainer':'home';
   showScreen('screen-food-options');
   document.getElementById('food-options-content').innerHTML='<div class="empty-state"><div class="empty-hint">Carregando...</div></div>';
   await loadFoodOptions();
-  renderFoodOptions();
+  if(CURRENT_USER?.uid===owner&&activeScreenId()==='screen-food-options')renderFoodOptions();
 }
 function goBackFromFoodOptions(){
   if(FOOD_OPTIONS_FROM==='trainer'){goTrainer();}else{goHome();}
@@ -3915,6 +3918,7 @@ async function openExerciseOptions(){
   renderExerciseOptions();
 }
 function goBackFromExerciseOptions(){
+  if(window.TeamBullsNavigation?.backFrom('screen-exercise-options'))return;
   if(EXERCISE_OPTIONS_FROM==='trainer'){goTrainer();}else{goHome();}
 }
 function renderExerciseOptions(){
@@ -5787,32 +5791,37 @@ async function toggleStudent(suid,isActive){
 }
 
 async function viewStudent(suid,sname,email,status){
+  if(CURRENT_USER?.role!=='trainer')return false;
+  const trainerUid=CURRENT_USER.uid;
   closeTrainerProgress();
   const navigation=beginAsyncNavigation();
   VIEW_STUDENT={uid:suid,name:sname,email:email||'',status:status||'active'};
   await renderTrainerStudent(VIEW_STUDENT);
-  if(!isNavigationCurrent(navigation)||VIEW_STUDENT?.uid!==suid)return;
+  if(!isNavigationCurrent(navigation)||CURRENT_USER?.role!=='trainer'||CURRENT_USER.uid!==trainerUid||VIEW_STUDENT?.uid!==suid)return;
   showScreen('screen-trainer-student',navigation);
 }
 
 let TRAINER_STUDENT_LOAD_SEQ=0;
 async function renderTrainerStudent(s){
-  if(!s)return;
+  if(!s||CURRENT_USER?.role!=='trainer')return;
   const studentUid=s.uid;
   const loadSeq=++TRAINER_STUDENT_LOAD_SEQ;
+  const trainerUid=CURRENT_USER.uid;
+  const current=()=>loadSeq===TRAINER_STUDENT_LOAD_SEQ&&CURRENT_USER?.role==='trainer'&&
+    CURRENT_USER.uid===trainerUid&&VIEW_STUDENT?.uid===studentUid;
   document.getElementById('ts-title').textContent='ARQUIVO // '+s.name.toUpperCase();
   const archive=document.getElementById('ts-archive-card');
   if(archive)archive.innerHTML=`<div class="archive-file-kicker">Arquivo confidencial // ${studentArchiveCode(s.uid)}</div><div class="archive-file-name">${esc(s.name||'Aluno')}</div><div class="archive-file-meta">STATUS: ${s.status==='inactive'?'PAUSADO':'ATIVO'}${s.email?'<br>E-MAIL: '+esc(s.email):''}<br>ACESSO: NÍVEL ALUNO</div>`;
   try{
     const structure=await fetchCloudStructure(studentUid);
-    if(loadSeq!==TRAINER_STUDENT_LOAD_SEQ||VIEW_STUDENT?.uid!==studentUid)return;
+    if(!current())return;
     const previous=VIEW_STUDENT.workouts||[];
     const selected=structure.source==='server'||!previous.length?structure.workouts:previous;
     const archived=loadSessionArchive(studentUid),workouts=hydrateWorkoutSessions(normalizeWorkoutCollection(selected),archived);
     VIEW_STUDENT={...VIEW_STUDENT,workouts};
     HISTORY_BY_NAME=buildHistoryByName(archived);
     // O histórico completo é carregado depois da lista de protocolos, sem segurar a tela.
-    runWhenIdle(async()=>{try{const history=await fetchCloudSessions(studentUid);if(loadSeq!==TRAINER_STUDENT_LOAD_SEQ||VIEW_STUDENT?.uid!==studentUid)return;hydrateWorkoutSessions(VIEW_STUDENT.workouts,history.sessions);HISTORY_BY_NAME=buildHistoryByName(history.sessions);refreshVisibleSessionHistory('trainer');if(history.recoveredSessionCount>0)showToast(`✓ ${history.recoveredSessionCount} registro${history.recoveredSessionCount===1?'':'s'} recuperado${history.recoveredSessionCount===1?'':'s'} para este aluno`);}catch(error){console.warn('Histórico do aluno mantido em cache',error);}},1800);
+    runWhenIdle(async()=>{try{if(!current())return;const history=await fetchCloudSessions(studentUid);if(!current())return;hydrateWorkoutSessions(VIEW_STUDENT.workouts,history.sessions);HISTORY_BY_NAME=buildHistoryByName(history.sessions);refreshVisibleSessionHistory('trainer');if(history.recoveredSessionCount>0)showToast(`✓ ${history.recoveredSessionCount} registro${history.recoveredSessionCount===1?'':'s'} recuperado${history.recoveredSessionCount===1?'':'s'} para este aluno`);}catch(error){console.warn('Histórico do aluno mantido em cache',error);}},1800);
     const list=document.getElementById('ts-workout-list');
     const empty=document.getElementById('ts-workout-empty');
     if(!workouts.length){list.innerHTML='';empty.style.display='block';return structure.source==='server';}
@@ -6734,7 +6743,7 @@ async function openInstructions(forced=false){
   if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==owner||CURRENT_USER?.role!==role)return false;
   INSTRUCTIONS_RETURN_SCREEN=returnScreen;INSTRUCTIONS_FORCED=!!forced;renderInstructions();showScreen('screen-instructions',navigation);return true;
 }
-function closeInstructionsScreen(){if(INSTRUCTIONS_FORCED){showToast('Leia e confirme as orientações para continuar.',true);return;}if(CURRENT_USER?.role==='trainer')goTrainer();else goHome();}
+function closeInstructionsScreen(){if(INSTRUCTIONS_FORCED){showToast('Leia e confirme as orientações para continuar.',true);return;}if(window.TeamBullsNavigation?.backFrom('screen-instructions'))return;if(CURRENT_USER?.role==='trainer')goTrainer();else goHome();}
 function acknowledgeInstructions(){
   const key=instructionAckKey(),revision=String(GENERAL_INSTRUCTIONS.revision||1);
   INITIAL_INSTRUCTIONS_ACK.set(key,revision);storageSet(key,revision);
@@ -6830,7 +6839,7 @@ async function openTechniques(){
   if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==owner||CURRENT_USER?.role!==role)return false;
   renderTechniques();showScreen('screen-techniques',navigation);return true;
 }
-function closeTechniquesScreen(){if(CURRENT_USER?.role==='trainer')goTrainer();else goHome();}
+function closeTechniquesScreen(){if(window.TeamBullsNavigation?.backFrom('screen-techniques'))return;if(CURRENT_USER?.role==='trainer')goTrainer();else goHome();}
 function renderTechniques(){const admin=CURRENT_USER?.role==='trainer';document.getElementById('techniques-add-btn').style.display=admin?'flex':'none';document.getElementById('techniques-list').innerHTML=TECHNIQUE_CATALOG.items.map((item,index)=>`<div class="technique-card" onclick="openTechniqueDetail(${jsArg(item.id)})"><div class="technique-code">${esc(item.code)}</div><div class="technique-card-main"><div class="technique-card-name">${esc(item.name)}</div><div class="technique-card-summary">${esc(item.description||'Explicação a ser cadastrada pelo treinador.')}</div></div>${admin?`<div class="technique-card-actions"><button onclick="event.stopPropagation();moveTechnique(${jsArg(item.id)},-1)" title="Mover ${esc(item.name)} para cima" aria-label="Mover ${esc(item.name)} para cima" ${index===0?'disabled':''}>↑</button><button onclick="event.stopPropagation();moveTechnique(${jsArg(item.id)},1)" title="Mover ${esc(item.name)} para baixo" aria-label="Mover ${esc(item.name)} para baixo" ${index===TECHNIQUE_CATALOG.items.length-1?'disabled':''}>↓</button><button onclick="event.stopPropagation();openTechniqueEditor(${jsArg(item.id)})">✎</button>${item.locked?'':`<button onclick="event.stopPropagation();deleteTechnique(${jsArg(item.id)})">🗑</button>`}</div>`:'<div class="exercise-row-arrow">›</div>'}</div>`).join('');}
 function openTechniqueDetail(id){const item=TECHNIQUE_CATALOG.items.find(entry=>entry.id===id);if(!item)return;document.getElementById('technique-detail-title').textContent=item.name;document.getElementById('technique-detail-body').innerHTML=`<div class="technique-detail-code">${esc(item.code)}</div><div class="technique-detail-text">${esc(item.description||(item.videoUrl?'Confira o vídeo para ver a execução.':'Peça ao treinador a orientação de execução desta técnica.'))}</div>`;const video=document.getElementById('technique-detail-video-btn');video.style.display=item.videoUrl?'block':'none';video.onclick=()=>{closeModal('modal-technique-detail');if(MODE==='cloud')openCatalogVideo(item.videoUrl,item.name);else showToast('Conecte-se à internet para assistir ao vídeo.',true);};openModal('modal-technique-detail');}
 function openTechniqueEditor(id=''){if(CURRENT_USER?.role!=='trainer')return;captureCatalogEditor('modal-technique-editor','techniques');EDIT_TECHNIQUE_ID=id;const item=TECHNIQUE_CATALOG.items.find(entry=>entry.id===id);document.getElementById('technique-editor-title').textContent=item?'Editar técnica':'Nova técnica';document.getElementById('input-technique-code').value=item?.code||'';document.getElementById('input-technique-name').value=item?.name||'';document.getElementById('input-technique-description').value=item?.description||'';document.getElementById('input-technique-video').value=item?.videoUrl||'';openModal('modal-technique-editor');}
@@ -7198,7 +7207,11 @@ function normalizeDietDocument(source){
   return{plans};
 }
 function currentDiet(){return DIET_DOCUMENT.plans.find(plan=>String(plan.id)===String(CURRENT_DIET_ID))||null;}
-function dietCanEdit(){return DIET_CONTEXT.local||DIET_CONTEXT.trainer;}
+function dietCanEdit(context=DIET_CONTEXT){
+  if(context?.local)return MODE==='local'&&CURRENT_USER?.role!=='trainer';
+  return MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&context?.trainer===true&&
+    !!context.targetUid&&VIEW_STUDENT?.uid===context.targetUid;
+}
 function cacheOwnDietDocument(targetUid,documentData){
   if(!targetUid||CURRENT_USER?.uid!==targetUid||CURRENT_USER?.role==='trainer')return;
   try{
@@ -7225,6 +7238,7 @@ async function loadDietDocument(targetUid=null){
 }
 async function persistNormalizedDietDocument(document,contextValue){
   const context={...contextValue};
+  if(!dietCanEdit(context))throw new Error('A sessão atual não pode editar esta dieta.');
   if(context.local){
     const previous=LOCAL_DB.mealPlan;LOCAL_DB.mealPlan=JSON.parse(JSON.stringify(document));
     if(!localSave()){LOCAL_DB.mealPlan=previous;throw new Error('Falha ao salvar a dieta no aparelho.');}
@@ -7266,11 +7280,11 @@ async function openMeals(){
   renderDietList('meals-list','meals-empty',false);showScreen('screen-meals',navigation);
 }
 async function openTsMeals(){
-  if(!VIEW_STUDENT)return;
+  if(CURRENT_USER?.role!=='trainer'||!VIEW_STUDENT?.uid)return;
   const navigation=beginAsyncNavigation(),targetUid=VIEW_STUDENT.uid;
   const owner=CURRENT_USER?.uid;
   const diet=await loadDietDocument(targetUid);
-  if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==owner||VIEW_STUDENT?.uid!==targetUid)return;
+  if(!isNavigationCurrent(navigation)||CURRENT_USER?.role!=='trainer'||CURRENT_USER.uid!==owner||VIEW_STUDENT?.uid!==targetUid)return;
   DIET_CONTEXT={targetUid,trainer:true,local:false};DIET_DOCUMENT=diet;
   renderDietList('ts-meals-list','ts-meals-empty',true);showScreen('screen-ts-meals',navigation);
 }
@@ -7352,7 +7366,7 @@ function openFoodOptionsFromDiet(){
   loadFoodOptions().then(renderFoodOptions);
 }
 const V102_GO_BACK_FOOD=goBackFromFoodOptions;
-goBackFromFoodOptions=function(){if(FOOD_OPTIONS_FROM==='diet-trainer'){openDietDetail(CURRENT_DIET_ID,true);return;}if(FOOD_OPTIONS_FROM==='diet-student'){openDietDetail(CURRENT_DIET_ID,false);return;}V102_GO_BACK_FOOD();};
+goBackFromFoodOptions=function(){if(window.TeamBullsNavigation?.backFrom('screen-food-options'))return;if(FOOD_OPTIONS_FROM==='diet-trainer'){openDietDetail(CURRENT_DIET_ID,true);return;}if(FOOD_OPTIONS_FROM==='diet-student'){openDietDetail(CURRENT_DIET_ID,false);return;}V102_GO_BACK_FOOD();};
 
 // Novas telas e FABs.
 const V102_SHOW_SCREEN=showScreen;
@@ -8602,7 +8616,7 @@ renderTsDay=function(){
 
 function normalizeDietFreeMealPolicy(value){
   const raw=value&&typeof value==='object'?value:{};
-  const dayRule=['free','rest','training','workout'].includes(raw.dayRule)?raw.dayRule:'free';
+  const dayRule=['none','free','rest','training','workout'].includes(raw.dayRule)?raw.dayRule:'free';
   return{
     maxCalories:Math.max(0,Math.min(10000,Math.round(Number(raw.maxCalories)||1000))),
     mealsToReplace:Math.max(0,Math.min(10,Math.round(Number(raw.mealsToReplace)||2))),
@@ -8622,6 +8636,7 @@ normalizeDietPlan=function(plan,index=0){
 };
 function dietFreeMealPolicyText(policy){
   const p=normalizeDietFreeMealPolicy(policy);
+  if(p.dayRule==='none')return 'Sem refeição livre liberada';
   const meals=p.mealsToReplace===1?'1 refeição':`${p.mealsToReplace} refeições`;
   const interval=p.intervalDays===1?'1 dia':`${p.intervalDays} dias`;
   const day=p.dayRule==='rest'?'em dia de descanso':p.dayRule==='training'?'em dia de treino':p.dayRule==='workout'?`no treino ${p.workoutName||'não definido'}${p.workoutDayName?' — '+p.workoutDayName:''}`:'em dia escolhido pelo aluno';
@@ -8634,6 +8649,8 @@ function dietFreeMealWorkoutChoices(){
 function updateDietFreeMealDayRule(){
   const rule=document.getElementById('input-diet-free-meal-day-rule')?.value,wrap=document.getElementById('diet-free-meal-workout-wrap');
   if(wrap)wrap.style.display=rule==='workout'?'block':'none';
+  const limits=document.getElementById('diet-free-meal-limits');
+  if(limits)limits.hidden=rule==='none';
 }
 function populateDietFreeMealWorkoutChoices(policy){
   const select=document.getElementById('input-diet-free-meal-workout');if(!select)return;
@@ -9556,9 +9573,11 @@ function v109ProtocolState(schedule,date=today()){
   const intervalWeeks=protocolReviewInterval(schedule.intervalWeeks),intervalDays=intervalWeeks*7;
   const rawDays=v104DateDiffDays(schedule.startDate,date),days=Math.max(0,rawDays),elapsedCycle=rawDays<0?0:Math.floor(days/intervalDays);
   const lastCompletedCycle=Math.max(0,Math.trunc(Number(schedule.lastCompletedCycle)||0));
-  const nextCycle=lastCompletedCycle+1,pendingCycle=elapsedCycle>=nextCycle?nextCycle:0;
+  const pendingCycle=elapsedCycle>lastCompletedCycle?elapsedCycle:0;
+  const nextCycle=pendingCycle||Math.max(lastCompletedCycle+1,elapsedCycle+1);
   const nextDueDate=addDaysIso(schedule.startDate,nextCycle*intervalDays),daysUntil=v104DateDiffDays(date,nextDueDate),weekNumber=rawDays<0?0:Math.floor(days/7)+1;
-  return{intervalWeeks,intervalDays,elapsedCycle,lastCompletedCycle,pendingCycle,pending:pendingCycle>0,nextCycle,nextDueDate,daysUntil,weekNumber};
+  const overdueCycles=Math.max(0,elapsedCycle-lastCompletedCycle-Number(pendingCycle>0&&nextDueDate===date));
+  return{intervalWeeks,intervalDays,elapsedCycle,lastCompletedCycle,pendingCycle,pending:pendingCycle>0,nextCycle,nextDueDate,daysUntil,weekNumber,overdueCycles};
 }
 function protocolReviewInterval(value){
   return Math.max(1,Math.min(52,Math.trunc(Number(value)||4)));

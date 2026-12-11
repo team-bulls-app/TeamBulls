@@ -130,26 +130,84 @@ vm.runInContext(read('modules/weekly-report-integrity-v10_10_58.js'),context);
 context.ensureReportCycleRuntime=async()=>{};context.student=()=>context.CURRENT_USER;context.uidOf=user=>user.uid;
 context.studentUid=()=>context.CURRENT_USER.uid;context.timestamp=value=>value?.seconds||0;context.notifications=[];
 const home=read('modules/student-home-profile-v10_10_12.js');
-vm.runInContext(home.slice(home.indexOf('  async function loadNotifications('),home.indexOf('\n  function renderNotifications()'))+'\nwindow.loadNotices=loadNotifications;',context);
+vm.runInContext(home.slice(home.indexOf('  const reportDate='),home.indexOf('\n  function renderNotifications()'))+'\nwindow.loadNotices=loadNotifications;window.paintReportAlert=presentReportNotice;window.TeamBullsStudentHome={reportNotice,presentReportNotice(){}};',context);
+context.presentReportNotice=()=>{};
 tables.protocolReviewSchedules.set('student-a',schedule);api.remember('student-a',schedule);
 tables.questionnaires.set(first.id,{...first,answered:false,answers:null});
 for(let i=0;i<110;i++)tables.questionnaires.set('old-'+i,{studentId:'student-a',answered:true});
-tables.questionnaires.set('requested-now',{studentId:'student-a',trainerId:'trainer-a',answered:false});
+tables.questionnaires.set('requested-older',{studentId:'student-a',trainerId:'trainer-a',dueDate:'2026-09-18',answered:false});
 tables.checkinSchedules.set('student-a',{nextDueDate:'2026-09-14',intervalDays:7});
 tables.weeklyCheckins.set('weekly-sent',{studentId:'student-a',requestKey:'scheduled:2026-09-14',requestKind:'scheduled',dueDate:'2026-09-14',submittedDate:'2026-09-20'});
 date='2026-09-23';
 let notices=await context.window.loadNotices();
 assert.ok(notices.some(item=>item.id===first.id&&item.title==='Relatório mensal pendente'));
-assert.ok(notices.some(item=>item.id==='requested-now'),'pending report cannot disappear behind 80/100 historical docs');
+assert.ok(!notices.some(item=>item.id==='requested-older'),'an older pending report is counted rather than repeated as another alert');
+assert.match(notices.find(item=>item.id===first.id).body,/2 relatórios em atraso/);
+{
+  const savedDocument=context.document,title={textContent:''},body={textContent:''};
+  const button={textContent:'',removeAttribute(){}};
+  let alert;
+  const calls=[];
+  context.document={
+    getElementById:()=>alert,
+    querySelector:()=>({insertAdjacentElement(position,node){assert.equal(position,'afterend');alert=node;}}),
+    createElement:()=>({
+      dataset:{},setAttribute(){},firstElementChild:null,hidden:false,
+      set innerHTML(markup){this.firstElementChild=markup;},
+      querySelector:tag=>({strong:title,p:body,button}[tag]),
+      replaceChildren(){this.firstElementChild=null;}
+    })
+  };
+  context.runNotice=(item,element)=>calls.push({id:item.id,element});
+  context.window.paintReportAlert({latest:notices.find(item=>item.id===first.id)},'student-a');
+  assert.equal(alert.hidden,false);assert.equal(title.textContent,'Relatório mensal pendente');
+  assert.match(body.textContent,/2 relatórios em atraso/);
+  assert.equal(button.textContent,'RESPONDER RELATÓRIO');
+  button.onclick();
+  assert.deepEqual(calls,[{id:first.id,element:button}]);
+  context.window.paintReportAlert(null,'');
+  assert.equal(alert.hidden,true,'the home clears the alert on logout or a completed cycle');
+  context.document=savedDocument;
+}
 assert.ok(!notices.some(item=>item.id==='weekly-checkin'),'stale nextDueDate cannot resurrect a fulfilled weekly period');
 tables.weeklyCheckins.clear();notices=await context.window.loadNotices();
 assert.ok(!notices.some(item=>item.id==='weekly-checkin'),'A pending monthly report takes priority over an overdue weekly report');
 tables.checkinSchedules.set('student-a',{nextDueDate:'2026-09-14',enabled:false});
 notices=await context.window.loadNotices();assert.ok(!notices.some(item=>item.id==='weekly-checkin'));
 assert.ok(notices.some(item=>item.id===first.id),'monthly is independent of weekly plan entitlement');
+tables.questionnaires.set('requested-newer',{studentId:'student-a',trainerId:'trainer-a',dueDate:'2026-09-23',answered:false});
+notices=await context.window.loadNotices();
+assert.deepEqual(Array.from(notices.filter(item=>item.action==='questionnaire'),item=>item.id),['requested-newer'],'the newest available report must be the sole alert');
+assert.match(notices.find(item=>item.id==='requested-newer').body,/2 relatórios em atraso/,'a report due today does not count as late');
+tables.questionnaires.delete('requested-newer');
 failedCollection='questionnaires';notices=await context.window.loadNotices();
 assert.ok(notices.some(item=>item.source==='error'&&item.action==='retry'),'failed read must not claim there are no pending reports');
 failedCollection='';
+
+{
+  const originalDate=date,originalFirst=tables.questionnaires.get(first.id),older=tables.questionnaires.get('requested-older');
+  const historical={...originalFirst,answered:true,answers:['Histórico preservado']};
+  tables.questionnaires.set(first.id,historical);tables.questionnaires.delete('requested-older');
+  date='2026-12-14';
+  const state=context.v109ProtocolState(schedule);
+  assert.equal(state.pendingCycle,4);
+  assert.equal(state.overdueCycles,3,'monthly due today is not counted as past due');
+  notices=await context.window.loadNotices();
+  assert.match(notices.find(item=>item.id==='monthly-not-prepared').body,/2 relatórios em atraso/,'one older monthly response is already on record');
+  assert.ok(!notices.some(item=>item.action==='questionnaire'));
+  context.CURRENT_USER={uid:'trainer-a',role:'trainer'};context.auth.currentUser.uid='trainer-a';
+  const latest=await api.ensureForStudent('student-a');
+  assert.equal(latest.dueDate,'2026-12-14','prepare the exact latest cycle when multiple are outstanding');
+  assert.deepEqual(tables.questionnaires.get(first.id),historical,'the newest request cannot overwrite an older submission');
+  context.CURRENT_USER={uid:'student-a',role:'student',trainerId:'trainer-a'};context.auth.currentUser.uid='student-a';
+  await api.assertAvailable(latest);
+  await assert.rejects(()=>api.assertAvailable(next),/ciclo/);
+  notices=await context.window.loadNotices();
+  assert.deepEqual(Array.from(notices.filter(item=>item.action==='questionnaire'),item=>item.id),[latest.id]);
+  assert.match(notices.find(item=>item.id===latest.id).body,/2 relatórios em atraso/);
+  tables.questionnaires.delete(latest.id);tables.questionnaires.set(first.id,originalFirst);tables.questionnaires.set('requested-older',older);
+  date=originalDate;
+}
 
 // Exercise the real listener: first questionnaire snapshot, later protocol snapshot,
 // midnight and app resumption must agree with Central without a new database write.

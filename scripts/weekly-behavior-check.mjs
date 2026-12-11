@@ -49,6 +49,10 @@ for(const storedDue of ['2026-09-13','2026-09-21']){
 assert.equal(context.computeCheckinRequest({nextDueDate:'2026-09-30'},earlyRows).dueDate,'2026-09-30','explicit unfulfilled trainer reschedule wins');
 const extra=context.computeCheckinRequest({nextDueDate:'2026-09-21',extraRequestId:'extra-a',extraRequestedAt:'2026-09-22'},earlyRows);
 assert.equal(extra.requestKey,'manual:extra-a');assert.equal(extra.pending,true);
+context.today=()=> '2026-09-28';
+const catchup=context.computeCheckinRequest({nextDueDate:'2026-09-14',intervalDays:7},[]);
+assert.equal(catchup.requestKey,'scheduled:2026-09-28','the student opens only the newest weekly request');
+assert.equal(catchup.overdueCount,2,'all older weekly periods remain counted and the period due today is excluded');
 context.today=()=> '2026-09-14';
 assert.equal(context.computeCheckinRequest({nextDueDate:'2026-09-13'},earlyRows).pending,false,'cannot consume next period on same day');
 context.today=()=> '2026-09-22';

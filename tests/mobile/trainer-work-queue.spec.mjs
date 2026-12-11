@@ -63,3 +63,29 @@ test('refresh preserves the visible queue on failure and clears it on account ch
   await expect(queue.locator('[data-work-count]')).toBeEmpty();
   await expect(queue.locator('.trainer-work-row')).toHaveCount(0);
 });
+
+test('the home alert shows only the newest update and counts every overdue period',async({page})=>{
+  await page.goto('/trainer-queue');
+  const queue=page.locator('#tb-work-queue');
+  await expect(queue.locator('[data-work-count]')).toHaveText('9 pendências');
+  await page.evaluate(()=>{
+    const api=TeamBullsTrainerIntelligenceData;
+    api.dayDiff=(start,end)=>(Date.parse(end)-Date.parse(start))/86400000;
+    api.addDays=(start,days)=>new Date(Date.parse(start)+days*86400000).toISOString().slice(0,10);
+    api.protocolState=schedule=>schedule;
+    api.loadDashboard=async()=>({activity:[],rows:[
+      {student:{uid:'week-example',name:'Exemplo semanal'},checkinSchedule:{nextDueDate:'2026-11-09',intervalDays:7}},
+      {student:{uid:'month-example',name:'Exemplo mensal'},protocolSchedule:{pending:true,nextDueDate:'2026-11-21',pendingCycle:3,lastCompletedCycle:1}},
+      {student:{uid:'paused-example',name:'Exemplo pausado',status:'inactive'},checkinSchedule:{nextDueDate:'2026-01-01',intervalDays:7}}
+    ]});
+    return TeamBullsWorkflowSync.workQueue(true);
+  });
+  const alert=page.getByRole('button',{name:/Atualização semanal pendente/});
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('Exemplo semanal · 23/11/2026');
+  await expect(alert).toContainText('4 atualizações em atraso');
+  await expect(queue.locator('[data-work-count]')).toHaveText('1 pendência');
+  await expect(queue.getByRole('heading',{name:'Revisões mensais',includeHidden:true})).toHaveCount(0);
+  await alert.click();
+  await expect.poll(()=>page.evaluate(()=>VIEW_STUDENT?.uid)).toBe('week-example');
+});

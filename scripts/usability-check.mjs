@@ -25,7 +25,7 @@ const interaction=read('interaction_v10_10_9.js');
 const core=read('app_v10_10_9_core.js');
 assert(!usability.includes('scrollByHistoryKey'),'Navegação não deve recuperar a posição anterior ao entrar em outra tela.');
 has(interaction,"history.scrollRestoration='manual'",'Histórico nativo pode recolocar uma aba no meio da tela.');
-has(interaction,'if(!sameView)window.__TB_HISTORY_BASE_SHOW__?.(snapshot.screen)','Fechar o modal sobre a mesma tela não deve voltar ao topo.');
+assert(/if\(!sameView\)\{\s*window\.__TB_HISTORY_BASE_SHOW__\?\.\(snapshot\.screen\)/.test(interaction),'Fechar o modal sobre a mesma tela não deve voltar ao topo.');
 has(core,'resetScreenScroll(target)','A entrada de telas deve zerar todos os contêineres de rolagem.');
 has(usability,'scrollActiveWeekIntoView','Semana ativa não é revelada automaticamente na grade.');
 has(usability,'min-height:44px','Alvos de toque móveis não foram ampliados.');

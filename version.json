@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121002,
-  "revision": "trainer-food-review-refresh-2",
-  "publishedAt": "2026-12-10T17:31:07Z",
+  "build": 2026121101,
+  "revision": "trainer-usability-evolution-1",
+  "publishedAt": "2026-12-11T17:12:22Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Corrige a atualização das escolhas de alimentos no painel do treinador."
+  "message": "Melhora relatórios, navegação, dieta, treino e evolução dos alunos."
 }

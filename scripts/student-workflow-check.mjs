@@ -265,7 +265,13 @@ const navigation=vm.createContext({
 vm.runInContext(['isNavigationCurrent','resetScreenScroll','showScreen'].map(source).join('\n'),navigation);
 for(const screen of screens){
   for(const node of [page,application,screen]){node.scrollTop=72;node.scrollLeft=12;}
+  if(/^(?:screen-trainer(?:-|$)|screen-ts-)/.test(screen.id)){
+    assert.equal(navigation.showScreen(screen.id),false,'A student cannot open '+screen.id);
+    assert.equal(application.scrollTop,72);
+    navigation.CURRENT_USER.role='trainer';
+  }
   assert(navigation.showScreen(screen.id));
+  navigation.CURRENT_USER.role='student';
   for(const node of [page,application,screen])assert.equal(node.scrollTop+node.scrollLeft,0,screen.id);
   for(const node of [page,application,screen])node.scrollTop=40;
   while(frames.length)frames.shift()();

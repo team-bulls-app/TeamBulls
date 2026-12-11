@@ -16,7 +16,7 @@ assert.match(realtime,/notifyFeedback\?\.\(item\.id,item\)/);
 assert.match(core,/resource\.data\.get\('cancelledAt', null\) == null|cancelQuestionnaireRequest/);
 assert.match(core,/transaction\.update\(ref,\{cancelledAt:/);
 assert.match(core,/completed\.docs\.some\(doc=>doc\.data\(\)\.requestKey==='manual:'\+requestId\)/);
-assert.match(studentCenter,/if\(data\.answered\|\|data\.cancelledAt\)return/);
+assert.match(studentCenter,/if\(!row\?\.id\|\|row\.answered\|\|row\.cancelledAt\)continue/);
 assert.match(cycle,/if\(report\?\.cancelledAt\)return'cancelled'/);
 assert.match(rules,/resource\.data\.answered == false/);
 assert.match(rules,/hasOnly\(\['cancelledAt', 'cancelledBy'\]\)/);

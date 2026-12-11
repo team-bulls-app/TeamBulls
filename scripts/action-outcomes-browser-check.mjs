@@ -326,32 +326,30 @@ try {
     assert.deepEqual(await evaluate('[...document.querySelectorAll("#day-muscle-group-options input:checked")].map(el=>el.dataset.muscleGroup)'),['Ombros e trapézios','Braços']);
     await evaluate('closeModal("modal-day")');await sleep(80);
 
-    await evaluate('showScreen("screen-ts-day");openModal("modal-exercise");TeamBullsTrainerWorkspace.sync();TeamBullsTrainerWorkspace.openNote()');await sleep(100);
+    await evaluate('showScreen("screen-ts-day");openModal("modal-exercise");TeamBullsTrainerWorkspace.sync()');
+    if(width>=1200)assert(await evaluate('document.getElementById("tb-trainer-tools").classList.contains("visible")'),'Reference tools are available from the editor');
+    await evaluate('TeamBullsTrainerWorkspace.openNote()');await sleep(100);
     await evaluate('document.getElementById("tb-private-note-text").value="Rascunho em edição";document.getElementById("tb-private-note-text").dispatchEvent(new Event("input"));TeamBullsTrainerWorkspace.openReports()');await sleep(100);
     await evaluate('document.querySelector("#tb-trainer-reports-content [data-tb-weekly]").click()');await sleep(120);
     assert(await evaluate('document.getElementById("tb-trainer-reports-modal").classList.contains("open")'),'Opening a report must preserve the reference list');
     await evaluate('void openPhotoView("a",true)');await sleep(60);await evaluate('release("a");openModal("modal-exercise");TeamBullsTrainerWorkspace.sync()');await sleep(350);
     for(const id of ['tb-trainer-note-modal','tb-trainer-reports-modal','modal-weekly-checkin-view','modal-photo-view','modal-exercise'])assert(await evaluate('document.getElementById('+JSON.stringify(id)+').classList.contains("open")'),'All requested windows must stay open: '+id);
     if(width>=1200){
-      assert(await evaluate('document.getElementById("tb-trainer-tools").classList.contains("visible")'),'Reference tools must stay accessible while editing');
       const panels=await evaluate('(()=>{const ids=["modal-exercise","modal-photo-view","tb-trainer-note-modal"];return ids.map(id=>{const modal=document.getElementById(id),r=modal.querySelector(".modal-sheet").getBoundingClientRect();return{id,left:r.left,right:r.right,top:r.top,bottom:r.bottom,pointer:getComputedStyle(modal).pointerEvents};});})()');
       assert(panels.every(r=>r.left>=0&&r.right<=width&&r.top>=0&&r.bottom<=height),JSON.stringify(panels));
-      assert(panels[0].right<=panels[1].left&&panels[1].bottom<=panels[2].top,'Editor, photo and note must occupy separate areas');
-      const point=await evaluate('(()=>{const el=document.getElementById("tb-private-note-text"),r=el.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+20,hit:document.elementFromPoint(r.left+r.width/2,r.top+20)===el};})()');
-      assert(point.hit,'Draft must remain clickable while the exercise editor is open');
-      await command('Input.dispatchMouseEvent',{type:'mousePressed',x:point.x,y:point.y,button:'left',clickCount:1});
-      await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:point.x,y:point.y,button:'left',clickCount:1});
+      assert(await evaluate('["modal-photo-view","tb-trainer-note-modal"].every(id=>{const modal=document.getElementById(id),r=modal.querySelector(".modal-sheet").getBoundingClientRect();return !modal.classList.contains("tb-workspace-pane")&&Math.abs(r.left+r.width/2-innerWidth/2)<2;})'),'Photos and drafts should stay centered in the modal stack');
       if(screenshotDir){const shot=await command('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(screenshotDir,'workspace-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     }
     if(width>=1200){
-      await evaluate('document.querySelector("#modal-exercise .form-input").focus()');
       await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
       await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    }else await evaluate('closeModal("modal-exercise")');
+    }else await evaluate('closeModal("modal-photo-view")');
+    await waitForUi('!document.getElementById("modal-photo-view").classList.contains("open")','Closing photo should dismiss only its overlay');
+    assert(await evaluate('document.getElementById("modal-exercise").classList.contains("open")'));
+    await evaluate('closeModal("modal-exercise")');
     await sleep(120);
     assert(await evaluate('!document.getElementById("modal-exercise").classList.contains("open")'),'Closing the editor must affect that editor alone');
-    for(const id of ['tb-trainer-note-modal','tb-trainer-reports-modal','modal-weekly-checkin-view','modal-photo-view'])assert(await evaluate('document.getElementById('+JSON.stringify(id)+').classList.contains("open")'),'Closing editor must preserve reference: '+id);
-    await evaluate(width>=1200?'document.querySelector("#modal-photo-view .tb-workspace-close").click()':'closeModal("modal-photo-view")');await sleep(120);
+    for(const id of ['tb-trainer-note-modal','tb-trainer-reports-modal','modal-weekly-checkin-view'])assert(await evaluate('document.getElementById('+JSON.stringify(id)+').classList.contains("open")'),'Closing editor must preserve reference: '+id);
     assert(await evaluate('document.getElementById("tb-trainer-note-modal").classList.contains("open")&&document.getElementById("modal-weekly-checkin-view").classList.contains("open")'));
     assert.equal(await evaluate('document.getElementById("tb-private-note-text").value'),'Rascunho em edição');
     await evaluate(width>=1200?'document.querySelector("#tb-trainer-note-modal .tb-workspace-close").click()':'closeModal("tb-trainer-note-modal")');await sleep(100);
@@ -371,31 +369,24 @@ try {
           else assert(Math.abs(initial.right-(width-14))<2,'Training and diet must open reports on the right');
           await evaluate('window.activeReport=document.getElementById('+JSON.stringify(modalId)+');activeReport.querySelector(".modal-sheet").insertAdjacentHTML("beforeend",Array.from({length:30},(_,i)=>\'<div class="quest-view-qa" style="min-height:80px"><div class="q">\'+(i+2)+\'. Como foi o acompanhamento?</div><div class="a">Resposta de teste para conferir a leitura completa do relatório.</div></div>\').join(""));openFeedbackForWeeklyReport("weekly")');
           await sleep(150);
-          // Move the real floating feedback to the left, as in the reported workflow.
-          await drag('#modal-feedback .modal-handle',-(width-560),-60);
-          const field=await evaluate('(()=>{const r=document.getElementById("input-feedback").getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+30};})()');
-          await mouseClick(field);await command('Input.insertText',{text:'Feedback preservado durante a leitura'});
-          const point=await evaluate('(()=>{const r=activeReport.getBoundingClientRect();return{x:r.right-32,y:r.top+r.height*.6,hit:document.elementFromPoint(r.right-32,r.top+r.height*.6)?.closest(".modal-backdrop")?.id};})()');
-          assert.equal(point.hit,modalId,'Report content must receive the pointer while feedback is open');
+          assert(await evaluate('(()=>{const m=document.getElementById("modal-feedback"),r=m.querySelector(".feedback-editor-sheet").getBoundingClientRect();return !m.classList.contains("tb-feedback-float")&&m.getAttribute("aria-modal")==="true"&&Math.abs(r.left+r.width/2-innerWidth/2)<2&&r.bottom<=innerHeight;})()'),'Feedback from a report must open centered and fit the viewport');
+          const field=await evaluate('(()=>{const r=document.getElementById("input-feedback").getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+20};})()');
+          await mouseClick(field);await command('Input.insertText',{text:'Feedback preservado'});
+          assert(await evaluate('activeReport.classList.contains("open")&&getComputedStyle(activeReport).pointerEvents==="none"'),'The source report stays open behind the editor');
+          await evaluate('showConfirm("Confirmar ação","Aviso de teste",()=>false)');await sleep(100);
+          assert(await evaluate('getComputedStyle(document.getElementById("modal-feedback")).pointerEvents==="none"'),'Confirmation must block the background editor');
+          await evaluate('closeModal("modal-confirm")');await sleep(100);
+          assert.equal(await evaluate('document.getElementById("input-feedback").value'),'Feedback preservado');
+          await resizeDesktop(1000,780);
+          assert(await evaluate('document.getElementById("modal-feedback").getAttribute("aria-modal")==="true"'));
+          await resizeDesktop(width,height);
+          await evaluate('closeModal("modal-feedback")');await sleep(120);
+          assert(await evaluate('activeReport.classList.contains("open")&&getComputedStyle(activeReport).pointerEvents!=="none"'),'Closing feedback must restore access to the source report');
+          const point=await evaluate('(()=>{const r=activeReport.getBoundingClientRect();return{x:r.right-32,y:r.top+r.height*.6};})()');
           await evaluate('activeReport.querySelector(".modal-sheet").scrollTop=0');
           await command('Input.dispatchMouseEvent',{type:'mouseWheel',x:point.x,y:point.y,deltaX:0,deltaY:550});
           await sleep(180);
-          assert(await evaluate('activeReport.querySelector(".modal-sheet").scrollTop>100'),'Mouse wheel must scroll the report while editing feedback');
-          await command('Input.dispatchMouseEvent',{type:'mouseWheel',x:point.x,y:point.y,deltaX:0,deltaY:10000});
-          await sleep(180);
-          assert(await evaluate('(()=>{const s=activeReport.querySelector(".modal-sheet");return s.scrollTop>=s.scrollHeight-s.clientHeight-2;})()'),'The end of the report must remain reachable');
-          assert.equal(await evaluate('document.getElementById("input-feedback").value'),'Feedback preservado durante a leitura');
-          assert(await evaluate('activeReport.classList.contains("open")&&document.getElementById("modal-feedback").classList.contains("open")&&!document.body.classList.contains("tb-workspace-blocked")'));
-          await evaluate('showConfirm("Confirmar ação","Aviso de teste",()=>false)');await sleep(100);
-          assert(await evaluate('getComputedStyle(activeReport).pointerEvents==="none"&&getComputedStyle(document.querySelector("#modal-feedback .feedback-editor-sheet")).pointerEvents==="none"'),'A genuine confirmation must still block both windows');
-          await evaluate('closeModal("modal-confirm")');await sleep(100);
-          assert.equal(await evaluate('document.getElementById("input-feedback").value'),'Feedback preservado durante a leitura');
-          if(screenshotDir&&screen==='screen-ts-quest'){const shot=await command('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(screenshotDir,'report-feedback-'+modalId+'.png'),Buffer.from(shot.data,'base64'));}
-          await resizeDesktop(1000,780);
-          assert(await evaluate('getComputedStyle(activeReport.querySelector(".tb-report-windowbar")).display==="none"&&document.getElementById("modal-feedback").getAttribute("aria-modal")==="true"'),'A narrow viewport must return to normal stacked dialogs');
-          await resizeDesktop(width,height);
-          await evaluate('closeModal("modal-feedback")');await sleep(100);
-          assert(await evaluate('activeReport.classList.contains("open")'),'Closing feedback must keep the report open');
+          assert(await evaluate('activeReport.querySelector(".modal-sheet").scrollTop>100'),'Report contents remain scrollable afterward');
 
           const beforeDrag=await reportBounds(modalId);
           await drag('#'+modalId+' .tb-report-move',-120,12);
@@ -486,7 +477,7 @@ try {
   await sleep(150);
   assert(await evaluate('document.getElementById("modal-weekly-checkin-view").classList.contains("open")'),'Loading the workspace after a report opened must preserve that report');
   assert.deepEqual(await evaluate('window.errors'),[]);
-  console.log('PASS real click flows on mobile/desktop: photo selection/close/download/late thumbnail, nested weekly/questionnaire close/back with preserved scroll, focus and history, chronological comparison, catalog failure+retry, delete confirmation, technique save and full diet-day copy with replacement, retry, new-day scheduling and independent trainer photo/draft/editor windows, prior-protocol comparison across eight weeks, contextual report placement, bounded pointer/keyboard dragging, resize and report wheel scrolling during floating feedback with confirmation protection, plus protocol start/return feedback saved with current-rule compatibility, retry, custom titles, student banner and trainer history.');
+  console.log('PASS real click flows on mobile/desktop: photo selection/close/download/late thumbnail, nested weekly/questionnaire close/back with preserved scroll, focus and history, chronological comparison, catalog failure+retry, delete confirmation, technique save and full diet-day copy with replacement, retry, new-day scheduling and stacked trainer photo/draft/editor windows, prior-protocol comparison across eight weeks, contextual report placement, bounded pointer/keyboard dragging, resize and report wheel scrolling after closing contextual feedback with confirmation protection, plus protocol start/return feedback saved with current-rule compatibility, retry, custom titles, student banner and trainer history.');
 } finally {
   if(socket?.readyState===1){try{await command('Browser.close');}catch{}socket.close();}
   chrome.kill();
