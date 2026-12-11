@@ -200,6 +200,11 @@
         .tb-workspace-wide.tb-workspace-blocked .tb-workspace-editor>.modal-sheet{pointer-events:none!important}
       }
 
+      .modal-backdrop.tb-workspace-centered>.modal-sheet{animation:none}
+      @media(min-width:900px) and (pointer:fine){
+        .modal-backdrop.tb-workspace-centered{align-items:center;padding:16px}
+        .tb-workspace-centered>.modal-sheet{max-height:min(90dvh,calc(100dvh - 32px))}
+      }
       @media(max-width:899px){.tb-trainer-tools{right:10px;bottom:74px;left:10px;justify-content:center}.tb-trainer-tool{flex:1;padding:0 7px}.tb-workspace-sheet{max-height:88vh}.tb-workspace-list{max-height:52vh}}
     `;document.head.appendChild(style);
   }

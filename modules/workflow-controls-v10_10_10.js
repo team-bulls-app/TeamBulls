@@ -437,6 +437,11 @@
       #modal-feedback.tb-feedback-float.tb-feedback-minimized .feedback-editor-sheet{height:auto;max-height:none;overflow:hidden;width:min(390px,calc(100vw - 28px))}
       #modal-feedback.tb-feedback-float.tb-feedback-minimized .feedback-editor-sheet>*:not(.modal-handle):not(.modal-title):not(.tb-feedback-window-actions){display:none!important}
       #modal-feedback:not(.tb-feedback-float) #tb-feedback-minimize{display:none}
+      #modal-feedback:not(.tb-feedback-float)>.modal-sheet{animation:none}
+      @media(min-width:900px) and (pointer:fine){
+        #modal-feedback.modal-backdrop:not(.tb-feedback-float){align-items:center;padding:16px}
+        #modal-feedback:not(.tb-feedback-float)>.modal-sheet{max-height:min(90dvh,calc(100dvh - 32px))}
+      }
       .tb-feedback-window-actions{display:flex;gap:5px;position:absolute;right:12px;top:10px;z-index:4}.tb-feedback-window-actions button{width:30px;height:28px;padding:0;margin:0}
       .feedback-editor-sheet{position:relative}.tb-weekly-report-actions{display:flex;gap:6px;align-items:stretch;margin-bottom:8px}.tb-weekly-report-actions .weekly-checkin-history-card{flex:1;margin:0}.tb-report-feedback-btn{flex:0 0 auto;width:auto!important;padding:8px 10px!important}
       @media(max-width:640px){#modal-feedback.tb-feedback-float{padding:8px!important}#modal-feedback.tb-feedback-float .feedback-editor-sheet{right:8px;top:68px;width:calc(100vw - 16px);max-height:calc(100vh - 82px)}.tb-weekly-report-actions{display:grid;grid-template-columns:1fr auto}}

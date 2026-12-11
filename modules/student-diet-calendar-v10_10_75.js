@@ -43,6 +43,32 @@
     if(!meals.length)return {kind:count?'partial':'unknown',count,meals};
     return {kind:count===meals.length?'complete':count?'partial':'empty',count,meals};
   }
+  function installStyles(){
+    if(document.getElementById('tb-diet-calendar-style'))return;
+    const style=document.createElement('style');
+    style.id='tb-diet-calendar-style';
+    style.textContent=`
+    .student-diet-calendar { margin-block: 18px; padding: 12px; border: 1px solid var(--border-l); border-radius: 12px; background: var(--surface); }
+    .student-diet-calendar > summary { min-height: 44px; padding-block: 10px; font-weight: 700; cursor: pointer; }
+    .diet-cal-nav { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; text-align: center; margin-bottom: 10px; }
+    .diet-cal-nav strong { text-transform: capitalize; }
+    .diet-cal-nav button, .diet-cal-grid button { border: 1px solid var(--border-l); border-radius: 7px; background: var(--card,var(--surface)); color: var(--text); font: inherit; }
+    .diet-cal-nav button { min-height: 44px; font-size: 21px; }
+    .diet-cal-nav button:disabled { opacity: .4; }
+    .diet-cal-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; text-align: center; }
+    .diet-cal-grid > span { font-size: .75rem; color: var(--text-dim); }
+    .diet-cal-grid button { min-height: 38px; padding-inline: 0; }
+    .diet-cal-grid button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 800; }
+    .diet-cal-grid [data-status="complete"], .diet-cal-legend [data-status="complete"] { color: #e3fff1; background: #22684c; }
+    .diet-cal-grid [data-status="partial"], .diet-cal-legend [data-status="partial"] { color: #fff4d9; background: #80551d; }
+    .diet-cal-grid :is([data-status="future"],[data-status="outside"]) { color: var(--text-dim); }
+    .diet-cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin-block: 10px; font-size: .75rem; }
+    .diet-cal-legend span[data-status] { padding: 3px 6px; border-radius: 6px; }
+    .diet-cal-detail { display: grid; gap: 4px; padding: 10px; border-radius: 8px; background: var(--card,var(--surface)); }
+    .diet-cal-detail span { color: var(--text-dim); }
+    `;
+    document.head.append(style);
+  }
   function bodyMarkup(s,v){
     const {year,month,selected}=v,days=new Date(year,month+1,0).getDate(),start=new Date(year,month,1).getDay();
     const mealIds=new Set(mealsOf(s.plan).map(meal=>String(meal.id)));
@@ -110,6 +136,7 @@
       view=null;panel.open=false;body.replaceChildren();
     }
     if(!s||!panel.open)return;
+    installStyles();
     if(view){render();return;}
     const [year,month]=currentMonthKey().split('-').map(Number);
     view={key:s.key,year,month:month-1,selected:today(),request:0,records:null,loading:false,failed:false};
