@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync3';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync4';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){const value=String(error?.code||error?.message||'').toLowerCase();return /permission|unauth/.test(value)?'permission':/quota|storage|armazenamento/.test(value)?'storage':/conflict|conflito/.test(value)?'conflict':/offline|network|timeout|unavailable|conex/.test(value)?'network':'other';}
@@ -64,6 +64,7 @@
       queueOwner=active?uid:'';queueAt=0;queueRequest=null;
       host.open=false;
       list.replaceChildren();count.textContent='';status.textContent='';refresh.disabled=false;
+      renderUpdateAlert(host,null);
     }
     if(!active)return;
     refresh.onclick=()=>void workQueue(true);
@@ -76,7 +77,9 @@
     const request=Promise.resolve().then(()=>api.loadDashboard(force)).then(data=>{
       if(queueRequest!==request||owner()!==uid||!trainer())return;
       if(!data)throw new Error('Fila indisponível');
-      const total=paintQueue(list,data,api);
+      const updates=summarizeUpdates(data,api);
+      renderUpdateAlert(host,updates);
+      const total=paintQueue(list,data,api,updates.latest);
       count.textContent=total===1?'1 pendência':total+' pendências';
       status.textContent=total?'':'Nenhuma pendência na fila.';
       queueAt=Date.now();
@@ -92,14 +95,71 @@
     queueRequest=request;
     return request;
   }
-  function paintQueue(list,data,api){
+  function summarizeUpdates(data,api){
+    const candidates=[],today=api.todayIso();
+    let overdue=0;
+    for(const row of data.rows||[]){
+      const student=row.student;
+      if(!student?.uid||student.status==='inactive')continue;
+      const monthly=api.protocolState(row.protocolSchedule);
+      if(monthly?.pending&&model().iso(monthly.nextDueDate)&&monthly.nextDueDate<=today){
+        const cycles=Math.max(1,Number(monthly.pendingCycle||monthly.elapsedCycle)-Number(monthly.lastCompletedCycle||0)||1);
+        overdue+=monthly.overdueCycles??Math.max(0,cycles-Number(monthly.nextDueDate===today));
+        candidates.push({student,kind:'monthly',label:'Atualização mensal pendente',date:monthly.nextDueDate});
+      }
+      const weekly=row.checkinSchedule;
+      if(!weekly||weekly.enabled===false||!model().iso(weekly.nextDueDate))continue;
+      const interval=Math.max(1,Math.min(90,Math.trunc(Number(weekly.intervalDays)||7)));
+      const completed=weekly.organizerWeeklyCompletedThrough;
+      const first=model().iso(completed)&&completed>=weekly.nextDueDate
+        ?api.addDays(weekly.nextDueDate,(Math.floor(api.dayDiff(weekly.nextDueDate,completed)/interval)+1)*interval)
+        :weekly.nextDueDate;
+      if(first>today)continue;
+      const elapsed=api.dayDiff(first,today);
+      const date=api.addDays(first,Math.max(0,Math.floor(elapsed/interval))*interval);
+      overdue+=Math.max(0,Math.ceil(elapsed/interval));
+      candidates.push({student,kind:'weekly',label:'Atualização semanal pendente',date});
+    }
+    candidates.sort((a,b)=>b.date.localeCompare(a.date)||Number(b.kind==='monthly')-Number(a.kind==='monthly')||String(a.student.uid).localeCompare(String(b.student.uid)));
+    return{latest:candidates[0]||null,overdue};
+  }
+
+  function renderUpdateAlert(queue,summary){
+    const screen=queue.closest?.('#screen-trainer');
+    if(!screen)return;
+    if(summary)screen.dataset.tbUpdateAlertReady='1';else delete screen.dataset.tbUpdateAlertReady;
+    let button=document.getElementById('tb-trainer-update-alert');
+    const item=summary?.latest;
+    if(!item){if(button){button.hidden=true;button.onclick=null;button.replaceChildren();}return;}
+    if(!document.getElementById('tb-trainer-update-alert-style')){
+      const style=document.createElement('style');
+      style.id='tb-trainer-update-alert-style';
+      style.textContent='#screen-trainer[data-tb-update-alert-ready] :is(#trainer-protocol-alert,.protocol-due-badge){display:none!important} #tb-trainer-update-alert{display:grid;gap:5px;text-align:left;margin:12px 0 0;width:100%;min-height:44px} #tb-trainer-update-alert[hidden]{display:none!important} #tb-trainer-update-alert strong{font:800 23px/1.1 "Barlow Condensed",sans-serif;color:var(--text,#f3efeb)}';
+      document.head.appendChild(style);
+    }
+    if(!button){
+      button=document.createElement('button');button.id='tb-trainer-update-alert';button.type='button';button.className='feedback-banner trainer-protocol-alert';
+      queue.insertAdjacentElement('beforebegin',button);
+    }
+    if(!button.firstElementChild)button.innerHTML='<strong></strong><span class="feedback-banner-text"></span><span class="feedback-banner-text" aria-live="polite"></span>';
+    button.hidden=false;
+    const [title,due,count]=button.children;
+    title.textContent=item.label;
+    due.textContent=(item.student.name||'Aluno')+' · '+item.date.split('-').reverse().join('/');
+    count.textContent=summary.overdue===1?'1 atualização em atraso.':summary.overdue+' atualizações em atraso.';
+    const uid=queueOwner;
+    button.onclick=()=>{if(owner()===uid)void openWork(item);};
+  }
+
+  function paintQueue(list,data,api,latestUpdate){
     const items=[],today=api.todayIso();
     const roster=new Map((data.rows||[]).map(row=>[row.student.uid,row]));
     for(const report of data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||today});
-    for(const row of data.rows||[]){const state=api.protocolState(row.protocolSchedule);if(state?.pending)items.push({student:row.student,kind:'monthly',label:'Revisão mensal vencida',date:state.nextDueDate});if(row.protocolSchedule?.sourceWorkoutId&&model().iso(row.protocolSchedule.startDate)){const due=api.addDays(row.protocolSchedule.startDate,56);if(api.dayDiff(today,due)<=7)items.push({student:row.student,kind:'workout',label:due<today?'Treino com 8 semanas completas':'Treino próximo de 8 semanas',date:due,workoutId:row.protocolSchedule.sourceWorkoutId});}}
+    if(latestUpdate)items.push(latestUpdate);
+    for(const row of data.rows||[]){if(row.protocolSchedule?.sourceWorkoutId&&model().iso(row.protocolSchedule.startDate)){const due=api.addDays(row.protocolSchedule.startDate,56);if(api.dayDiff(today,due)<=7)items.push({student:row.student,kind:'workout',label:due<today?'Treino com 8 semanas completas':'Treino próximo de 8 semanas',date:due,workoutId:row.protocolSchedule.sourceWorkoutId});}}
     items.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
     const groups=document.createDocumentFragment();
-    for(const [kind,title] of [['report','Relatórios'],['monthly','Revisões mensais'],['workout','Treinos']]){
+    for(const [kind,title] of [['report','Relatórios'],['monthly','Revisões mensais'],['weekly','Revisões semanais'],['workout','Treinos']]){
       const entries=items.filter(item=>item.kind===kind);
       if(!entries.length)continue;
       const section=document.createElement('section');
@@ -144,7 +204,7 @@
     };
     return row;
   }
-  async function openWork(item){const uid=owner();if(!trainer())return;try{await viewStudent(item.student.uid,item.student.name,item.student.email||'',item.student.status||'active');if(owner()!==uid||!trainer()||VIEW_STUDENT?.uid!==item.student.uid)return;if(item.kind==='report'){const collection=item.report.type==='weekly_checkin'?'weeklyCheckins':'questionnaires',snapshot=await cloudGet(db.collection(collection).doc(item.report.sourceId),'abrir relatório da fila');if(owner()!==uid||VIEW_STUDENT?.uid!==item.student.uid||!snapshot.exists||snapshot.data().studentId!==item.student.uid)return;if(collection==='weeklyCheckins'){WEEKLY_CHECKINS=[{...snapshot.data(),id:snapshot.id}];await viewWeeklyCheckin(snapshot.id,{source:'trainer-inbox',studentId:item.student.uid});}else{TS_QUEST_CACHE=[{...snapshot.data(),id:snapshot.id}];viewQuestionnaire(snapshot.id,true);}}else if(item.kind==='workout')openTsWorkout(item.workoutId);else document.getElementById('trainer-protocol-review-state')?.closest('section,article,div')?.scrollIntoView({block:'center'});}catch(error){recordError(error,'open-work-item');}}
+  async function openWork(item){const uid=owner();if(!trainer())return;try{await viewStudent(item.student.uid,item.student.name,item.student.email||'',item.student.status||'active');if(owner()!==uid||!trainer()||VIEW_STUDENT?.uid!==item.student.uid)return;if(item.kind==='report'){const collection=item.report.type==='weekly_checkin'?'weeklyCheckins':'questionnaires',snapshot=await cloudGet(db.collection(collection).doc(item.report.sourceId),'abrir relatório da fila');if(owner()!==uid||VIEW_STUDENT?.uid!==item.student.uid||!snapshot.exists||snapshot.data().studentId!==item.student.uid)return;if(collection==='weeklyCheckins'){WEEKLY_CHECKINS=[{...snapshot.data(),id:snapshot.id}];await viewWeeklyCheckin(snapshot.id,{source:'trainer-inbox',studentId:item.student.uid});}else{TS_QUEST_CACHE=[{...snapshot.data(),id:snapshot.id}];viewQuestionnaire(snapshot.id,true);}}else if(item.kind==='workout')openTsWorkout(item.workoutId);else{const target=item.kind==='weekly'?'trainer-checkin-state':'trainer-protocol-review-state';document.getElementById(target)?.closest('section,article,div')?.scrollIntoView({block:'center'});}}catch(error){recordError(error,'open-work-item');}}
   function entry(){const settings=document.querySelector('#screen-settings .settings-grid')||document.getElementById('screen-settings');if(settings&&!document.getElementById('tb-workflow-sync-entry')){const button=document.createElement('button');button.id='tb-workflow-sync-entry';button.className='btn-add-set';button.textContent='CENTRAL DE SINCRONIZAÇÃO E RASCUNHOS';button.onclick=()=>void open();settings.append(button);}void workQueue();}
   function install(){
     entry();if(typeof renderTrainer==='function'&&!renderTrainer.__tbWorkQueue){const base=renderTrainer;renderTrainer=async function(){const result=await base.apply(this,arguments);entry();return result;};renderTrainer.__tbWorkQueue=true;}

@@ -44,7 +44,7 @@ const cloudWrite=p=>p,cloudGet=r=>r.get(),showToast=m=>messages.push(m),today=()
 const storageGet=k=>localStorage.getItem(k),storageSet=(k,v)=>{localStorage.setItem(k,v);return true;},withTimeout=p=>p,runWhenIdle=fn=>setTimeout(fn,0),saveSessionArchive=()=>{},syncSessionToHistory=()=>{},saveCloudBackup=()=>{},renderExercise=()=>{},sessionSyncBadge=()=>'',exerciseUsesResistedTime=()=>useResistedTime;
 let useResistedTime=false,FONT_SCALE_RULES_PREPARED=false;
 function saveSession(){throw new Error('The registered-student durable save module must handle this click');}window.TeamBulls107={flushPendingMutationSync:async()=>{}};
-const normalizePrescriptionSet=s=>s?.targetMin?s:null,prescribedRangeLabel=()=> '8–12',resolveWeekPrescription=()=>({sets:[{targetMin:8,targetMax:12,ger:2}]}),prescriptionCompactSummary=e=>({rx:resolveWeekPrescription(),reps:'8–12',ger:'2'});
+const normalizePrescriptionSet=s=>s?.targetMin?s:null,prescribedRangeLabel=s=>s.targetMin===s.targetMax?String(s.targetMin):s.targetMin+'–'+s.targetMax,resolveWeekPrescription=()=>({sets:[{targetMin:8,targetMax:12,ger:2}]}),prescriptionCompactSummary=e=>({rx:e?.id==='remada'?{sets:[{targetMin:8,targetMax:12,ger:2},{targetMin:12,targetMax:15,ger:3,backoff:true}]}:resolveWeekPrescription(),reps:'8–12',ger:'GER 02'});
 const effectivePrescriptionSets=(_exercise,sets)=>sets,exerciseResultUnit=()=> 'reps';
 ${core.slice(core.indexOf('const DEFAULT_TECHNIQUE_DEFINITIONS='),core.indexOf('let GENERAL_INSTRUCTIONS='))}
 const TECHNIQUE_CATALOG={items:[
@@ -419,7 +419,6 @@ try{
      node.before(copy);node.hidden=true;
      copy.querySelectorAll('.home-daily-summary-foot strong,.student-guided-heading strong').forEach(el=>el.textContent='Superior completo — 01');
      copy.querySelectorAll('.home-daily-summary-head span').forEach(el=>el.textContent='10/11/2026');
-     copy.querySelectorAll('.student-guided-prescription').forEach(el=>el.textContent='2 × 8–12 reps · GER 02');
      copy.querySelectorAll('.student-guided-video iframe').forEach(frame=>{
        frame.removeAttribute('loading');frame.removeAttribute('src');
        frame.srcdoc='<meta name="viewport" content="width=device-width"><body style="margin:0;display:grid;place-items:center;height:100dvh;background:linear-gradient(135deg,#22201e,#0c0b0a);color:#eee;font:600 14px system-ui"><div style="text-align:center"><span style="display:block;margin:0 auto 10px;background:#a91625;border-radius:6px;padding:8px 15px;width:max-content">▶</span>Player de demonstração</div>';
@@ -444,11 +443,42 @@ try{
  assert.equal(await evaluate(`document.querySelector('.home-hero').previousElementSibling.classList.contains('header')`),true,'Sala Vermelha must come first after the navigation header');
  assert.match(await evaluate(`document.getElementById('home-daily-summary').textContent`),/Batalha do dia.*semana 2/is);
  assert.equal(await evaluate(`[...document.querySelectorAll('#home-stats :is(.num,.lbl)')].every(node=>getComputedStyle(node).display==='none')`),true);
+ await evaluate(`openWorkout('w');openDay('B')`);
+ assert.match(await evaluate(`document.getElementById('student-day-schedule-notice').textContent`),/Este não é o treino de hoje.*Programado para hoje · A/);
+ assert.equal(await evaluate(`document.getElementById('student-day-schedule-notice').nextElementSibling.id`),'student-day-summary','The notice sits above the day summary');
+ assert.equal(await evaluate(`document.getElementById('modal-confirm').classList.contains('open')`),false,'Opening another day must not prompt for confirmation');
+ await evaluate(`openDay('A')`);
+ assert.equal(await evaluate(`document.getElementById('student-day-schedule-notice').hidden`),true,'No mismatch notice on the scheduled workout');
+ assert.equal(await evaluate(`(()=>{
+   const workout=tree[0],priorSessions=workout.exercises.map(item=>item.sessions);
+   workout.trainingRecommendations={weekdays:[0]};
+   workout.exercises.forEach(item=>{item.sessions=item.sessions.filter(session=>session.date!==today());});
+   openDay('B');
+   const hidden=document.getElementById('student-day-schedule-notice').hidden;
+   workout.exercises.forEach((item,index)=>{item.sessions=priorSessions[index];});
+   delete workout.trainingRecommendations;
+   showScreen('screen-home');
+   return hidden;
+ })()`),true,'No mismatch notice on a rest day without a workout already underway');
  await evaluate("document.documentElement.dataset.theme='dark';document.getElementById('home-daily-summary').scrollIntoView({block:'start'})");
  await screenshot('team-bulls-batalha-do-dia','#home-daily-summary');
  assert(await evaluate(api+'.startGuidedFromHome()'));
  assert.equal(await evaluate('activeScreenId()'),'screen-home');
  assert.equal(await evaluate(`document.querySelector('#home-daily-summary h3').textContent`),'Supino Reto');
+ for(const theme of ['light','dark']){
+   await evaluate(`document.documentElement.dataset.theme='${theme}'`);
+   const metrics=await evaluate(`(()=>{
+     const heading=document.querySelector('#home-daily-summary h3');
+     const items=[...document.querySelectorAll('#home-daily-summary .student-guided-metrics>div')];
+     const action=document.querySelector('#home-daily-summary .student-guided-primary');
+     return {labels:items.map(item=>[item.querySelector('dt').textContent,item.querySelector('dd').textContent]),
+       colors:items.map(item=>getComputedStyle(item).backgroundColor),
+       ordered:heading.getBoundingClientRect().bottom<items[0].getBoundingClientRect().top&&items[0].getBoundingClientRect().bottom<action.getBoundingClientRect().top};
+   })()`);
+   assert.deepEqual(metrics.labels,[['Séries','1'],['Reps por série','8–12']]);
+   assert.deepEqual(metrics.colors,['rgb(148, 35, 50)','rgb(148, 35, 50)']);
+   assert(metrics.ordered,'Exercise, prescription and registration must appear first in '+theme);
+ }
  assert.match(await evaluate(`document.querySelector('#home-daily-summary iframe').src`),/youtube-nocookie.*abcd/);
  await evaluate("document.getElementById('home-daily-summary').scrollIntoView({block:'start'})");
  await screenshot('team-bulls-treino-guiado','#home-daily-summary');
@@ -468,6 +498,8 @@ try{
  await evaluate(`closeModal('modal-battle-history')`);
  assert(await evaluate(api+'.finishExercise()'));
  assert.equal(await evaluate(`document.querySelector('#home-daily-summary h3').textContent`),'Remada com apoio');
+ assert.deepEqual(await evaluate(`[...document.querySelectorAll('#home-daily-summary .student-guided-prescribed-sets li strong')].map(node=>node.textContent)`),['8–12 reps','12–15 reps']);
+ assert.match(await evaluate(`document.querySelector('#home-daily-summary .student-guided-prescribed-sets').textContent`),/GER 03 · Back Off Set/);
  await evaluate(`openWorkout('w');openDay('B')`);
  assert.equal(await evaluate(`document.querySelector('#student-workout-completion [onclick*="startGuidedWorkout"]')`),null,'Another day cannot start while a session is open');
  await evaluate(`openWorkout('w')`);

@@ -2,14 +2,15 @@
   'use strict';
   if(window.__TEAM_BULLS_STUDENT_REQUEST_REALTIME_101032__)return;
   window.__TEAM_BULLS_STUDENT_REQUEST_REALTIME_101032__=true;
-  const VERSION='10.10.32-studentrealtime6';
+  const VERSION='10.10.32-studentrealtime7';
   const MAX_DUE_TIMER_MS=2000000000;
   let activeUid='';
   let unsubs=[];
   let authUnsub=null;
   let badgeObserver=null,badgeTarget=null,badgeWriting=false,centerRefreshTimer=0,dueTimer=0;
-  let questionnairePrimed=false,weeklyPrimed=false,protocolPrimed=false,feedbackPrimed=false,notificationPrimed=false;
-  let lastQuestionnaireSignature='',lastWeeklySignature='',lastProtocolKey='',lastFeedbackSignature='',lastNotificationSignature='';
+  let protocolPrimed=false,feedbackPrimed=false,notificationPrimed=false;
+  let lastProtocolKey='',lastFeedbackSignature='',lastNotificationSignature='';
+  let latestReport=null,reportAlertsReady=false,reportSignature='';
   let liveSchedule=null,liveCheckins=[],scheduleReady=false,checkinsReady=false,liveProtocolSchedule=null;
   let weeklyFutureDue='',protocolFutureDue='',questionnaireSnapshot=null,liveMonthlyReports=null;
   const counts={questionnaires:0,weekly:0,protocol:0,feedback:0,notifications:0};
@@ -81,7 +82,8 @@
   function scheduleDueBoundary(){
     clearTimeout(dueTimer);dueTimer=0;
     if(!activeUid||!isCurrent(activeUid))return;
-    const now=Date.now(),candidates=[weeklyFutureDue,protocolFutureDue].map(localMidnightMs).filter(ms=>ms>now+250);
+    const countBoundary=latestReport&&typeof addDaysIso==='function'?addDaysIso(today(),1):'';
+    const now=Date.now(),candidates=[weeklyFutureDue,protocolFutureDue,countBoundary].map(localMidnightMs).filter(ms=>ms>now+250);
     if(!candidates.length)return;
     const delay=Math.min(MAX_DUE_TIMER_MS,Math.max(500,Math.min(...candidates)-now+900));
     dueTimer=setTimeout(()=>{dueTimer=0;recomputeDueStates('timer');},delay);
@@ -98,24 +100,41 @@
 
   function stopFirestore(){
     unsubs.splice(0).forEach(unsub=>{try{unsub?.();}catch(error){}});
-    activeUid='';questionnairePrimed=false;weeklyPrimed=false;protocolPrimed=false;feedbackPrimed=false;notificationPrimed=false;
-    lastQuestionnaireSignature='';lastWeeklySignature='';lastProtocolKey='';lastFeedbackSignature='';lastNotificationSignature='';
+    activeUid='';protocolPrimed=false;feedbackPrimed=false;notificationPrimed=false;
+    lastProtocolKey='';lastFeedbackSignature='';lastNotificationSignature='';
+    latestReport=null;reportAlertsReady=false;reportSignature='';
     questionnaireSnapshot=null;
     liveSchedule=null;liveCheckins=[];scheduleReady=false;checkinsReady=false;liveProtocolSchedule=null;liveMonthlyReports=null;weeklyFutureDue='';protocolFutureDue='';
     Object.keys(counts).forEach(key=>{counts[key]=0;});
     clearTimeout(centerRefreshTimer);clearTimeout(dueTimer);dueTimer=0;
     try{badgeObserver?.disconnect();}catch(error){}badgeObserver=null;badgeTarget=null;updateBadge();
+    window.TeamBullsStudentHome?.presentReportNotice?.(null,'');
   }
 
+  function applyReportNotice(uid){
+    if(!isCurrent(uid))return;
+    const home=window.TeamBullsStudentHome;
+    if(!home?.reportNotice||!home?.presentReportNotice)return;
+    const rows=(questionnaireSnapshot?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).filter(item=>item.studentId===uid&&(item.reportType!=='monthly'||window.TeamBullsMonthlyReports?.status(item)==='pending'));
+    const weekly=scheduleReady&&checkinsReady&&WEEKLY_CHECKIN_STATE_UID===uid?WEEKLY_CHECKIN_REQUEST:null;
+    const summary=home.reportNotice(rows,weekly,undefined,liveProtocolSchedule,liveMonthlyReports),next=summary.latest;
+    const signature=JSON.stringify([next?.key,summary.overdue]);
+    const ready=!!questionnaireSnapshot&&scheduleReady&&checkinsReady;
+    const changed=reportSignature!==signature;
+    const newer=next&&(!latestReport||next.date>latestReport.date||
+      next.date===latestReport.date&&createdMs(next.createdAt)>createdMs(latestReport.createdAt));
+    if(changed&&ready&&reportAlertsReady&&newer&&next.key!==latestReport?.key)toast(next.title+'.');
+    latestReport=next;reportSignature=signature;reportAlertsReady=ready;
+    home.presentReportNotice(summary,uid);
+    counts.questionnaires=next&&next.action!=='weekly'?1:0;
+    counts.weekly=next?.action==='weekly'?1:0;
+    updateBadge();
+    if(changed){refreshOpenCenter();window.TeamBullsMonthlyReports?.refreshVisibleReports(uid);}
+  }
   function showQuestionnaireSnapshot(snapshot,uid){
     if(!isCurrent(uid))return;
     questionnaireSnapshot=snapshot;
-    const pending=snapshot.docs.map(doc=>({...doc.data(),id:doc.id})).filter(item=>item.answered!==true&&!item.cancelledAt&&(item.reportType!=='monthly'||window.TeamBullsMonthlyReports?.status(item)==='pending')).sort((a,b)=>createdMs(a.createdAt)-createdMs(b.createdAt)||String(a.id).localeCompare(String(b.id)));
-    const first=pending[0]||null,banner=document.getElementById('quest-banner');
-    if(banner){if(first){banner.dataset.qid=first.id;banner.style.display='block';}else{banner.dataset.qid='';banner.style.display='none';}}
-    const signature=pending.map(item=>item.id).join('|'),changed=changedAfterPrime(questionnairePrimed,lastQuestionnaireSignature,signature);
-    if(changed&&pending.length>counts.questionnaires)toast('Novo relatório solicitado pelo treinador.');
-    counts.questionnaires=pending.length;lastQuestionnaireSignature=signature;questionnairePrimed=true;updateBadge();if(changed){refreshOpenCenter();window.TeamBullsMonthlyReports?.refreshVisibleReports(uid);}
+    applyReportNotice(uid);
   }
   function attachQuestionnaires(uid){
     let fallbackUnsub=null;
@@ -141,12 +160,8 @@
       WEEKLY_CHECKIN_REQUEST=request;WEEKLY_CHECKIN_STATE_UID=uid;
       if(typeof renderWeeklyCheckinCard==='function')renderWeeklyCheckinCard();
     }catch(error){console.warn('[Team Bulls] não foi possível atualizar relatório semanal em tempo real',error);}
-    const signature=request?[request.kind||'',request.requestKey||'',request.dueDate||'',request.pending?'1':'0'].join('|'):'';
-    const changed=changedAfterPrime(weeklyPrimed,lastWeeklySignature,signature),nextCount=request?.pending?1:0;
-    if(changed&&nextCount>counts.weekly)toast(request?.kind==='manual'?'Seu treinador solicitou um relatório semanal extra.':'Seu relatório semanal está pendente.');
-    counts.weekly=nextCount;lastWeeklySignature=signature;weeklyPrimed=true;
     weeklyFutureDue=request&&!request.pending&&validIso(request.resumeDate||request.dueDate)?String(request.resumeDate||request.dueDate):'';
-    updateBadge();scheduleDueBoundary();if(changed)refreshOpenCenter();
+    applyReportNotice(uid);scheduleDueBoundary();
   }
   function attachWeekly(uid){
     const scheduleUnsub=listen('weekly-schedule',uid,db.collection('checkinSchedules').doc(uid),doc=>{
@@ -167,6 +182,7 @@
       liveMonthlyReports=snapshot.docs.map(doc=>({...doc.data(),id:doc.id}));
       window.TeamBullsMonthlyReports?.rememberReports(uid,liveMonthlyReports);
       applyWeekly(uid);
+      applyReportNotice(uid);
     });
     unsubs.push(release);
   }

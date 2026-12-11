@@ -40,6 +40,7 @@
   const REFERENCE_MODALS=new Set(['tb-trainer-reports-modal','tb-trainer-note-modal','modal-weekly-checkin-view','modal-view-quest','modal-photo-view','modal-compare-photos','tb-trainer-previous-workout-modal']);
   const EDITOR_MODALS=new Set(['modal-exercise','modal-prescription','modal-day','modal-workout','modal-meal','modal-diet','modal-diet-variant']);
   const REPORT_WINDOWS=new Set(['modal-weekly-checkin-view','modal-view-quest']);
+  const CENTERED_REFERENCES=new Set(['modal-photo-view','modal-compare-photos','tb-trainer-note-modal']);
   const reportPositions=new WeakMap();
   let reportDrag=null;
   // The pane can change size after the viewport or a private note changes layout.
@@ -127,14 +128,23 @@
       if(text){text.value='';text.dataset.loaded='0';text.dataset.dirty='0';delete text.dataset.trainerUid;delete text.dataset.studentUid;}
     }
     const wide=wideWorkspace(),student=trainerStudent(),open=[...document.querySelectorAll('.modal-backdrop.open')];
-    const blocked=open.some(modal=>!REFERENCE_MODALS.has(modal.id)&&!EDITOR_MODALS.has(modal.id)&&!(wide&&floatingFeedback(modal)));
-    let hasReference=false,hasNote=false;
+    const top=open.sort((a,b)=>(Number(a.dataset.tbModalOpenSeq)||0)-(Number(b.dataset.tbModalOpenSeq)||0)).at(-1);
+    const blocked=!!top&&(CENTERED_REFERENCES.has(top.id)||
+      !REFERENCE_MODALS.has(top.id)&&!EDITOR_MODALS.has(top.id)&&!(wide&&floatingFeedback(top)));
+    let hasReference=false;
     for(const modal of document.querySelectorAll('.modal-backdrop')){
       const reference=REFERENCE_MODALS.has(modal.id),editor=EDITOR_MODALS.has(modal.id);
-      if(reference&&modal.classList.contains('open')&&!modal.dataset.tbWorkspaceStudentUid)modal.dataset.tbWorkspaceStudentUid=student?.uid||'';
+      if(reference&&modal.classList.contains('open')){
+        const modalStudent=modal.dataset.tbWorkspaceStudentUid;
+        if(modalStudent&&modalStudent!==student?.uid){
+          (window.__TB_HISTORY_BASE_CLOSE__||window.closeModal)?.(modal.id);
+          delete modal.dataset.tbWorkspaceStudentUid;
+        }else if(!modalStudent)modal.dataset.tbWorkspaceStudentUid=student?.uid||'';
+      }
       const owned=modal.dataset.tbWorkspaceStudentUid===student?.uid;
-      const pane=wide&&reference&&owned;
+      const pane=wide&&reference&&owned&&!CENTERED_REFERENCES.has(modal.id);
       modal.classList.toggle('tb-workspace-pane',pane);
+      modal.classList.toggle('tb-workspace-centered',CENTERED_REFERENCES.has(modal.id));
       modal.classList.toggle('tb-workspace-editor',wide&&editor);
       modal.classList.toggle('tb-workspace-feedback',wide&&floatingFeedback(modal));
       modal.classList.toggle('tb-workspace-report-window',pane&&REPORT_WINDOWS.has(modal.id));
@@ -149,14 +159,11 @@
         }
       }
       if(REPORT_WINDOWS.has(modal.id))ensureReportWindowBar(modal);
-      if(modal.classList.contains('open')&&(reference||editor||floatingFeedback(modal)))modal.setAttribute('aria-modal',pane||wide&&(editor||floatingFeedback(modal))?'false':'true');
-      if(modal.classList.contains('open')&&reference&&owned){
-        if(modal.id==='tb-trainer-note-modal')hasNote=true;else hasReference=true;
-      }
+      if(modal.classList.contains('open')&&(reference||editor||floatingFeedback(modal)))modal.setAttribute('aria-modal',pane||wide&&!blocked&&(editor||floatingFeedback(modal))?'false':'true');
+      if(modal.classList.contains('open')&&pane)hasReference=true;
     }
     document.body.classList.toggle('tb-workspace-wide',wide);
     document.body.classList.toggle('tb-workspace-has-reference',wide&&hasReference);
-    document.body.classList.toggle('tb-workspace-has-note',wide&&hasNote);
     document.body.classList.toggle('tb-workspace-blocked',blocked);
     for(const modal of document.querySelectorAll('.tb-workspace-report-window.open'))syncReportPosition(modal);
     if(reportDrag&&(!wide||blocked||!reportDrag.modal.classList.contains('open')))endReportDrag();
@@ -175,13 +182,9 @@
         body.tb-workspace-wide{--tb-reference-width:clamp(340px,34vw,560px);--tb-note-height:min(38vh,330px)}
         .tb-workspace-wide .modal-backdrop.tb-workspace-pane{left:auto;right:14px;top:14px;bottom:auto;width:var(--tb-reference-width);height:calc(100dvh - 94px);max-height:none;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;align-items:stretch;pointer-events:auto!important}
         .tb-workspace-wide .tb-workspace-pane>.modal-sheet{height:100%;max-height:100%;max-width:100%;width:100%;border-radius:14px;padding:16px;box-shadow:0 12px 32px #0008;animation:none}
-        .tb-workspace-wide.tb-workspace-has-note .tb-workspace-pane:not(#tb-trainer-note-modal){height:calc(100dvh - 110px - var(--tb-note-height))}
-        .tb-workspace-wide #tb-trainer-note-modal.tb-workspace-pane{top:auto;bottom:80px;height:var(--tb-note-height)}
-        .tb-workspace-wide .tb-workspace-pane .tb-private-note{min-height:100px;height:120px;resize:vertical}
         .tb-workspace-wide .tb-workspace-pane .tb-workspace-list{max-height:none}
-        .tb-workspace-wide .tb-workspace-pane #photo-view-img{max-height:calc(100% - 130px);object-fit:contain}
-        .tb-workspace-wide:is(.tb-workspace-has-reference,.tb-workspace-has-note) .modal-backdrop.tb-workspace-editor{left:14px;right:calc(var(--tb-reference-width) + 28px);top:14px;bottom:auto;width:auto;max-width:none;height:calc(100dvh - 94px);background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;align-items:stretch;pointer-events:none!important}
-        .tb-workspace-wide:is(.tb-workspace-has-reference,.tb-workspace-has-note) .tb-workspace-editor>.modal-sheet{max-width:760px;max-height:100%;height:100%;margin-left:auto;pointer-events:auto!important;border-radius:14px;animation:none}
+        .tb-workspace-wide.tb-workspace-has-reference .modal-backdrop.tb-workspace-editor{left:14px;right:calc(var(--tb-reference-width) + 28px);top:14px;bottom:auto;width:auto;max-width:none;height:calc(100dvh - 94px);background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;align-items:stretch;pointer-events:none!important}
+        .tb-workspace-wide.tb-workspace-has-reference .tb-workspace-editor>.modal-sheet{max-width:760px;max-height:100%;height:100%;margin-left:auto;pointer-events:auto!important;border-radius:14px;animation:none}
         .tb-workspace-wide .modal-backdrop.tb-workspace-report-window{left:var(--tb-report-left,14px);top:var(--tb-report-top,14px);right:auto;bottom:auto}
         .tb-workspace-wide .tb-workspace-report-window>.modal-sheet{overflow-y:auto;overscroll-behavior:contain}
         .tb-workspace-wide .tb-workspace-report-window .modal-handle{display:none}
@@ -414,6 +417,6 @@
     const additionsObserver=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{if(node instanceof HTMLElement)bindModalObservers(node);}))); 
     additionsObserver.observe(document.body,{subtree:true,childList:true});
   }
-  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace6',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
+  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace7',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();

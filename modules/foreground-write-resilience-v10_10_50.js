@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_FOREGROUND_WRITE_RESILIENCE_1010502__)return;
   window.__TEAM_BULLS_FOREGROUND_WRITE_RESILIENCE_1010502__=true;
 
-  const VERSION='10.10.50-foregroundwrite3';
+  const VERSION='10.10.50-foregroundwrite4';
   const BACKGROUND_TRIGGER_MS=1200;
   const RESUME_WINDOW_MS=15000;
   const READY_CACHE_MS=6000;
@@ -84,7 +84,13 @@
   const sameMealContext=(uid,date)=>{try{return mealContextUid()===String(uid)&&typeof today==='function'&&today()===date;}catch(error){return false;}};
   function applyMealState(mid,done,uid,date){
     if(!sameMealContext(uid,date))return false;
-    try{if(done)MEAL_COMPLETIONS_TODAY.add(mid);else MEAL_COMPLETIONS_TODAY.delete(mid);if(typeof renderMealsList==='function')renderMealsList();return true;}catch(error){return false;}
+    try{
+      if(CURRENT_USER?.role!=='student'||CURRENT_USER.uid!==uid||!MEAL_CTX?.canToggleDone)return false;
+      if(done)MEAL_COMPLETIONS_TODAY.add(mid);else MEAL_COMPLETIONS_TODAY.delete(mid);
+      if(typeof renderMealsList==='function')renderMealsList();
+      window.dispatchEvent(new Event('team-bulls-meal-completion-changed'));
+      return true;
+    }catch(error){return false;}
   }
   async function reconcileMeal(ref,mid,uid,date){
     try{
@@ -100,7 +106,7 @@
     baseToggleMealDone=toggleMealDone;
     const wrapped=async function(mid){
       try{if(typeof MODE!=='undefined'&&MODE==='local'&&!MEAL_CTX?.targetUid)return baseToggleMealDone.apply(this,arguments);}catch(error){}
-      if(!MEAL_CTX?.canToggleDone)return;
+      if(!MEAL_CTX?.canToggleDone||CURRENT_USER?.role!=='student'||String(MEAL_CTX.targetUid||'')!==String(CURRENT_USER.uid))return;
       const meal=MEAL_PLAN_CACHE?.meals?.find(item=>item.id===mid);if(!meal)return;
       const actionKey='meal-completion-'+mid;if(!beginAction(actionKey))return;
       const date=typeof today==='function'?today():new Date().toISOString().slice(0,10);

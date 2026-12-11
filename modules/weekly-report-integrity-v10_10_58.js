@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity10';
+  const VERSION='10.10.58-weeklyintegrity11';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -112,6 +112,15 @@
   }
 
   const prioritize=(request,schedule)=>window.TeamBullsMonthlyReports?.prioritizeWeekly?.(request,schedule)||request;
+  function dueWindow(firstDue,interval,now=today()){
+    if(!isoDate(firstDue)||!isoDate(now)||!Number.isInteger(interval)||interval<1)return null;
+    const elapsedDays=(Date.parse(now)-Date.parse(firstDue))/86400000;
+    if(!Number.isFinite(elapsedDays))return null;
+    return{
+      dueDate:elapsedDays<0?firstDue:addDaysIso(firstDue,Math.floor(elapsedDays/interval)*interval),
+      overdueCount:Math.max(0,Math.ceil(elapsedDays/interval))
+    };
+  }
   function canonicalRequest(schedule,rows){
     if(!schedule||schedule.enabled===false||!isoDate(schedule.nextDueDate))return null;
     const history=historyForRequestCalculation((rows||[]).map(normalizeWeeklyRow));
@@ -119,7 +128,7 @@
     const manualKey='manual:'+String(schedule.extraRequestId||'');
     if(schedule.extraRequestId&&!completed.has(manualKey))return prioritize({kind:'manual',requestId:String(schedule.extraRequestId),dueDate:String(schedule.extraRequestedAt||today()),requestKey:manualKey,pending:true},schedule);
     const scheduled=history.filter(row=>row.requestKind!=='manual'&&isoDate(row.submittedDate)).sort((a,b)=>b.submittedDate.localeCompare(a.submittedDate));
-    const last=scheduled[0],interval=Math.max(1,Math.min(31,Number(schedule.intervalDays)||7));
+    const last=scheduled[0],interval=Math.max(1,Math.min(31,Math.trunc(Number(schedule.intervalDays)||7)));
     let due=String(schedule.nextDueDate);
     if(last){
       // A saved, unfulfilled future date is an explicit trainer reschedule.
@@ -128,12 +137,13 @@
     }
     const aligned=prioritize({kind:'scheduled',requestId:'',dueDate:due,requestKey:'scheduled:'+due,pending:due<=today()},schedule);
     if(aligned.suppressedByMonthly)return aligned;
-    due=aligned.dueDate;
+    const period=dueWindow(aligned.dueDate,interval);
+    due=period?.dueDate||aligned.dueDate;
     const requestKey='scheduled:'+due;
     const occupied=history.filter(row=>row.requestKey===requestKey);
     const recovery=occupied.length>0&&occupied.every(row=>isoDate(row.submittedDate)&&row.submittedDate<due);
     if(occupied.length&&!recovery)return null;
-    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=today(),...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
+    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=today(),overdueCount:period?.overdueCount||0,...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
   }
   function installRequestGuard(){
     if(typeof computeCheckinRequest!=='function')return;

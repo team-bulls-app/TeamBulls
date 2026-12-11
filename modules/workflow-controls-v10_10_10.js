@@ -4,10 +4,10 @@
   if(window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__)return;
   window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__=true;
 
-  const VERSION='10.10.10-workflow2';
+  const VERSION='10.10.10-workflow3';
   const LOCK_FIELD='weeklyEditLocks';
   const WEEK_KEYS=Array.from({length:8},(_,i)=>'w'+(i+1));
-  let feedbackContext=null;
+  let feedbackContext=null,feedbackTarget=null;
   let feedbackDrag=null;
   let feedbackMinimized=false;
 
@@ -436,6 +436,7 @@
       #modal-feedback.tb-feedback-float .modal-handle{cursor:move;touch-action:none}
       #modal-feedback.tb-feedback-float.tb-feedback-minimized .feedback-editor-sheet{height:auto;max-height:none;overflow:hidden;width:min(390px,calc(100vw - 28px))}
       #modal-feedback.tb-feedback-float.tb-feedback-minimized .feedback-editor-sheet>*:not(.modal-handle):not(.modal-title):not(.tb-feedback-window-actions){display:none!important}
+      #modal-feedback:not(.tb-feedback-float) #tb-feedback-minimize{display:none}
       .tb-feedback-window-actions{display:flex;gap:5px;position:absolute;right:12px;top:10px;z-index:4}.tb-feedback-window-actions button{width:30px;height:28px;padding:0;margin:0}
       .feedback-editor-sheet{position:relative}.tb-weekly-report-actions{display:flex;gap:6px;align-items:stretch;margin-bottom:8px}.tb-weekly-report-actions .weekly-checkin-history-card{flex:1;margin:0}.tb-report-feedback-btn{flex:0 0 auto;width:auto!important;padding:8px 10px!important}
       @media(max-width:640px){#modal-feedback.tb-feedback-float{padding:8px!important}#modal-feedback.tb-feedback-float .feedback-editor-sheet{right:8px;top:68px;width:calc(100vw - 16px);max-height:calc(100vh - 82px)}.tb-weekly-report-actions{display:grid;grid-template-columns:1fr auto}}
@@ -459,7 +460,7 @@
     return{left:Math.max(8,Math.min(maxLeft,left)),top:Math.max(8,Math.min(maxTop,top))};
   }
   function startFeedbackDrag(event){
-    if(event.button!==undefined&&event.button!==0)return;
+    if((event.button!==undefined&&event.button!==0)||!document.getElementById('modal-feedback')?.classList.contains('tb-feedback-float'))return;
     const sheet=document.querySelector('#modal-feedback .feedback-editor-sheet');if(!sheet)return;
     const rect=sheet.getBoundingClientRect();feedbackDrag={pointerId:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top,sheet};
     sheet.setPointerCapture?.(event.pointerId);event.preventDefault();
@@ -471,6 +472,7 @@
   });
   document.addEventListener('pointerup',event=>{if(feedbackDrag&&event.pointerId===feedbackDrag.pointerId)feedbackDrag=null;});
   function openFloatingFeedback(type='general',context=null){
+    feedbackTarget={trainerUid:CURRENT_USER.uid,studentUid:VIEW_STUDENT.uid};
     feedbackContext=context&&typeof context==='object'?{...context}:null;
     const typeInput=document.getElementById('input-feedback-type'),title=document.getElementById('input-feedback-title'),message=document.getElementById('input-feedback');
     if(typeInput)typeInput.value=typeof v1010FeedbackType==='function'?v1010FeedbackType(type):type;
@@ -480,11 +482,20 @@
     if(title&&feedbackContext?.title)title.value=String(feedbackContext.title).slice(0,160);
     if(typeof updateFeedbackCharacterCount==='function')updateFeedbackCharacterCount();
     injectWorkflowStyles();ensureFeedbackWindowControls();
-    const modal=document.getElementById('modal-feedback');modal?.classList.add('tb-feedback-float');setFeedbackMinimized(false);
+    const modal=document.getElementById('modal-feedback');
+    const floating=!feedbackContext?.sourceType&&window.matchMedia?.('(min-width:1200px) and (pointer:fine)').matches;
+    modal?.classList.toggle('tb-feedback-float',!!floating);
+    if(modal){
+      modal.setAttribute('aria-modal',floating?'false':'true');
+      delete modal.dataset.tbNonblockingModal;
+    }
+    const sheet=modal?.querySelector('.feedback-editor-sheet');
+    if(sheet){sheet.style.left='';sheet.style.top='';sheet.style.right='';}
+    setFeedbackMinimized(false);
     openModal('modal-feedback');
   }
   openFeedbackModal=function(type='general',context=null){
-    if(!VIEW_STUDENT)return;
+    if(CURRENT_USER?.role!=='trainer'||!VIEW_STUDENT?.uid)return;
     const normalized=typeof v1010FeedbackType==='function'?v1010FeedbackType(type):String(type||'general');
     if(normalized==='monthly_full'&&!context){
       const state=typeof v109ProtocolState==='function'?v109ProtocolState(V109_PROTOCOL_REVIEW_SCHEDULE):null;
@@ -495,6 +506,7 @@
   };
   window.openFeedbackForWeeklyReport=function(id){
     const item=(WEEKLY_CHECKINS||[]).find(report=>String(report.id)===String(id));if(!item||!VIEW_STUDENT)return;
+    if(item.studentId&&String(item.studentId)!==String(VIEW_STUDENT.uid))return;
     const date=item.submittedDate||item.dueDate||today();
     openFeedbackModal(item.requestKind==='manual'?'extra':'weekly_report',{sourceType:'weekly_report',sourceId:String(item.id),sourceDate:String(date),title:item.requestKind==='manual'?`Feedback extra de ${fmt(date)}`:`Relatório semanal de ${fmt(date)}`});
   };
@@ -514,7 +526,11 @@
     sendFeedback=async function(){
       const input=document.getElementById('input-feedback'),message=(input?.value||'').normalize('NFKC').trim(),type=typeof v1010FeedbackType==='function'?v1010FeedbackType(document.getElementById('input-feedback-type')?.value):String(document.getElementById('input-feedback-type')?.value||'general');
       const title=(document.getElementById('input-feedback-title')?.value||'').normalize('NFKC').trim().slice(0,160)||(typeof v1010FeedbackLabel==='function'?v1010FeedbackLabel({feedbackType:type}):'Feedback');
-      if(!message){alert('Digite o conteúdo do feedback.');return;}if(message.length>30000){alert('O feedback ultrapassa 30.000 caracteres.');return;}if(!VIEW_STUDENT||!beginAction('send-feedback','modal-feedback'))return;
+      if(!message){alert('Digite o conteúdo do feedback.');return;}if(message.length>30000){alert('O feedback ultrapassa 30.000 caracteres.');return;}
+      if(!feedbackTarget||CURRENT_USER?.role!=='trainer'||CURRENT_USER.uid!==feedbackTarget.trainerUid||VIEW_STUDENT?.uid!==feedbackTarget.studentUid){
+        showToast('Reabra o feedback para confirmar o aluno selecionado.',true);return false;
+      }
+      if(!beginAction('send-feedback','modal-feedback'))return;
       try{
         const draftKey='feedback-'+VIEW_STUDENT.uid,feedbackId=idempotentDraftId(draftKey,'feedback'),schedule=type==='monthly_full'?V109_PROTOCOL_REVIEW_SCHEDULE:null,state=schedule&&typeof v109ProtocolState==='function'?v109ProtocolState(schedule):null;
         const payload={studentId:VIEW_STUDENT.uid,trainerId:CURRENT_USER.uid,title,...(typeof v1010FeedbackFields==='function'?v1010FeedbackFields(type):{feedbackType:type}),message,protocolStartDate:type==='monthly_full'&&validIsoDate(schedule?.startDate)?schedule.startDate:'',protocolCycle:type==='monthly_full'?Math.max(0,Number(state?.pendingCycle||state?.lastCompletedCycle||0)):0,createdAt:firebase.firestore.FieldValue.serverTimestamp(),read:false};
@@ -535,7 +551,8 @@
       const result=base.apply(this,arguments);
       if(id==='modal-feedback'){
         const modal=document.getElementById('modal-feedback'),sheet=modal?.querySelector('.feedback-editor-sheet');
-        modal?.classList.remove('tb-feedback-minimized');feedbackMinimized=false;feedbackDrag=null;feedbackContext=null;
+        modal?.classList.remove('tb-feedback-minimized','tb-feedback-float');feedbackMinimized=false;feedbackDrag=null;feedbackContext=null;feedbackTarget=null;
+        if(modal)delete modal.dataset.tbNonblockingModal;
         if(sheet){sheet.style.left='';sheet.style.top='';sheet.style.right='';}
       }
       return result;

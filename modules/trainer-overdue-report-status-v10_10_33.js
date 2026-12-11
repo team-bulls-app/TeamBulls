@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_OVERDUE_REPORT_STATUS_101033__)return;
   window.__TEAM_BULLS_TRAINER_OVERDUE_REPORT_STATUS_101033__=true;
 
-  const VERSION='10.10.33-overduestatus2';
+  const VERSION='10.10.33-overduestatus3';
   const checkinsByStudent=new Map();
   let dueBoundaryTimer=null;
 
@@ -20,7 +20,7 @@
   function cachedCheckins(){return checkinsByStudent.get(currentStudentUid())||[];}
   function weeklyRequestState(){
     const schedule=currentSchedule();
-    if(!schedule||schedule.enabled===false)return{enabled:schedule?.enabled!==false,pending:false,overdue:false,request:null};
+    if(!schedule||schedule.enabled===false||(schedule.studentId&&schedule.studentId!==currentStudentUid()))return{enabled:schedule?.enabled!==false,pending:false,overdue:false,request:null};
     let request=null;
     try{if(typeof computeCheckinRequest==='function')request=computeCheckinRequest(schedule,cachedCheckins());}catch(error){console.warn('[Team Bulls] Estado semanal não pôde ser calculado.',error);}
     if(!request&&iso(schedule.nextDueDate))request={kind:'scheduled',dueDate:String(schedule.nextDueDate),pending:String(schedule.nextDueDate)<=todayIso()};
@@ -57,15 +57,19 @@
     const badge=document.getElementById('trainer-protocol-review-state'),help=document.getElementById('trainer-protocol-review-help'),next=document.getElementById('trainer-protocol-review-next'),complete=document.getElementById('trainer-protocol-review-complete');
     if(!badge||!help||!next){scheduleNextBoundary(weekly,monthly);return;}
     const anyPending=monthly.pending||weekly.pending;
-    if(monthly.pending&&weekly.pending)badge.textContent='2 PENDÊNCIAS';
-    else if(monthly.pending)badge.textContent='REVISÃO PENDENTE';
+    const showMonthly=monthly.pending&&(!weekly.pending||monthly.nextDueDate>=weekly.request?.dueDate);
+    if(showMonthly)badge.textContent='REVISÃO PENDENTE';
     else if(weekly.pending)badge.textContent=weekly.overdue?'RELATÓRIO ATRASADO':'RELATÓRIO PENDENTE';
     else badge.textContent='EM DIA';
     badge.className='quest-status '+(anyPending?'pending':'answered');
     const cycleHelp=`${monthly.weekNumber?`Semana ${monthly.weekNumber} desde o início`:'O protocolo ainda não começou'} · revisão mensal a cada ${monthly.intervalWeeks} semanas.`;
-    help.textContent=weekly.pending?cycleHelp+' '+weeklyDescription(weekly):cycleHelp;
+    const weeklyOverdue=weekly.pending?weekly.request?.overdueCount??Number(weekly.overdue):0;
+    const monthlyCycles=monthly.pending?Math.max(1,Number(monthly.pendingCycle)-Number(monthly.lastCompletedCycle||0)||1):0;
+    const overdue=weeklyOverdue+(monthly.overdueCycles??Math.max(0,monthlyCycles-Number(monthly.nextDueDate===todayIso())));
+    const totalLabel=overdue===1?'1 atualização em atraso.':overdue+' atualizações em atraso.';
+    help.textContent=anyPending?cycleHelp+' '+totalLabel:cycleHelp;
     const monthlyHtml=monthly.pending?`Revisão mensal nº ${monthly.pendingCycle} pendente desde <b>${safe(formatDate(monthly.nextDueDate))}</b>.`:`Próxima revisão mensal: <b>${safe(formatDate(monthly.nextDueDate))}</b>.`;
-    next.innerHTML=weekly.pending?`${weeklyInlineHtml(weekly)} ${monthlyHtml}`:monthlyHtml;
+    next.innerHTML=showMonthly?monthlyHtml:weekly.pending?weeklyInlineHtml(weekly)+(monthly.pending?'':' '+monthlyHtml):monthlyHtml;
     // Relatório semanal atrasado muda apenas o status visual. Nunca libera a ação mensal.
     if(complete)complete.disabled=!monthly.pending;
     scheduleNextBoundary(weekly,monthly);
@@ -80,6 +84,7 @@
     const now=todayIso(),dates=[];
     const weeklyDue=String(weekly?.request?.dueDate||'');if(iso(weeklyDue)&&weeklyDue>now)dates.push(weeklyDue);
     const monthlyDue=String(monthly?.nextDueDate||'');if(iso(monthlyDue)&&monthlyDue>now)dates.push(monthlyDue);
+    if((weekly?.pending||monthly?.pending)&&typeof addDaysIso==='function')dates.push(addDaysIso(now,1));
     if(!dates.length)return;
     dates.sort();const target=localMidnightMs(dates[0]);if(!target)return;
     const delay=Math.max(250,Math.min(2147000000,target-Date.now()));
