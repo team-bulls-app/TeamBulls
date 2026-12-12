@@ -35,6 +35,12 @@ context.installOpenGuard();
 assert.equal(context.openWeeklyCheckinModal,bulkWrapper,'instalação da seleção de seis fotos não duplica a guarda');
 assert.equal(await context.openWeeklyCheckinModal(),true);
 assert.equal(context.openState().opened,2,'segundo toque após fechar/abrir deve continuar funcionando');
+context.window.TeamBullsStudentReportSubmitReconciliation={reconcileWeeklyPending:async options=>{
+  assert.equal(options.openingForm,true);
+  return null;
+}};
+assert.equal(await context.openWeeklyCheckinModal(),true,'ausência confirmada precisa liberar o formulário no mesmo toque');
+assert.equal(context.openState().opened,3);
 assert(access.includes('!hasWeeklyAccessGuard(openWeeklyCheckinModal)'),'controle de acesso deve reconhecer guarda já instalada na cadeia');
 assert(bulk.includes('wrapped.__tbBase=baseWeekly'),'seletor de fotos deve preservar a cadeia de abertura');
 console.log('APROVADO — toque no relatório abre uma vez mesmo após reinstalações dos controles semanal, acesso e fotos.');

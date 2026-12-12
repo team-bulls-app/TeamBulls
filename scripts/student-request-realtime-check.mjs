@@ -62,12 +62,12 @@ const bootstrapUrlVersion=bootstrapSrc?new URL(bootstrapSrc,'https://team-bulls.
 const loaderVersion=loader.match(/const VERSION='([^']+)'/)?.[1]||'';
 const weeklyVersion=weeklyIntegrity.match(/const VERSION='([^']+)'/)?.[1]||'';
 assert(!!bootstrapVersion&&bootstrapVersion===bootstrapUrlVersion&&bootstrapVersion===loaderVersion,'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
-assert(loader.includes("student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate13"),'Aluno não carrega a revisão corrigida Firestore-only do envio de relatórios.');
+assert(loader.includes("student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate14"),'Aluno não carrega a revisão corrigida Firestore-only do envio de relatórios.');
 const studentWeeklySpec=[...loader.matchAll(/\[['"]\.\/modules\/weekly-report-integrity-v10_10_58\.js\?v=([^'"]+)['"],\s*\(\)=>window\.TeamBullsWeeklyReportIntegrity\?\.version===['"]([^'"]+)['"]\]/g)].at(-1);
 assert(!!studentWeeklySpec&&studentWeeklySpec[1]===weeklyVersion&&studentWeeklySpec[2]===weeklyVersion,'Aluno não carrega e valida a guarda semanal atual depois do transporte REST.');
 assert(loader.indexOf('student-trainer-activity-bridge-v10_10_47.js')<loader.indexOf('student-report-submit-reconciliation-v10_10_57.js'),'Ponte de atividade precisa existir antes da revisão de envio para ser reinstalada depois.');
 assert(loader.indexOf('student-report-submit-reconciliation-v10_10_57.js')<loader.lastIndexOf('weekly-report-integrity-v10_10_58.js'),'Guarda semanal precisa envolver o submit REST canônico, não antecedê-lo.');
-assert(submitState.includes("const VERSION='10.10.57-submitstate13'"),'Reconciliação pós-envio está na revisão corrigida Firestore-only errada.');
+assert(submitState.includes("const VERSION='10.10.57-submitstate14'"),'Reconciliação pós-envio está na revisão corrigida Firestore-only errada.');
 assert(submitState.includes('https://firestore.googleapis.com/v1/'),'Envio crítico não aponta para a API REST oficial do Firestore.');
 assert(submitState.includes("'Authorization':'Bearer '+idToken"),'REST do Firestore não usa o ID token Firebase do próprio aluno.');
 assert(submitState.includes("headers['X-Firebase-AppCheck']=tokenResult.token"),'REST crítico não preserva o token App Check.');
@@ -82,7 +82,7 @@ assert(submitState.includes('const UNCERTAIN_RETRY_DELAY=60000'),'Envio incerto 
 assert(submitState.includes("attemptKey('q',reportId,uid)")&&submitState.includes("attemptKey('w',checkinId,uid)")&&submitState.includes('uncertain.set(attempt.key,attempt)'),'Confirmação incerta deve manter tipo, aluno e ID da entrega.');
 assert(submitState.includes("button.textContent='VERIFICAR ENVIO'"),'A ação de verificação precisa ser visível no formulário.');
 assert(submitState.includes("restGet('questionnaires',id,headers)")&&submitState.includes('currentDocument={updateTime:fresh.updateTime}'),'Questionário deve conferir o documento canônico e impedir sobrescrita concorrente.');
-assert(submitState.includes("field('studentId',{stringValue:scope.uid})")&&submitState.includes("field('__name__',{referenceValue:name})"),'O semanal deve comprovar ausência com consulta restrita ao aluno e ao documento.');
+assert(submitState.includes('readOwnedWeeklyHistory(scope.uid,headers)')&&submitState.includes('documents.find(document=>document.name===name)'),'O semanal deve procurar o ID exato apenas no histórico do aluno autenticado.');
 assert(submitState.includes('sameRestFields(write.update.fields,doc.fields)'),'A confirmação exata deve comparar as seis fotos.');
 assert(submitState.includes('weeklyCheckinDocId(uid,request.documentKey||request.requestKey)'),'Semanal perdeu o ID determinístico por aluno e solicitação (incluindo recuperação).');
 const verify=submitState.slice(submitState.indexOf('async function checkAttempt('),submitState.indexOf('async function reconcileWeeklyPending('));

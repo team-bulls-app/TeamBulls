@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate13';
+  const VERSION='10.10.57-submitstate14';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -27,14 +27,15 @@
     Promise.resolve(task).then(value=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);},error=>{if(settled)return;settled=true;clearTimeout(timer);reject(error);});
   });
   const notify=(message,isError=false)=>{try{if(typeof showToast==='function')showToast(message,!!isError);else console[isError?'warn':'info']('[Team Bulls]',message);}catch(error){}};
+  function recordReportError(error,stage){
+    const code=({401:'unauthenticated',403:'permission-denied',409:'conflict',429:'unavailable',503:'unavailable'})[error.status];
+    window.TeamBullsWorkflowSync?.recordError?.(code?{code}:error,stage,false);
+  }
   function reportStatus(kind,message,stage='',error=null){
     const panel=document.getElementById(kind==='q'?'questionnaire-send-status':'weekly-checkin-send-status');
     const line=panel?.querySelector?.('[data-report-send-message]');
     if(line&&!panel.closest('.modal-backdrop')?.classList.contains('open'))return;
-    if(error){
-      const code=({401:'unauthenticated',403:'permission-denied',409:'conflict',429:'unavailable',503:'unavailable'})[error.status];
-      window.TeamBullsWorkflowSync?.recordError?.(code?{code}:error,stage,false);
-    }
+    if(error)recordReportError(error,stage);
     if(!line){if(message)notify(message,!!error);return;}
     panel.hidden=!message;
     panel.classList.toggle('has-error',!!error);
@@ -148,6 +149,18 @@
     return Object.fromEntries(Object.entries(fields||{}).map(([key,value])=>[key,decode(value)]));
   }
 
+  const queryUrl=()=>`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId())}/databases/(default)/documents:runQuery`;
+  async function readOwnedWeeklyHistory(uid,headers){
+    const body=JSON.stringify({structuredQuery:{
+      from:[{collectionId:'weeklyCheckins'}],
+      where:{fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}}
+    }});
+    const rows=await fetchJson(queryUrl(),{method:'POST',headers,body},REST_GET_TIMEOUT,'confirmar histórico semanal');
+    if(!Array.isArray(rows)||rows.some(row=>row?.error)||!rows.some(row=>row?.readTime||row?.document))
+      throw new Error('O histórico semanal não foi confirmado pelo servidor.');
+    return rows.filter(row=>row?.document).map(row=>row.document);
+  }
+
   async function readWeeklyPeriod(uid){
     const user=auth?.currentUser;
     const assertOwner=()=>{
@@ -161,29 +174,24 @@
     try{schedule=await fetchJson(documentUrl('checkinSchedules',uid),{method:'GET',headers},REST_GET_TIMEOUT,'confirmar programação semanal');}
     catch(error){if(error?.status===404)return{schedule:null,history:[]};throw error;}
     assertOwner();
-    const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(projectId())+'/databases/(default)/documents:runQuery';
-    const body=JSON.stringify({structuredQuery:{
-      from:[{collectionId:'weeklyCheckins'}],
-      where:{fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}}
-    }});
     const monthlyBody=JSON.stringify({structuredQuery:{from:[{collectionId:'questionnaires'}],
       where:{compositeFilter:{op:'AND',filters:[
         {fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}},
         {fieldFilter:{field:{fieldPath:'reportType'},op:'EQUAL',value:{stringValue:'monthly'}}}
       ]}}}});
     const [rows,protocol,monthlyRows]=await Promise.all([
-      fetchJson(url,{method:'POST',headers,body},REST_GET_TIMEOUT,'confirmar histórico semanal'),
+      readOwnedWeeklyHistory(uid,headers),
       restGet('protocolReviewSchedules',uid,headers),
-      fetchJson(url,{method:'POST',headers,body:monthlyBody},REST_GET_TIMEOUT,'confirmar histórico mensal')
+      fetchJson(queryUrl(),{method:'POST',headers,body:monthlyBody},REST_GET_TIMEOUT,'confirmar histórico mensal')
     ]);
     assertOwner();
-    if(!Array.isArray(rows))throw new Error('O histórico semanal não foi confirmado pelo servidor.');
     if(!Array.isArray(monthlyRows))throw new Error('O histórico mensal não foi confirmado pelo servidor.');
-    const decodeRows=list=>list.filter(row=>row.document).map(({document})=>({
+    const decodeRows=documents=>documents.map(document=>({
       ...decodeRestReportFields(document.fields),id:document.name.split('/').at(-1)
     }));
     return {schedule:decodeRestReportFields(schedule.fields),history:decodeRows(rows),
-      protocolSchedule:protocol?{...decodeRestReportFields(protocol.fields),studentId:uid}:null,monthlyReports:decodeRows(monthlyRows)};
+      protocolSchedule:protocol?{...decodeRestReportFields(protocol.fields),studentId:uid}:null,
+      monthlyReports:decodeRows(monthlyRows.filter(row=>row.document).map(row=>row.document))};
   }
 
   async function restCommit(writes,label,scope){
@@ -289,17 +297,24 @@
     if(!scope.current())throw Object.assign(new Error('A sessão do aluno mudou.'),{definite:true});
   }
   async function readWeeklyReceipt(id,scope,headers){
-    const field=(fieldPath,value)=>({fieldFilter:{field:{fieldPath},op:'EQUAL',value}});
-    const url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(projectId())+'/databases/(default)/documents:runQuery';
     const name=documentName('weeklyCheckins',id);
-    const body=JSON.stringify({structuredQuery:{from:[{collectionId:'weeklyCheckins'}],where:{compositeFilter:{op:'AND',filters:[
-      field('studentId',{stringValue:scope.uid}),field('__name__',{referenceValue:name})
-    ]}},limit:1}});
     assertReportScope(scope);
-    const rows=await fetchJson(url,{method:'POST',headers,body},REST_GET_TIMEOUT,'consultar envio semanal');
-    // A resposta vazia de runQuery contém readTime. Um retorno truncado não prova ausência.
-    if(!Array.isArray(rows)||!rows.some(row=>row?.readTime||row?.document))throw new Error('A consulta da entrega semanal não foi confirmada.');
-    return rows.find(row=>row.document?.name===name)?.document||null;
+    try{
+      // A consulta da agenda já lê o histórico pelo aluno. Busque o ID nesse
+      // resultado, inclusive quando o documento da tentativa ainda não existe.
+      const documents=await readOwnedWeeklyHistory(scope.uid,headers);
+      assertReportScope(scope);
+      return documents.find(document=>document.name===name)||null;
+    }catch(error){
+      if(![401,403].includes(error?.status))throw error;
+      assertReportScope(scope);
+      const query=db.collection('weeklyCheckins').where('studentId','==',scope.uid);
+      const snapshot=await timeout(query.get({source:'server'}),READ_TIMEOUT,'consultar envio semanal');
+      assertReportScope(scope);
+      if(snapshot?.metadata?.fromCache!==false||snapshot.metadata.hasPendingWrites||!Array.isArray(snapshot.docs))throw error;
+      const row=snapshot.docs.find(doc=>doc.id===id);
+      return row?{name,fields:restFields(row.data())}:null;
+    }
   }
   async function confirmReportAttempt(attempt){
     const {kind,id,writes,scope}=attempt;
@@ -409,7 +424,17 @@
     notify(outcome==='registered'?'O relatório já consta como enviado. Confira a entrega no histórico.':previous?'✓ O envio anterior foi confirmado pelo servidor.':'✓ Relatório enviado e confirmado.');
     return outcome==='confirmed';
   }
-  async function checkAttempt(attempt,{quiet=false}={}){
+  function verificationMessage(result,error){
+    if(result==='absent')return 'Aguarde a confirmação e toque em Verificar envio.';
+    if(navigator.onLine===false)return 'Sem internet. Toque em Verificar envio quando a conexão voltar.';
+    const code=String(error?.code||'');
+    if(error?.status===401||code.includes('unauthenticated')||code==='team-bulls/no-user')
+      return 'Sua sessão precisa ser validada. Entre novamente com a mesma conta e verifique o envio.';
+    if(error?.status===403||code.includes('permission-denied'))
+      return 'O servidor recusou a consulta deste envio. Copie o diagnóstico para o suporte.';
+    return 'Não foi possível consultar a entrega agora. Tente verificar o envio novamente.';
+  }
+  async function checkAttempt(attempt,{quiet=false,openingForm=false}={}){
     if(!attempt.scope.current())return false;
     if(attempt.flight)return attempt.flight;
     const task=(async()=>{
@@ -421,27 +446,38 @@
         return settleDelivery(attempt,result,{previous:true});
       }
       if(result==='absent'&&Date.now()>=attempt.until){
+        attempt.retryAvailable=true;
         uncertain.delete(attempt.key);
         await rememberAttempt(attempt,'retry-available');
         const button=attemptButton(attempt);
         if(button&&attempt.sendLabel)button.textContent=attempt.sendLabel;
         if(button)reportStatus(attempt.kind,'O relatório continua pendente. Toque em Enviar para tentar novamente.');
-        else if(!quiet)notify('O relatório continua pendente. Abra o formulário para tentar novamente.');
+        else if(!quiet&&!openingForm)notify('O relatório continua pendente. Abra o formulário para tentar novamente.');
         return false;
       }
       showVerification(attempt);
-      if(attemptButton(attempt))reportStatus(attempt.kind,result==='absent'?'Aguarde a confirmação e toque em Verificar envio.':'A confirmação está indisponível. Use Verificar envio quando a conexão voltar.','report-confirmation',verificationError);
-      else if(!quiet)notify(result==='absent'?'O envio ainda pode estar em andamento. Aguarde um pouco e toque em Verificar envio.':'A confirmação está indisponível. As fotos e respostas seguem no formulário. Toque em Verificar envio quando a conexão voltar.',true);
+      const message=verificationMessage(result,verificationError);
+      if(attemptButton(attempt))reportStatus(attempt.kind,message,'report-confirmation',verificationError);
+      else if(!quiet){
+        if(verificationError)recordReportError(verificationError,'report-confirmation');
+        notify(message,true);
+      }
       return false;
     })().finally(()=>{attempt.flight=null;});
     attempt.flight=task;
     return task;
   }
-  async function reconcileWeeklyPending(){
+  async function reconcileWeeklyPending({openingForm=false}={}){
+    const scope=reportScope();
+    if(!scope.current())return false;
     await restorePendingReceipts();
-    const uid=studentUid();
+    if(!scope.current())return false;
     for(const attempt of uncertain.values()){
-      if(attempt.kind==='w'&&attempt.scope.uid===uid&&attempt.scope.current())return checkAttempt(attempt);
+      if(attempt.kind==='w'&&attempt.scope.uid===scope.uid&&attempt.scope.current()){
+        const result=await checkAttempt(attempt,{openingForm});
+        if(openingForm&&attempt.retryAvailable&&attempt.scope.current())continue;
+        return result;
+      }
     }
     return null;
   }
