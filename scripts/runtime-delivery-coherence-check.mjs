@@ -53,7 +53,7 @@ assert((index.match(new RegExp(recoveredCoreRef.replace(/[.*+?^${}()|[\]\\]/g,'\
 assert(updater.includes(`'./${recoveredCoreRef}'`)&&sw.includes(`'./${recoveredCoreRef}'`),'Runtime do listener e recuperação de rascunho precisam ser aquecidos pelo atualizador e pelo cache offline.');
 assert(index.includes(`modules/v107-core.js?v=10.10.9-snapshot1&firestore=recovery4`)&&updater.includes(`'./${recoveredModalRef}'`)&&sw.includes(`'./${recoveredModalRef}'`),'Recuperação de rascunho precisa usar a mesma revisão no HTML, atualizador e Service Worker.');
 assert(updater.includes(`'./${foregroundRecoveryRef}'`)&&sw.includes(`'./${foregroundRecoveryRef}'`)&&intelligence.includes(foregroundRecoveryRef),'Retomada passiva precisa chegar pelo atualizador, loader do app e Service Worker.');
-assert(version.revision==='weekly-report-confirmation-1','Release deve identificar a revisão atual do fluxo da dieta.');
+assert(version.revision==='student-report-outbox-1','Release deve identificar a fila de relatórios.');
 const evolutionRef='trainer-evolution-v10_10_75.js?v=10.10.75-evolution1';
 const dietCalendarRef='student-diet-calendar-v10_10_75.js?v=10.10.75-dietcalendar1';
 assert(config.includes("MODULE_ROOT+'"+evolutionRef+"'")&&sw.includes(evolutionRef)&&updater.includes(evolutionRef),'Evolução precisa chegar pelo loader de treinador e pela atualização.');
@@ -62,8 +62,8 @@ const weekLayoutRef='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.
 assert(usability.includes(weekLayoutRef)&&updater.includes(weekLayoutRef)&&sw.includes(weekLayoutRef),'Layout semanal deve usar a mesma revisão no loader, atualizador e cache.');
 const guidedCalendarRef='./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar11';
 assert(index.includes(guidedCalendarRef.slice(2))&&sw.includes(guidedCalendarRef)&&updater.includes(guidedCalendarRef),'Treino guiado precisa chegar no HTML, no cache e na atualização.');
-const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability17';
-assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability17'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
+const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability18';
+assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability18'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
 assert(usability.includes('trainer-update-organizer-v10_10_41.js?v=10.10.41-updateorganizer4')&&usability.includes("const EXPECTED_VERSION='10.10.41-updateorganizer4'"),'A agenda precisa exigir a revisão que protege a conclusão de protocolos antigos.');
 
 assert(config.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4'),'Loader ainda pede conversor HEIC antigo.');
@@ -72,14 +72,16 @@ assert(sw.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4')&&sw.i
 assert(heic.includes("const VERSION='10.10.12-heic4'")&&heic.includes('heicworker4'),'Conversor HEIC canônico não corresponde às referências publicadas.');
 assert(sw.includes("'/modules/heic-report-conversion-v10_10_12.js'")&&sw.includes("'/modules/heic-libheif-worker-v10_10_12.js'"),'HEIC precisa permanecer network-first.');
 
-assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite21')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite21'"),'Bootstrap ainda espera suíte de inteligência antiga.');
-assert(intelligence.includes("const VERSION='10.10.58-intelsuite21'"),'Suíte de inteligência canônica não está na revisão esperada.');
+assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite22')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite22'"),'Bootstrap ainda espera suíte de inteligência antiga.');
+assert(intelligence.includes("const VERSION='10.10.58-intelsuite22'"),'Suíte de inteligência canônica não está na revisão esperada.');
 const scheduleRef='./modules/report-schedule-consistency-v10_10_11.js?v=10.10.11-reportschedule2';
 const monthlyRef='./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly3';
 assert(config.includes(scheduleRef)&&sw.includes(scheduleRef)&&updater.includes(scheduleRef),'A camada de calendário deve usar a mesma revisão no loader, cache e atualização.');
 assert(intelligence.includes(monthlyRef)&&sw.includes(monthlyRef)&&updater.includes(monthlyRef),'O relatório mensal deve chegar com o mesmo cálculo do ciclo no app instalado.');
-const reportReconciliationRef='./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate14';
+const reportReconciliationRef='./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate15';
 assert(intelligence.includes(reportReconciliationRef)&&sw.includes(reportReconciliationRef)&&updater.includes(reportReconciliationRef),'A recuperação de relatórios deve chegar pelo loader, atualizador e cache.');
+const reportOutboxRef='./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox1';
+assert(intelligence.includes(reportOutboxRef)&&sw.includes(reportOutboxRef)&&updater.includes(reportOutboxRef),'A fila offline precisa chegar pelo loader, atualizador e cache.');
 const trainerSpec=intelligence.slice(intelligence.indexOf('trainer:['),intelligence.indexOf('],\n    student:['));
 assert(trainerSpec.includes('foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite4'),'A retomada segura do Firestore precisa ser carregada também no fluxo do treinador.');
 assert(core.includes('firebasejs/13.1.0/firebase-firestore-compat.js')&&!core.includes('firebasejs/10.7.1/'),'O runtime ainda usa uma versão antiga/inconsistente do Firebase.');

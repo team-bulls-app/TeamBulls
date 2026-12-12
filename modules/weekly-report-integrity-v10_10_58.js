@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity12';
+  const VERSION='10.10.58-weeklyintegrity13';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -289,6 +289,7 @@
       const wrapped=async function(){
         const uid=String(CURRENT_USER?.uid||'');
         if(!student()||!uid)return base.apply(this,arguments);
+        if(window.TeamBullsReportOutbox)return base.apply(this,arguments);
         const status=(message,stage,error)=>{
           const reportStatus=window.TeamBullsStudentReportSubmitReconciliation?.reportStatus;
           if(reportStatus)reportStatus('w',message,stage,error);else if(error)notify(message,true);

@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_TRAINER_ACTIVITY_BRIDGE_1010472__)return;
   window.__TEAM_BULLS_STUDENT_TRAINER_ACTIVITY_BRIDGE_1010472__=true;
 
-  const VERSION='10.10.47-activitybridge2';
+  const VERSION='10.10.47-activitybridge3';
   let installedWeekly=false;
   let installedQuestionnaire=false;
 
@@ -84,7 +84,7 @@
       const wrapped=async function(){
         const sourceId=String(typeof CUR_ANSWER_QUEST_ID!=='undefined'?CUR_ANSWER_QUEST_ID||'':'');
         const uid=studentUid();const result=await base.apply(this,arguments);
-        if(uid&&sourceId)indexQuestionnaire(sourceId);
+        if(uid&&uid===studentUid()&&sourceId&&(result===true||!window.TeamBullsReportOutbox))indexQuestionnaire(sourceId);
         return result;
       };
       wrapped.__tbActivityBridge101047=true;wrapped.__tbBase=base;submitQuestionnaireAnswers=wrapped;installedQuestionnaire=true;return true;
@@ -98,5 +98,10 @@
   window.addEventListener('team-bulls-runtime-state',install);
   window.addEventListener('team-bulls-student-runtime-ready',install);
   window.addEventListener('pageshow',install,{passive:true});
-  window.TeamBullsStudentTrainerActivityBridge=Object.freeze({version:VERSION,install,state:()=>({weekly:installedWeekly,questionnaire:installedQuestionnaire})});
+  function indexReport(kind,id,uid){
+    if(uid!==studentUid())return;
+    if(kind==='w')indexWeekly(id);
+    else if(kind==='q')indexQuestionnaire(id);
+  }
+  window.TeamBullsStudentTrainerActivityBridge=Object.freeze({version:VERSION,install,indexReport,state:()=>({weekly:installedWeekly,questionnaire:installedQuestionnaire})});
 })();
