@@ -52,15 +52,13 @@ assert(reportCalls.every(([,options])=>options.headers.Authorization==='Bearer s
 const receipt=await report.window.testWeeklyReceipt('w');
 assert.equal(receipt.name,'projects/example/databases/(default)/documents/weeklyCheckins/w');
 const receiptQuery=JSON.parse(reportCalls.at(-1)[1].body).structuredQuery;
-assert.deepEqual(receiptQuery.where.compositeFilter.filters,[
-  {fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:'student'}}},
-  {fieldFilter:{field:{fieldPath:'__name__'},op:'EQUAL',value:{referenceValue:receipt.name}}}
-]);
+assert.deepEqual(receiptQuery.where,{fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:'student'}}});
+assert.equal(await report.window.testWeeklyReceipt('different-week'),null,'another week cannot confirm the attempted report');
 assert.equal(reportCalls.at(-1)[1].headers['X-Firebase-AppCheck'],'synthetic-app-check');
 report.fetch=async()=>({ok:true,json:async()=>[{readTime:'2026-11-01T10:30:00Z'}]});
 assert.equal(await report.window.testWeeklyReceipt('w'),null);
 report.fetch=async()=>({ok:true,json:async()=>[]});
-await assert.rejects(report.window.testWeeklyReceipt('w'),/não foi confirmada/);
+await assert.rejects(report.window.testWeeklyReceipt('w'),/não foi confirmado/);
 for(const [status,definite] of [[403,true],[409,true],[408,false],[429,false],[503,false]]){
   report.fetch=async()=>({ok:false,status,json:async()=>({error:{message:'synthetic'}})});
   await assert.rejects(report.window.testReportCommit(),error=>error.status===status&&error.definite===definite);

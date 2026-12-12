@@ -160,6 +160,61 @@ submitContext.WEEKLY_CHECKIN_REQUEST={requestKey:'scheduled:2026-09-27',kind:'sc
 submitContext.window.configure(async()=>{commits++;},async()=>null);
 assert.equal(await submitContext.window.testSubmit(),false);
 assert.equal(commits,0);
+
+// Reopening with a saved attempt verifies only the authenticated student's
+// history. Permission errors, truncated replies and cached reads cannot unlock it.
+{
+  const uid='student-a',id='weekly-id',ownerField={stringValue:uid};
+  const requests=[],notices=[],diagnostics=[],sdkOptions=[];
+  const name='projects/test-project/databases/(default)/documents/weeklyCheckins/';
+  const row={document:{name:name+'older-week',fields:{studentId:ownerField}}};
+  let response={status:403,body:{error:{message:'permission denied'}}};
+  let serverRead=()=>{throw {code:'permission-denied'};};
+  const receipt={owner:uid,source:'report',status:'pending',reportKind:'w',recordId:id,until:Date.now()-1000,updatedAt:Date.now()};
+  const recovery={
+    MODE:'cloud',CURRENT_USER:{uid,role:'student'},auth:{currentUser:{uid,getIdToken:async()=> 'fixture-token'}},
+    navigator:{onLine:true},CFG:{firebase:{projectId:'test-project'}},AbortController,
+    document:{getElementById:()=>null},showToast:message=>notices.push(message),
+    setTimeout:()=>0,clearTimeout(){},
+    window:{addEventListener(){},TeamBullsWorkflowSync:{recordError:(error,stage)=>diagnostics.push([error.code,stage])},
+      TeamBullsWorkflowStorage:{list:async()=>[receipt],get:async()=>receipt,put:async(_,data)=>{receipt.status=data.status;}}},
+    db:{collection(collection){assert.equal(collection,'weeklyCheckins');return {where(...args){
+      assert.deepEqual(args,['studentId','==',uid]);return {get(options){sdkOptions.push(options.source);return serverRead();}};
+    }};}},
+    async fetch(url,options){
+      assert(url.endsWith('/documents:runQuery'),'verification cannot write or probe a missing document by ID');
+      requests.push(JSON.parse(options.body).structuredQuery);
+      return {ok:response.status===200,status:response.status,json:async()=>response.body};
+    }
+  };
+  vm.createContext(recovery);
+  vm.runInContext(read('modules/student-report-submit-reconciliation-v10_10_57.js').replace(
+    '  install();[120,500,1400].forEach(delay=>setTimeout(install,delay));',''
+  ),recovery);
+  const verify=recovery.window.TeamBullsStudentReportSubmitReconciliation;
+  assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),false);
+  assert.match(notices.at(-1),/recusou a consulta/);
+  assert.deepEqual(diagnostics.at(-1),['permission-denied','report-confirmation']);
+  assert.equal(receipt.status,'pending');
+
+  serverRead=async()=>({metadata:{fromCache:true,hasPendingWrites:false},docs:[]});
+  assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),false);
+  assert.equal(receipt.status,'pending');
+
+  response={status:200,body:[]};
+  assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),false);
+  response={status:200,body:[row,{error:{status:'PERMISSION_DENIED'}}]};
+  assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),false);
+  assert.equal(receipt.status,'pending');
+
+  response={status:403,body:{error:{message:'permission denied'}}};
+  serverRead=async()=>({metadata:{fromCache:false,hasPendingWrites:false},docs:[{id:'older-week'}]});
+  assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),null,'known absence should let the first tap open the form');
+  assert.equal(receipt.status,'retry-available');
+  assert.deepEqual(sdkOptions,['server','server','server']);
+  assert.ok(requests.every(query=>query.from[0].collectionId==='weeklyCheckins'&&
+    query.where.fieldFilter.field.fieldPath==='studentId'&&query.where.fieldFilter.value.stringValue===uid));
+}
 // The secondary index must use the confirmed recovery ID and do nothing on failure.
 const indexed=[];
 let bridgeResult=false;

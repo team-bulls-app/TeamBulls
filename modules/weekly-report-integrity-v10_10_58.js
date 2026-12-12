@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity11';
+  const VERSION='10.10.58-weeklyintegrity12';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -164,9 +164,11 @@
       if(formRequest&&document.getElementById('modal-weekly-checkin')?.classList.contains('open'))return false;
       opening=true;formRequest=null;
       try{
-        const pending=await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.();
+        const uid=String(CURRENT_USER.uid);
+        const pending=await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.({openingForm:true});
         if(pending===true||pending===false)return pending;
-        const uid=String(CURRENT_USER.uid),request=await refreshCanonicalRequest(uid);
+        if(!student()||CURRENT_USER.uid!==uid)return false;
+        const request=await refreshCanonicalRequest(uid);
         if(!request.pending){notify(request.suppressedByMonthly?'A atualização mensal tem prioridade. Abra a aba Relatórios para responder ao mensal.':'O próximo relatório estará disponível em '+request.dueDate+'. Para um envio adicional, peça um relatório extra ao treinador.');return false;}
         formRequest=Object.freeze({...request,studentId:uid});
         return base.apply(this,arguments);
