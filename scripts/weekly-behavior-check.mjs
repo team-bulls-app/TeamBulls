@@ -24,7 +24,7 @@ const recoveryId=context.weeklyCheckinDocId('student-a','scheduled:2026-09-21:re
 assert.equal(recoveryId,context.weeklyCheckinDocId('student-a','scheduled:2026-09-21:recovery:v1'));
 assert.notEqual(recoveryId,context.weeklyCheckinDocId('student-a','scheduled:2026-09-21'));
 assert.notEqual(recoveryId,context.weeklyCheckinDocId('student-b','scheduled:2026-09-21:recovery:v1'));
-vm.runInContext(core.slice(core.indexOf('function addDaysIso('),core.indexOf('async function fetchWeeklyCheckins(')),context);
+vm.runInContext(core.slice(core.indexOf('function parseCivilDate('),core.indexOf('async function fetchWeeklyCheckins(')),context);
 context.today=()=> '2026-09-22';
 const workflow=read('modules/workflow-controls-v10_10_10.js');
 vm.runInContext(workflow.slice(workflow.indexOf('  function latestScheduledCheckin('),workflow.indexOf("  if(typeof renderWeeklyCheckinCard==='function')")),context);
@@ -206,12 +206,13 @@ assert.equal(commits,0);
   response={status:200,body:[row,{error:{status:'PERMISSION_DENIED'}}]};
   assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),false);
   assert.equal(receipt.status,'pending');
+  assert.deepEqual(diagnostics.at(-1),['permission-denied','report-confirmation']);
 
   response={status:403,body:{error:{message:'permission denied'}}};
   serverRead=async()=>({metadata:{fromCache:false,hasPendingWrites:false},docs:[{id:'older-week'}]});
   assert.equal(await verify.reconcileWeeklyPending({openingForm:true}),null,'known absence should let the first tap open the form');
   assert.equal(receipt.status,'retry-available');
-  assert.deepEqual(sdkOptions,['server','server','server']);
+  assert.deepEqual(sdkOptions,['server','server','server','server']);
   assert.ok(requests.every(query=>query.from[0].collectionId==='weeklyCheckins'&&
     query.where.fieldFilter.field.fieldPath==='studentId'&&query.where.fieldFilter.value.stringValue===uid));
 }

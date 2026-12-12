@@ -29,8 +29,8 @@ function clock(){
   };
 }
 function events(){const map=new Map();return {addEventListener:(name,fn)=>{if(!map.has(name))map.set(name,[]);map.get(name).push(fn);},removeEventListener:(name,fn)=>map.set(name,(map.get(name)||[]).filter(item=>item!==fn)),dispatchEvent:event=>{for(const fn of map.get(event.type)||[])fn(event);}};}
-function runtime(role='student'){
-  const time=clock(),loaded=[],scripts=[],links=[],observers=[];let screen=role==='trainer'?'screen-trainer':'screen-home';
+function runtime(role='student',{initialScreen,failScript=()=>false}={}){
+  const time=clock(),loaded=[],scripts=[],links=[],observers=[];let screen=initialScreen||(role==='trainer'?'screen-trainer':'screen-home');
   const body={classList:{contains:name=>name==='trainer-desktop'&&role==='trainer'}},window={...events(),TeamBulls107:{}};
   const document={...events(),visibilityState:'visible',body,documentElement:{dataset:{}},
     getElementById:()=>({}),querySelector:()=>({id:screen}),
@@ -38,7 +38,7 @@ function runtime(role='student'){
     head:{querySelector:query=>links.find(link=>query.includes(link.href)),appendChild(node){
       if(node.tag==='link'){links.push(node);return;}
       scripts.push(node);node.isConnected=true;
-      time.setTimeout(()=>{loaded.push(node.src);if(node.src.includes('student-home-layout-'))window.TeamBullsStudentHomeLayout={syncHotbar(){}};node.onload?.();},node.src.includes('student-home-profile-')?1100:5);
+      time.setTimeout(()=>{if(failScript(node.src)){node.onerror?.();return;}loaded.push(node.src);if(node.src.includes('student-home-layout-'))window.TeamBullsStudentHomeLayout={syncHotbar(){}};node.onload?.();},node.src.includes('student-home-profile-')?1100:5);
     }}
   };
   const context=vm.createContext({window,document,navigator:{onLine:true},console:quiet,localStorage:{getItem:()=>null},CURRENT_USER:{role},MODE:'cloud',...time,
@@ -82,6 +82,90 @@ await test('Treinador carrega módulos sem esperar recursos exclusivos do aluno'
   assert.equal(r.window.TeamBullsRuntimeLoader.state().loaded,r.window.TeamBullsRuntimeLoader.state().total,'O diagnóstico deve comparar apenas módulos exigidos do treinador.');
 });
 
+await test('Módulo crítico volta a carregar sozinho quando a rede melhora na tela de acesso',async()=>{
+  let attempts=0;
+  const r=runtime('student',{initialScreen:'screen-auth',failScript:src=>src.includes('stability_')&&++attempts<=2});
+  await r.time.until(()=>r.loaded.some(src=>src.includes('stability_')));
+  assert.equal(attempts,3);
+  assert.ok(!r.loaded.some(src=>src.includes('usability-checkup-')),'A tentativa não deve antecipar os módulos pós-sessão.');
+});
+
+function authWarmupFixture({loadSdk,cloudGet,online=true}={}){
+  const time=clock(),values=new Map([['teamms_last_user_uid','student-a']]);
+  const window=events(),document={...events(),visibilityState:'visible',getElementById:()=>null};
+  const connection={...events(),type:'wifi',effectiveType:'4g'},navigator={onLine:online,connection};
+  const calls={sdk:0,listener:0,reads:0};
+  const context=vm.createContext({window,document,navigator,console:quiet,...time,
+    Date:class extends Date{static now(){return time.now;}},auth:null,db:null,AUTH_STATE_REVISION:0,
+    localStorage:{getItem:key=>values.get(key)||null},isNetworkLikeError:()=>true,
+    ensureFirebaseReady(){calls.sdk++;return loadSdk?.(context,time,calls.sdk)||Promise.resolve(!!context.auth);},
+    cloudGet(ref){calls.reads++;return cloudGet?.(context,time,calls.reads,ref)||Promise.resolve(null);},
+    startAuthListener(){calls.listener++;}});
+  vm.runInContext(between(core,'function withTimeout(', '\nfunction cloudGet('),context);
+  vm.runInContext(config.slice(0,config.indexOf('\n(()=>{\n  let requested=')),context);
+  return {time,values,window,document,connection,navigator,calls,context};
+}
+
+await test('SDK recupera sessão mesmo quando a segunda tentativa passa do prazo curto da interface',async()=>{
+  const f=authWarmupFixture({loadSdk:(c,t,count)=>count===1?Promise.resolve(false):new Promise(resolve=>t.setTimeout(()=>{c.auth={currentUser:{uid:'student-a'}};c.db={};resolve(true);},6000))});
+  let result;
+  f.context.ensureFirebaseReady().then(value=>{result=value;});
+  await f.time.until(()=>result!==undefined);
+  assert.equal(result,false);
+  assert.equal(f.time.now,3750);
+  assert.equal(f.calls.listener,0);
+  await f.time.until(()=>f.calls.listener===1);
+  assert.equal(f.time.now,6250);
+  assert.equal(f.calls.sdk,2);
+  assert.equal(f.window.TeamBullsAuthWarmup.state().ready,true);
+});
+
+await test('Retomada tardia respeita decisão de usar o modo local',async()=>{
+  const f=authWarmupFixture({loadSdk:(c,t,count)=>count===1?Promise.resolve(false):new Promise(resolve=>t.setTimeout(()=>{c.auth={};c.db={};resolve(true);},6000))});
+  await f.time.until(()=>f.calls.sdk===2);
+  f.values.set('teamms_offline_mode','guest');
+  await f.time.until(()=>f.window.TeamBullsAuthWarmup.state().ready);
+  assert.equal(f.calls.listener,0);
+});
+
+await test('Troca de Wi-Fi para dados móveis retoma uma sessão quando o navegador permanece online',async()=>{
+  const f=authWarmupFixture({online:false});
+  f.context.auth={currentUser:{uid:'student-a'}};f.context.db={};
+  f.navigator.onLine=true;
+  f.connection.type='cellular';f.connection.dispatchEvent({type:'change'});f.connection.dispatchEvent({type:'change'});
+  await f.time.until(()=>f.calls.listener===1);
+  assert.equal(f.time.now,650);
+  assert.equal(f.calls.sdk,0,'SDK já carregado não deve ser baixado novamente.');
+});
+
+await test('Validação de perfil tem prazo suficiente para resposta internacional lenta',async()=>{
+  const f=authWarmupFixture();let result;
+  const profile={uid:'student-a',role:'student'};
+  f.context.withTimeout(new Promise(resolve=>f.time.setTimeout(()=>resolve(profile),6000)),2500,'leitura do perfil').then(value=>{result=value;},error=>{result=error;});
+  await f.time.until(()=>result!==undefined);
+  assert.deepEqual(result,profile);
+});
+
+await test('Leitura repete apenas falha rápida, com a mesma conta e rede',async()=>{
+  for(const situation of ['quick','timeout','denied','account-change','session-revision','offline','late']){
+    const error={code:situation==='timeout'?'team-bulls/timeout':situation==='denied'?'permission-denied':'unavailable'};
+    const f=authWarmupFixture({online:false,cloudGet:(c,t,count)=>{
+      if(count>1)return Promise.resolve('confirmed');
+      if(situation==='late')return new Promise((resolve,reject)=>t.setTimeout(()=>reject(error),2400));
+      return Promise.reject(error);
+    }});
+    f.context.auth={currentUser:{uid:'student-a'}};f.context.db={};f.navigator.onLine=true;
+    let result;
+    f.context.cloudGet({}).then(value=>{result=value;},failure=>{result=failure;});
+    if(situation==='account-change')f.time.setTimeout(()=>{f.context.auth.currentUser={uid:'student-b'};},150);
+    if(situation==='session-revision')f.time.setTimeout(()=>{f.context.AUTH_STATE_REVISION++;},150);
+    if(situation==='offline')f.time.setTimeout(()=>{f.navigator.onLine=false;},150);
+    await f.time.until(()=>result!==undefined);
+    assert.equal(f.calls.reads,situation==='quick'?2:1,situation);
+    assert.equal(result,situation==='quick'?'confirmed':error,situation);
+  }
+});
+
 await test('Cold start permite duas etapas de SDK sem anunciar falha antecipada',async()=>{
   const time=clock(),scripts=[],window={...events()},document={...events(),getElementById:()=>null,scripts,visibilityState:'visible',
     createElement:()=>{const node={...events(),dataset:{},isConnected:true,remove(){this.isConnected=false;}};return node;},
@@ -100,6 +184,35 @@ await test('Cold start permite duas etapas de SDK sem anunciar falha antecipada'
   await time.until(()=>result!==undefined);
   assert.equal(result,true,'SDK app + auth/firestore que concluem em 16 s são válidos dentro dos limites individuais de 9 s.');
   assert.equal(time.now,16000);assert.equal(scripts.length,3,'Warmup deve compartilhar os downloads.');
+});
+
+await test('App instalado aceita um SDK oficial lento e preserva os demais prazos do Service Worker',async()=>{
+  const origin='https://app.example.test',scope=origin+'/TeamBulls/';
+  const sdk='https://www.gstatic.com/firebasejs/13.1.0/firebase-auth-compat.js';
+  for(const name of ['sw.js','sw_47.js']){
+    for(const {url,latency,expected,deadline} of [
+      {url:sdk,latency:6000,expected:200,deadline:6000},
+      {url:sdk,latency:9500,expected:504,deadline:8500},
+      {url:scope+'assets/module-v1.0.js',latency:6000,expected:504,deadline:4500}
+    ]){
+      const time=clock(),listeners=new Map(),cache={match:async()=>null,put:async()=>{}};
+      const self={registration:{scope},location:{origin},addEventListener:(type,listener)=>listeners.set(type,listener)};
+      const context=vm.createContext({self,caches:{open:async()=>cache,keys:async()=>[]},URL,Response,Headers,AbortController,console:quiet,...time,
+        fetch:(resource,{signal,mode,credentials})=>new Promise((resolve,reject)=>{
+          if(url===sdk){assert.equal(resource,sdk);assert.equal(mode,'cors');assert.equal(credentials,'omit');}
+          const timer=time.setTimeout(()=>resolve(new Response('script em teste')),latency);
+          signal.addEventListener('abort',()=>{time.clearTimeout(timer);reject(new Error('Prazo da rede'));},{once:true});
+        })});
+      vm.runInContext(fs.readFileSync(name,'utf8'),context);
+      const fetchEvent=listeners.get('fetch');
+      fetchEvent({request:{url:sdk.replace('13.1.0','13.0.0'),method:'GET',destination:'script'},respondWith(){throw new Error('SDK fora da versão fixada');}});
+      let result;
+      fetchEvent({request:{url,method:'GET',destination:'script'},respondWith:response=>{Promise.resolve(response).then(value=>{result=value;});}});
+      await time.until(()=>result!==undefined);
+      assert.equal(result.status,expected,name);
+      assert.equal(time.now,deadline,name);
+    }
+  }
 });
 
 await test('Carregamento incompleto do SDK pode ser tentado de novo na mesma página',async()=>{

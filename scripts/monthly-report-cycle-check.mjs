@@ -38,7 +38,7 @@ function collection(name,filters=[]){
 }
 context.db={collection};vm.createContext(context);
 vm.runInContext(core.slice(core.indexOf('function stableHash('),core.indexOf('function sessionFingerprint(')),context);
-vm.runInContext(core.slice(core.indexOf('function addDaysIso('),core.indexOf('async function fetchWeeklyCheckins(')),context);
+vm.runInContext(core.slice(core.indexOf('function parseCivilDate('),core.indexOf('async function fetchWeeklyCheckins(')),context);
 vm.runInContext(['v104DateDiffDays','protocolReviewInterval','v109ProtocolState'].map(fn).join('\n'),context);
 vm.runInContext(source,context);
 const api=context.window.TeamBullsMonthlyReports;

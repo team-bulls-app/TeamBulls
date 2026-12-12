@@ -4,10 +4,12 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate15';
+  const VERSION='10.10.57-submitstate16';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
+  const REST_COMMIT_MAX_TIMEOUT=180000;
+  const REST_UPLOAD_BYTES_PER_SECOND=24000;
   const UNCERTAIN_RETRY_DELAY=60000;
   const FIRESTORE_DATA_URL_MAX=620000;
   const MAX_COMMIT_BODY=7*1024*1024;
@@ -111,24 +113,28 @@
     const user=typeof auth==='undefined'?null:auth?.currentUser,started=Date.now();
     try{return await fetchJsonOnce(url,options,timeoutMs,label);}
     catch(error){
-      const transient=[408,500,502,503,504].includes(error?.status)||['team-bulls/rest-network','team-bulls/rest-timeout'].includes(error?.code);
+      const transient=[408,500,502,503,504].includes(error?.status)||['team-bulls/rest-network','team-bulls/rest-timeout','team-bulls/rest-response-unavailable'].includes(error?.code);
       // Retry one failed-fast read, never a commit, permission denial or a long timeout.
       if(!readOnly||!transient||Date.now()-started>1500||navigator.onLine===false||!user||auth?.currentUser!==user)throw error;
       return fetchJsonOnce(url,options,timeoutMs,label);
     }
   }
+  const incompleteResponse=message=>Object.assign(new Error(message),{code:'team-bulls/rest-response-unavailable',definite:false});
+
   async function fetchJsonOnce(url,options={},timeoutMs=REST_GET_TIMEOUT,label='comunicação com Firestore'){
     const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
       const response=await fetch(url,{...options,signal:controller.signal,cache:'no-store'});
-      let body=null;try{body=await response.json();}catch(error){}
+      let body=null;
+      try{body=await response.json();}catch(error){if(response.ok)throw error;}
       if(!response.ok){
         const message=String(body?.error?.message||`HTTP ${response.status}`);
         const failure=new Error(message);failure.code='firestore-rest/'+response.status;failure.status=response.status;failure.definite=true;failure.payload=body;throw failure;
       }
-      return body||{};
+      if(!body||typeof body!=='object')throw incompleteResponse('Resposta incompleta: '+label);
+      return body;
     }catch(error){
-      if(error?.status)throw error;
+      if(error?.status||error?.code==='team-bulls/rest-response-unavailable')throw error;
       const wrapped=new Error(error?.name==='AbortError'?'Tempo esgotado durante '+label:String(error?.message||error||label));
       wrapped.code=error?.name==='AbortError'?'team-bulls/rest-timeout':'team-bulls/rest-network';wrapped.status=0;wrapped.definite=false;wrapped.cause=error;throw wrapped;
     }finally{clearTimeout(timer);}
@@ -136,7 +142,11 @@
 
   async function restGet(collection,id,headers=null){
     headers??=await authHeaders();
-    try{return await fetchJson(documentUrl(collection,id),{method:'GET',headers},REST_GET_TIMEOUT,'consulta do relatório');}
+    try{
+      const document=await fetchJson(documentUrl(collection,id),{method:'GET',headers},REST_GET_TIMEOUT,'consulta do relatório');
+      if(!document.fields||typeof document.fields!=='object'||Array.isArray(document.fields))throw incompleteResponse('A consulta do relatório retornou dados incompletos.');
+      return document;
+    }
     catch(error){if(error?.status===404)return null;throw error;}
   }
   function decodeRestReportFields(fields){
@@ -156,15 +166,23 @@
   }
 
   const queryUrl=()=>`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId())}/databases/(default)/documents:runQuery`;
+  function reportQueryDocuments(rows,message){
+    if(!Array.isArray(rows))throw incompleteResponse(message);
+    const status=String(rows.find(row=>row?.error)?.error?.status||'');
+    if(status==='PERMISSION_DENIED'||status==='UNAUTHENTICATED'){
+      const unauthorized=status==='UNAUTHENTICATED';
+      throw Object.assign(new Error(message),{status:unauthorized?401:403,code:unauthorized?'unauthenticated':'permission-denied'});
+    }
+    if(rows.some(row=>row?.error)||!rows.some(row=>row?.readTime||row?.document))throw incompleteResponse(message);
+    return rows.filter(row=>row?.document).map(row=>row.document);
+  }
   async function readOwnedWeeklyHistory(uid,headers){
     const body=JSON.stringify({structuredQuery:{
       from:[{collectionId:'weeklyCheckins'}],
       where:{fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}}
     }});
     const rows=await fetchJson(queryUrl(),{method:'POST',headers,body},REST_GET_TIMEOUT,'confirmar histórico semanal');
-    if(!Array.isArray(rows)||rows.some(row=>row?.error)||!rows.some(row=>row?.readTime||row?.document))
-      throw new Error('O histórico semanal não foi confirmado pelo servidor.');
-    return rows.filter(row=>row?.document).map(row=>row.document);
+    return reportQueryDocuments(rows,'O histórico semanal não foi confirmado pelo servidor.');
   }
 
   async function readWeeklyPeriod(uid){
@@ -176,10 +194,9 @@
     assertOwner();
     const headers=await authHeaders();
     assertOwner();
-    let schedule;
-    try{schedule=await fetchJson(documentUrl('checkinSchedules',uid),{method:'GET',headers},REST_GET_TIMEOUT,'confirmar programação semanal');}
-    catch(error){if(error?.status===404)return{schedule:null,history:[]};throw error;}
+    const schedule=await restGet('checkinSchedules',uid,headers);
     assertOwner();
+    if(!schedule)return{schedule:null,history:[]};
     const monthlyBody=JSON.stringify({structuredQuery:{from:[{collectionId:'questionnaires'}],
       where:{compositeFilter:{op:'AND',filters:[
         {fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}},
@@ -191,13 +208,12 @@
       fetchJson(queryUrl(),{method:'POST',headers,body:monthlyBody},REST_GET_TIMEOUT,'confirmar histórico mensal')
     ]);
     assertOwner();
-    if(!Array.isArray(monthlyRows))throw new Error('O histórico mensal não foi confirmado pelo servidor.');
     const decodeRows=documents=>documents.map(document=>({
       ...decodeRestReportFields(document.fields),id:document.name.split('/').at(-1)
     }));
     return {schedule:decodeRestReportFields(schedule.fields),history:decodeRows(rows),
       protocolSchedule:protocol?{...decodeRestReportFields(protocol.fields),studentId:uid}:null,
-      monthlyReports:decodeRows(monthlyRows.filter(row=>row.document).map(row=>row.document))};
+      monthlyReports:decodeRows(reportQueryDocuments(monthlyRows,'O histórico mensal não foi confirmado pelo servidor.'))};
   }
 
   async function restCommit(writes,label,scope){
@@ -206,8 +222,11 @@
     catch(error){error.definite=true;throw error;}
     const payload=JSON.stringify({writes});
     if(payload.length>MAX_COMMIT_BODY)throw Object.assign(new Error('As fotos ainda estão grandes demais para um envio seguro. Selecione-as novamente para nova otimização.'),{code:'team-bulls/report-payload-too-large',definite:true});
+    // A conexão móvel pode continuar saudável durante um upload longo de fotos.
+    const transferMs=Math.ceil(payload.length*1000/REST_UPLOAD_BYTES_PER_SECOND);
+    const timeoutMs=Math.min(REST_COMMIT_MAX_TIMEOUT,Math.max(REST_COMMIT_TIMEOUT,transferMs+12000));
     try{
-      const result=await fetchJson(commitUrl(),{method:'POST',headers,body:payload},REST_COMMIT_TIMEOUT,label);
+      const result=await fetchJson(commitUrl(),{method:'POST',headers,body:payload},timeoutMs,label);
       if(result.writeResults?.length!==writes.length||!result.commitTime)throw Object.assign(new Error('Resposta de entrega incompleta.'),{definite:false});
     }catch(error){
       if(error.status>=500||error.status===408||error.status===429)error.definite=false;

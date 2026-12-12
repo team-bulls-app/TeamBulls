@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_USABILITY_CHECKUP_V10109__)return;
   window.__TEAM_BULLS_USABILITY_CHECKUP_V10109__=true;
 
-  const VERSION='10.10.21-usability18';
+  const VERSION='10.10.21-usability19';
   let profileLogoutHooks=false;
 
   function scrollActiveWeekIntoView(root=document.querySelector('.screen.active')){
@@ -154,8 +154,8 @@
 
 /* Carrega o quadro semanal corrigido por uma camada network-first já existente. */
 (()=>{
-  const SRC='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.40-weeklayout4';
-  const EXPECTED_VERSION='10.10.40-weeklayout4';
+  const SRC='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.40-weeklayout5';
+  const EXPECTED_VERSION='10.10.40-weeklayout5';
   let loading=null;
   const studentContext=()=>{
     try{
@@ -232,8 +232,8 @@
 
 /* Carrega a suíte de inteligência somente depois que o papel do usuário já é conhecido. */
 (()=>{
-  const SRC='./modules/intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite22';
-  const EXPECTED_VERSION='10.10.58-intelsuite22';
+  const SRC='./modules/intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite23';
+  const EXPECTED_VERSION='10.10.58-intelsuite23';
   let loading=null;
   const supportedContext=()=>{try{return MODE==='cloud'&&(CURRENT_USER?.role==='trainer'||CURRENT_USER?.role==='student');}catch(error){return false;}};
   const ready=()=>window.TeamBullsIntelligenceSuiteLoader?.version===EXPECTED_VERSION;

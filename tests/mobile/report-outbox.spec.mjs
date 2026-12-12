@@ -30,10 +30,16 @@ window.setReportOnline=value=>{fakeOnline=value;sessionStorage.setItem('online',
 window.advanceReportTime=()=>{advance+=61000;};
 window.setReportUser=uid=>{CURRENT_USER={uid,role:'student',trainerId:'trainer-a'};auth.currentUser={uid,getIdToken:async()=> 'fixture-token'};};
 window.seedPhotos=()=>{WEEKLY_CHECKIN_FILES=CHECKIN_POSES.map((photo,index)=>new File(['photo-'+photo],index+'.jpg',{type:'image/jpeg'}));};
-window.fetch=async (url,options)=>{const result=await window.reportFixtureFetch(url,options?.method||'GET',options?.body||'',auth.currentUser.uid);return {status:result.status,ok:result.status<400,json:async()=>result.data};};
+window.fetch=async (url,options)=>{
+  const result=await window.reportFixtureFetch(url,options?.method||'GET',options?.body||'',auth.currentUser.uid);
+  return {status:result.status,ok:result.status<400,json:async()=>{
+    if(result.interrupted)throw new SyntaxError('Unexpected end of JSON input');
+    return result.data;
+  }};
+};
 `;
 
-async function fixture(page,{alreadyReceived=false}={}){
+async function fixture(page,{alreadyReceived=false,interruptedReads=[]}={}){
   const remote=new Map(),commits=[];
   const path='projects/report-fixture/databases/(default)/documents/';
   const question=path+'questionnaires/written-report';
@@ -57,10 +63,12 @@ async function fixture(page,{alreadyReceived=false}={}){
           remote.set(name,{name,fields:{...previous?.fields,...fields},updateTime:'2026-12-12T12:01:00Z'});
         }
       }
-      return commits.length===1?{status:503,data:{}}:{status:200,data:{writeResults:writes.map(()=>({})),commitTime:'2026-12-12T12:01:00Z'}};
+      if(commits.length===1)return alreadyReceived?{status:200,interrupted:true}:{status:503,data:{}};
+      return {status:200,data:{writeResults:writes.map(()=>({})),commitTime:'2026-12-12T12:01:00Z'}};
     }
     expect(method).toBe('GET');
     const row=remote.get(decodeURIComponent(new URL(url).pathname.slice(4)));
+    if(row?.name===question&&interruptedReads.length){interruptedReads.pop();return {status:200,interrupted:true};}
     return row?{status:200,data:row}:{status:404,data:{}};
   });
   const html='<!doctype html><meta charset="utf-8"><section id="student-report-outbox" hidden><p></p></section>'+
@@ -114,4 +122,24 @@ test('written report with a lost acknowledgement is confirmed without a second u
   await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
   expect(commits[0]).toHaveLength(1);
   expect(commits[0][0].update.fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta escrita'}]);
+});
+
+test('transient local and incomplete network reads do not block the queued report',async({page})=>{
+  const interruptedReads=[true,true];
+  const commits=await fixture(page,{alreadyReceived:true,interruptedReads});
+  await page.evaluate(()=>submitQuestionnaireAnswers());
+  await page.evaluate(()=>{
+    const storage=TeamBullsWorkflowStorage;
+    let miss=true;
+    window.TeamBullsWorkflowStorage={...storage,get:scope=>{
+      if(miss&&scope.kind==='delivery'){miss=false;return Promise.resolve(null);}
+      return storage.get(scope);
+    }};
+    setReportOnline(true);
+  });
+  await expect.poll(()=>interruptedReads.length,{timeout:8000}).toBe(0);
+  expect(commits).toHaveLength(0);
+  expect(await page.evaluate(async()=>TeamBullsReportOutbox.list().then(rows=>rows.map(row=>row.status)))).toEqual(['report-queued']);
+  await expect.poll(()=>commits.length,{timeout:15000}).toBe(1);
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
 });

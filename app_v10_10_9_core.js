@@ -2510,6 +2510,7 @@ function buildWeeklyBoard(workout,elId,trainerMode){
 }
 function openStudentWeekExercise(eid,week){
   LAST_SESSION_WEEK=Math.max(1,Math.min(8,Number(week)||1));
+  window.TeamBullsWeekSelectionFix?.rememberExerciseWeek?.(getW(CUR_WORKOUT),eid,LAST_SESSION_WEEK);
   openExercise(eid);
 }
 function openTsWeekExercise(eid,week){
@@ -2522,6 +2523,7 @@ function changeExerciseWeek(delta,trainerMode){
     if(VIEW_STUDENT_EXERCISE)renderExercisePrescription(VIEW_STUDENT_EXERCISE,'ts-exercise-prescription-card',TRAINER_ACTIVE_WEEK,true,true);
   }else{
     LAST_SESSION_WEEK=Math.max(1,Math.min(8,LAST_SESSION_WEEK+delta));
+    window.TeamBullsWeekSelectionFix?.setWorkoutWeek?.(getW(CUR_WORKOUT),LAST_SESSION_WEEK);
     const e=getE(CUR_WORKOUT,CUR_EX);
     if(e)renderExercisePrescription(e,'exercise-prescription-card',LAST_SESSION_WEEK,MODE==='local'&&canSelfManagePlan(),false);
   }
@@ -5446,13 +5448,38 @@ function sessionEditorHasData(){
 }
 function onSessionWeekChange(){
   const select=document.getElementById('input-session-week');
-  const nextWeek=Number(select.value)||1;
+  const nextWeek=Number(select.value);
+  if(!Number.isInteger(nextWeek)||nextWeek<1||nextWeek>8){select.value=String(SESSION_EDITOR_WEEK);return;}
   if(nextWeek===SESSION_EDITOR_WEEK)return;
   if(sessionEditorHasData()&&!window.confirm('Trocar a semana substituirá as linhas atuais pela nova prescrição. Continuar?')){
     select.value=String(SESSION_EDITOR_WEEK);return;
   }
-  SESSION_EDITOR_WEEK=nextWeek;LAST_SESSION_WEEK=nextWeek;
-  populateSessionEditorForWeek(nextWeek);
+  applySessionWeek(nextWeek,false);
+}
+function applySessionWeek(week,automatic){
+  const selected=window.TeamBullsWorkoutCompletion?.setSessionWeek?.(week,{automatic});
+  if(selected)void Promise.resolve(selected).catch(()=>false);
+  else window.TeamBullsWeekSelectionFix?.setWorkoutWeek?.(getW(SESSION_WID||CUR_WORKOUT),automatic?0:week);
+  LAST_SESSION_WEEK=week;
+  if(SESSION_EDITOR_WEEK!==week){
+    SESSION_EDITOR_WEEK=week;
+    document.getElementById('input-session-week').value=String(week);
+    populateSessionEditorForWeek(week);
+  }
+}
+function ensureGuidedSessionWeekBeforeSave(){
+  const guide=window.TeamBullsWorkoutCompletion;
+  const pending=guide?.awaitSessionWeek?.();
+  if(!pending)return null;
+  const draft=SESSION_CREATE_ID,uid=CURRENT_USER?.uid,wid=SESSION_WID,eid=SESSION_EID;
+  const current=()=>CURRENT_USER?.uid===uid&&SESSION_CREATE_ID===draft&&SESSION_WID===wid&&SESSION_EID===eid&&
+    document.getElementById('modal-session')?.classList.contains('open');
+  return Promise.resolve(pending).catch(()=>false).then(saved=>{
+    if(!current())return false;
+    if(saved&&Number(document.getElementById('input-session-week')?.value)===guide.sessionWeekOverride?.())return true;
+    showToast('A semana do treino ainda não foi guardada. Confira a semana e tente salvar novamente.',true);
+    return false;
+  });
 }
 function addSetRow(weight='',reps='',prescription=null){
   if(SET_COUNT>=30){alert('Limite de 30 séries por sessão.');return;}
@@ -5613,6 +5640,8 @@ function readSessionSetRows(editorId){
 }
 
 async function saveSession(){
+  const guideWeek=ensureGuidedSessionWeekBeforeSave();
+  if(guideWeek&&!(await guideWeek))return false;
   // Usa IDs travados no momento que o modal abriu — imune a navegação durante o preenchimento
   const wid = SESSION_WID || CUR_WORKOUT;
   const eid = SESSION_EID || CUR_EX;
@@ -7414,7 +7443,18 @@ let WEEKLY_CHECKIN_STATE_UID='';
 let WEEKLY_CHECKIN_LOAD_PROMISE=null;
 let TRAINER_CHECKIN_SCHEDULE=null;
 const CHECKIN_POSES=['Frente','Costas','Lado direito','Lado esquerdo','Frente contraída','Costas contraída'];
-function addDaysIso(dateString,days){const parts=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateString||''));if(!parts)return today();const date=new Date(Number(parts[1]),Number(parts[2])-1,Number(parts[3]),12);date.setDate(date.getDate()+Number(days||0));return`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;}
+function parseCivilDate(value){
+  const text=String(value||'');
+  if(!validIsoDate(text))return null;
+  const date=new Date(text+'T00:00:00Z');
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===text?date:null;
+}
+function addDaysIso(dateString,days){
+  const date=parseCivilDate(dateString);
+  if(!date)return today();
+  date.setUTCDate(date.getUTCDate()+Number(days||0));
+  return Number.isFinite(date.getTime())?date.toISOString().slice(0,10):today();
+}
 function validIsoDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(String(value||''));}
 function checkinRequestKey(kind,dueDate,id=''){return kind==='manual'?'manual:'+String(id||dueDate):'scheduled:'+String(dueDate);}
 function computeCheckinRequest(schedule,checkins){
@@ -7581,9 +7621,8 @@ let EDIT_DIET_VARIANT_ID='';
 
 function v104DateOr(value,fallback=today()){return validIsoDate(value)?String(value):fallback;}
 function v104DateDiffDays(start,end){
-  if(!validIsoDate(start)||!validIsoDate(end))return 0;
-  const a=new Date(start+'T12:00:00'),b=new Date(end+'T12:00:00');
-  return Math.round((b-a)/86400000);
+  const a=parseCivilDate(start),b=parseCivilDate(end);
+  return a&&b?(b-a)/86400000:0;
 }
 function v104CycleWeek(start,date=today()){
   if(!validIsoDate(start)||!validIsoDate(date))return 1;
@@ -7722,17 +7761,30 @@ protocolSummaryHtml=function(workout,dayName=''){
   return base+`<div class="protocol-cycle-strip"><span>SEMANA ATUAL <b>${v104CycleWeek(start,today())}/8</b></span><span>${start?esc(v104CycleRange(start,v104CycleWeek(start,today()))):'sem início'}</span><span>ATUALIZAÇÃO DO TREINO <b>${update?esc(fmt(update)):'não definida'}</b></span></div>`;
 };
 const V104_OPEN_WORKOUT=openWorkout;
-openWorkout=function(id){const w=getW(id);if(w?.startDate)LAST_SESSION_WEEK=v104CycleWeek(w.startDate,today());return V104_OPEN_WORKOUT(id);};
+openWorkout=function(id){
+  const workout=getW(id),weeks=window.TeamBullsWeekSelectionFix;
+  weeks?.clearExerciseWeek?.();
+  LAST_SESSION_WEEK=weeks?.workoutWeek?.(workout)||v104CycleWeek(workout?.startDate);
+  return V104_OPEN_WORKOUT(id);
+};
 const V104_OPEN_TS_WORKOUT=openTsWorkout;
 openTsWorkout=function(id){const w=VIEW_STUDENT?.workouts?.find(item=>item.id===id);if(w?.startDate)TRAINER_ACTIVE_WEEK=v104CycleWeek(w.startDate,today());return V104_OPEN_TS_WORKOUT(id);};
 const V104_OPEN_LOG_SESSION=openLogSessionModal;
-openLogSessionModal=function(){const w=getW(CUR_WORKOUT);if(w?.startDate)LAST_SESSION_WEEK=v104CycleWeek(w.startDate,today());V104_OPEN_LOG_SESSION.apply(this,arguments);syncSessionWeekFromDate(true);};
-function syncSessionWeekFromDate(force=false){
-  const w=getW(SESSION_WID||CUR_WORKOUT),date=document.getElementById('input-session-date')?.value;if(!w?.startDate||!validIsoDate(date))return;
-  const next=v104CycleWeek(w.startDate,date),select=document.getElementById('input-session-week');if(!select)return;
-  if(!force&&Number(select.value)===next)return;
-  if(!force&&sessionEditorHasData()&&Number(select.value)!==next&&!confirm(`A data corresponde à semana ${next}. Ajustar a prescrição exibida?`))return;
-  select.value=String(next);SESSION_EDITOR_WEEK=next;LAST_SESSION_WEEK=next;populateSessionEditorForWeek(next);
+openLogSessionModal=function(){
+  const workout=getW(CUR_WORKOUT);
+  LAST_SESSION_WEEK=window.TeamBullsWorkoutCompletion?.sessionWeekOverride?.()||
+    window.TeamBullsWeekSelectionFix?.editorWeek?.(workout,CUR_EX)||v104CycleWeek(workout?.startDate);
+  return V104_OPEN_LOG_SESSION.apply(this,arguments);
+};
+function syncSessionWeekFromDate(explicit=false){
+  const workout=getW(SESSION_WID||CUR_WORKOUT),date=document.getElementById('input-session-date')?.value;
+  if(!parseCivilDate(workout?.startDate)||!parseCivilDate(date)){
+    if(explicit)showToast('Para calcular a semana, confira a data da sessão e a data de início do treino.',true);
+    return;
+  }
+  const week=v104CycleWeek(workout.startDate,date);
+  if(week!==SESSION_EDITOR_WEEK&&sessionEditorHasData()&&!confirm(`A data corresponde à semana ${week}. Ajustar a prescrição exibida?`))return;
+  applySessionWeek(week,true);
 };
 
 /* Cópia da prescrição para a planilha inteira. */

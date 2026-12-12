@@ -1,119 +1,53 @@
-/* Team Bulls v10.10.9 — mantém a semana escolhida na grade ao registrar a sessão. */
+/* Preferência de semana por aluno, treino e início do ciclo. */
 'use strict';
 (()=>{
-  if(window.__TEAM_BULLS_WEEK_SELECTION_FIX_V10109__)return;
-  window.__TEAM_BULLS_WEEK_SELECTION_FIX_V10109__=true;
+  const VERSION='10.10.9-weekselection2';
+  if(window.TeamBullsWeekSelectionFix?.version===VERSION)return;
+  const prefix='team-bulls-workout-week-v1:';
+  const fallback=new Map();
+  let exerciseSelection=null;
 
-  const VERSION='10.10.9-weekselection1';
-  let selectedContext=null;
-
-  function clampWeek(value){return Math.max(1,Math.min(8,Number(value)||1));}
-  function rememberWeek(week){
-    selectedContext={workoutId:String(CUR_WORKOUT||''),week:clampWeek(week)};
-    LAST_SESSION_WEEK=selectedContext.week;
-    return selectedContext.week;
+  const validWeek=week=>Number.isInteger(Number(week))&&Number(week)>=1&&Number(week)<=8?Number(week):0;
+  function preferenceKey(workout){
+    const user=typeof CURRENT_USER==='undefined'?null:CURRENT_USER;
+    if(user?.role==='trainer'||!workout?.id)return '';
+    const local=typeof MODE!=='undefined'&&MODE==='local';
+    const owner=user?.uid||(local&&typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID)||(local?'local-guest':'');
+    return owner?prefix+JSON.stringify([owner,String(workout.id),String(workout.startDate||'')]):'';
   }
-  function currentContextWeek(){
-    if(!selectedContext||String(CUR_WORKOUT||'')!==selectedContext.workoutId)return 0;
-    return clampWeek(selectedContext.week);
+  function weekPreference(workout){
+    const key=preferenceKey(workout);
+    if(!key)return 0;
+    if(fallback.has(key))return fallback.get(key);
+    try{return validWeek(localStorage.getItem(key));}catch{return 0;}
   }
-
-  function install(){
-    if(typeof openStudentWeekExercise!=='function'||typeof openLogSessionModal!=='function')return false;
-    if(openLogSessionModal.__tbWeekSelectionFix)return true;
-    if(typeof V104_OPEN_LOG_SESSION!=='function')return false;
-
-    const baseOpenWorkout=typeof openWorkout==='function'?openWorkout:null;
-    const baseOpenStudentWeekExercise=openStudentWeekExercise;
-    const baseChangeExerciseWeek=typeof changeExerciseWeek==='function'?changeExerciseWeek:null;
-    const baseOpenLogSessionModal=openLogSessionModal;
-    const baseSessionModal=V104_OPEN_LOG_SESSION;
-    const baseSyncSessionWeekFromDate=typeof syncSessionWeekFromDate==='function'?syncSessionWeekFromDate:null;
-    const baseOnSessionWeekChange=typeof onSessionWeekChange==='function'?onSessionWeekChange:null;
-
-    if(baseOpenWorkout){
-      const fixedOpenWorkout=function(id){
-        selectedContext=null;
-        return baseOpenWorkout.apply(this,arguments);
-      };
-      fixedOpenWorkout.__tbWeekSelectionFix=true;
-      openWorkout=fixedOpenWorkout;
-    }
-
-    openStudentWeekExercise=function(eid,week){
-      const selected=rememberWeek(week);
-      return baseOpenStudentWeekExercise.call(this,eid,selected);
-    };
-    openStudentWeekExercise.__tbWeekSelectionFix=true;
-
-    if(baseChangeExerciseWeek){
-      changeExerciseWeek=function(delta,trainerMode){
-        const result=baseChangeExerciseWeek.apply(this,arguments);
-        if(!trainerMode&&CUR_WORKOUT)rememberWeek(LAST_SESSION_WEEK);
-        return result;
-      };
-      changeExerciseWeek.__tbWeekSelectionFix=true;
-    }
-
-    if(baseSyncSessionWeekFromDate){
-      syncSessionWeekFromDate=function(force=false){
-        const result=baseSyncSessionWeekFromDate.apply(this,arguments);
-        if(document.getElementById('modal-session')?.classList.contains('open')&&CUR_WORKOUT){
-          const select=document.getElementById('input-session-week');
-          if(select)rememberWeek(select.value);
-        }
-        return result;
-      };
-      syncSessionWeekFromDate.__tbWeekSelectionFix=true;
-    }
-
-    if(baseOnSessionWeekChange){
-      onSessionWeekChange=function(){
-        const result=baseOnSessionWeekChange.apply(this,arguments);
-        if(CUR_WORKOUT){
-          const select=document.getElementById('input-session-week');
-          if(select)rememberWeek(select.value);
-        }
-        return result;
-      };
-      onSessionWeekChange.__tbWeekSelectionFix=true;
-    }
-
-    const fixedOpenLogSessionModal=function(){
-      const selected=currentContextWeek();
-      if(!selected)return baseOpenLogSessionModal.apply(this,arguments);
-
-      /*
-       * A camada de ciclo v10.4 recalculava a semana pela data de hoje toda vez
-       * que o modal era aberto. Isso anulava a semana que o aluno acabou de tocar
-       * na grade. Quando existe uma escolha explícita da grade, abrimos pelo
-       * wrapper anterior ao recálculo automático e mantemos exatamente essa semana.
-       * Se o aluno alterar a data ou o seletor dentro do modal, os handlers acima
-       * continuam atualizando a semana normalmente.
-       */
-      LAST_SESSION_WEEK=selected;
-      const result=baseSessionModal.apply(this,arguments);
-      const select=document.getElementById('input-session-week');
-      if(select&&Number(select.value)!==selected){
-        select.value=String(selected);
-        SESSION_EDITOR_WEEK=selected;
-        if(typeof populateSessionEditorForWeek==='function')populateSessionEditorForWeek(selected);
-      }
-      return result;
-    };
-    fixedOpenLogSessionModal.__tbWeekSelectionFix=true;
-    fixedOpenLogSessionModal.__tbBase=baseOpenLogSessionModal;
-    openLogSessionModal=fixedOpenLogSessionModal;
-
-    window.TeamBullsWeekSelectionFix=Object.freeze({
-      version:VERSION,
-      selectedWeek:()=>currentContextWeek()||clampWeek(LAST_SESSION_WEEK)
-    });
-    return true;
+  function workoutWeek(workout,date){
+    return weekPreference(workout)||v104CycleWeek(workout?.startDate,date);
+  }
+  function setWorkoutWeek(workout,week){
+    const key=preferenceKey(workout),selected=validWeek(week);
+    if(!key)return workoutWeek(workout);
+    if(exerciseSelection?.key===key)exerciseSelection=null;
+    try{
+      if(selected)localStorage.setItem(key,String(selected));else localStorage.removeItem(key);
+      fallback.delete(key);
+    }catch{fallback.set(key,selected);}
+    const effective=workoutWeek(workout);
+    if(String(CUR_WORKOUT||'')===String(workout.id))LAST_SESSION_WEEK=effective;
+    return effective;
+  }
+  function rememberExerciseWeek(workout,exerciseId,week){
+    const key=preferenceKey(workout),selected=validWeek(week);
+    exerciseSelection=key&&exerciseId&&selected?{key,exerciseId:String(exerciseId),week:selected}:null;
+  }
+  function editorWeek(workout,exerciseId,date){
+    const key=preferenceKey(workout);
+    if(key&&exerciseSelection?.key===key&&exerciseSelection.exerciseId===String(exerciseId))return exerciseSelection.week;
+    return workoutWeek(workout,date);
   }
 
-  if(!install()){
-    window.addEventListener('team-bulls-v107-ready',()=>install(),{once:true});
-    setTimeout(install,900);
-  }
+  window.TeamBullsWeekSelectionFix=Object.freeze({version:VERSION,weekPreference,workoutWeek,setWorkoutWeek,editorWeek,rememberExerciseWeek,
+    clearExerciseWeek:()=>{exerciseSelection=null;},
+    selectedWeek:()=>editorWeek(getW(CUR_WORKOUT),CUR_EX)
+  });
 })();

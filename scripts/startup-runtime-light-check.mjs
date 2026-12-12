@@ -55,7 +55,7 @@ assert(config.includes("version:'10.10.61-startup13'"),'Revisão do runtime de b
 
 // Entrada/login: Firebase deve começar a aquecer antes do toque e os wrappers
 // não podem declarar o servidor indisponível enquanto os SDKs ainda estão carregando.
-assert(config.includes("version:'10.10.61-authwarm3'"),'Warmup/recuperação de autenticação não está na revisão atual.');
+assert(config.includes("version:'10.10.61-authwarm4'"),'Warmup/recuperação de autenticação não está na revisão atual.');
 assert(config.includes('const installAndWarm=()=>{const ok=patch();if(ok)setTimeout(()=>warmFirebase(),0);return ok;}'),'Firebase não é pré-aquecido assim que o bootstrap fica disponível.');
 assert(config.includes("if(label==='Firebase')limit=Math.max(limit,21000);"),'Cold start ainda pode cortar o carregamento dos SDKs antes do timeout interno do Firebase.');
 assert(config.includes("else if(label==='login')limit=Math.min(limit,12000);"),'Login voltou a ser alongado além do limite original do core.');
@@ -64,7 +64,7 @@ assert(read('app_v10_10_9_core.js').includes('const FIREBASE_CORE_TIMEOUT_MS=2*V
 assert(config.includes("else if(label==='App Check')limit=Math.min(limit,2500);"),'App Check voltou a bloquear a entrada por tempo excessivo.');
 assert(!config.includes("limit=Math.max(limit,16000)"),'Regressão: login não pode voltar ao mínimo artificial de 16 segundos.');
 assert(!config.includes("limit=Math.max(limit,12000)"),'Regressão: conexão segura não pode ser artificialmente estendida para 12 segundos.');
-assert(config.includes("withTimeout(ensureFirebaseCore(),3500,'retomar conexão segura')"),'Retry do Firebase precisa continuar curto e limitado depois da tentativa normal.');
+assert(config.includes("withTimeout(retryPromise,3500,'retomar conexão segura')"),'A interface deve parar de esperar a segunda tentativa mesmo se o SDK ainda estiver carregando.');
 assert(config.includes("const STARTUP_FIREBASE_ERROR='Sem acesso ao servidor. Use sua conta offline já validada, o modo local ou tente novamente.'"),'Falha transitória do cold start não possui identificação restrita.');
 assert(config.includes('function')||config.includes('recoverColdStartFirebase'),'Sanidade do arquivo de recuperação falhou.');
 assert(config.includes("const recoverColdStartFirebase=(reason='resume')=>"),'Cold start não possui retomada explícita do Firebase após o fail-open visual.');
