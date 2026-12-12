@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync4';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync5';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){const value=String(error?.code||error?.message||'').toLowerCase();return /permission|unauth/.test(value)?'permission':/quota|storage|armazenamento/.test(value)?'storage':/conflict|conflito/.test(value)?'conflict':/offline|network|timeout|unavailable|conex/.test(value)?'network':'other';}
@@ -19,25 +19,35 @@
       result.push(...(window.TeamBullsSessionPerformance?.syncItems?.()||[]),...(window.TeamBullsWorkoutCompletion?.syncItems?.()||[]),...(window.TeamBullsStudentFoodChoices?.syncItems?.()||[]));
       const pending=new Set(result.filter(row=>row.type==='session').map(row=>row.id));
       try{for(const session of (typeof loadSessionArchive==='function'?loadSessionArchive(uid):[]).slice(-150)){if(!pending.has(session.id))result.push({id:session.id,type:'session',label:session.performedExerciseName||session.exerciseName||'Registro de séries',date:session.date,status:session.pendingSync?'pending':(typeof CURRENT_USER==='undefined'||!CURRENT_USER?.uid?'device':'confirmed')});}}catch{}
-      result.push(...await window.TeamBullsStudentReportSubmitReconciliation?.syncItems?.()||[]);
+      const outbox=await window.TeamBullsReportOutbox?.list?.()||[];
+      const queuedIds=new Set(outbox.map(row=>row.id));
+      const receipts=await window.TeamBullsStudentReportSubmitReconciliation?.syncItems?.()||[];
+      result.push(...receipts.filter(row=>!queuedIds.has(row.id)),...outbox.map(row=>({
+        id:row.id,type:'report-outbox',status:row.status,date:row.payload?.request?.dueDate||row.payload?.report?.dueDate||new Date(row.updatedAt).toISOString().slice(0,10),
+        label:row.reportKind==='w'?'Relatório semanal':'Relatório solicitado'
+      })));
     }else result.push(...await window.TeamBullsTrainerHub?.syncItems?.()||[],...await window.TeamBullsFeedbackMedia?.syncItems?.()||[]);
     result.push(...await window.TeamBullsPrescriptionWorkflow?.deliveryItems?.()||[]);
     const drafts=await window.TeamBullsWorkflowStorage?.list?.('draft')||[];result.push(...drafts.map(record=>({id:record.id,type:'draft',label:({'modal-weekly-checkin':'Relatório semanal','modal-answer-quest':'Relatório solicitado','modal-feedback':'Feedback','modal-meal':'Refeição','modal-session':'Registro de séries'}[record.route?.modal]||'Montagem da prescrição'),status:'local',date:new Date(record.updatedAt).toISOString().slice(0,10),record})));
     return owner()===uid?result.sort((a,b)=>(a.status==='confirmed')-(b.status==='confirmed')||String(b.date||'').localeCompare(String(a.date||''))):[];
   }
-  const statusLabel=status=>({confirmed:'Confirmado na conta',pending:'Salvo no aparelho · aguardando confirmação',failed:'Salvo no aparelho · tentativa sem confirmação',local:'Rascunho neste aparelho',device:'Salvo neste aparelho','retry-available':'Envio não localizado · abra o rascunho para tentar novamente'}[status]||'Aguardando conferência');
+  const statusLabel=status=>({confirmed:'Confirmado na conta',pending:'Salvo no aparelho · aguardando confirmação',failed:'Salvo no aparelho · tentativa sem confirmação',local:'Rascunho neste aparelho',device:'Salvo neste aparelho','retry-available':'Envio não localizado · abra o rascunho para tentar novamente','report-queued':'Salvo no aparelho · envio automático pendente','report-blocked':'Salvo no aparelho · envio precisa de conferência','report-incomplete':'O aparelho guardou apenas parte deste relatório'}[status]||'Aguardando conferência');
   async function open(){
     const uid=owner(),run=++serial;if(!uid)return;const {body}=dialog('Central de sincronização');body.textContent='Conferindo os registros deste aparelho…';
     try{const next=await collect();if(run!==serial||owner()!==uid||!body.isConnected)return;rows=next;body.innerHTML='<p>Confira o estado de cada registro. Reenvios usam o identificador original; relatórios sem confirmação são verificados antes de qualquer novo envio.</p><div class="tb-flow-actions"><button type="button" data-sync-refresh>ATUALIZAR ESTADOS</button><button type="button" data-copy-diag>COPIAR DIAGNÓSTICO</button></div><div data-sync-list></div>';body.querySelector('[data-sync-refresh]').onclick=()=>void open();body.querySelector('[data-copy-diag]').onclick=()=>void copy();const list=body.querySelector('[data-sync-list]');
       if(!rows.length)list.textContent='Nenhuma pendência ou rascunho disponível neste aparelho.';
       rows.forEach((row,index)=>{const item=document.createElement('article');item.className='tb-flow-row';item.innerHTML='<div><strong></strong><small></small><span class="tb-flow-status"></span></div><div class="tb-flow-actions"></div>';item.querySelector('strong').textContent=row.label;item.querySelector('small').textContent=row.date||'';const status=item.querySelector('.tb-flow-status');status.dataset.status=row.status;status.textContent=statusLabel(row.status);const actions=item.querySelector('.tb-flow-actions');
-        if(!['confirmed','device'].includes(row.status)){const button=document.createElement('button');button.type='button';button.textContent=row.type==='draft'||row.status==='retry-available'?'ABRIR RASCUNHO':row.type==='report'?'VERIFICAR ENVIO':'TENTAR NOVAMENTE';button.onclick=()=>void retry(index,button);actions.append(button);}list.append(item);});
+        if(!['confirmed','device','report-incomplete'].includes(row.status)){const button=document.createElement('button');button.type='button';button.textContent=row.type==='draft'||row.status==='retry-available'?'ABRIR RASCUNHO':row.type==='report'?'VERIFICAR ENVIO':'TENTAR NOVAMENTE';button.onclick=()=>void retry(index,button);actions.append(button);}list.append(item);});
     }catch(error){if(owner()===uid){body.textContent='Não foi possível conferir as pendências agora. Seus registros foram preservados.';recordError(error,'sync-list');}}
   }
   async function retry(index,button){
     const row=rows[index],uid=owner();if(!row||!uid)return;const identity=row.type+'|'+row.id;if(busy.has(identity))return;busy.add(identity);button.disabled=true;
     try{
       if(row.type==='draft')await window.TeamBullsPrescriptionWorkflow?.resumeDraft?.(row.record);
+      else if(row.type==='report-outbox'){
+        if(!await window.TeamBullsReportOutbox?.retry?.(row.id))throw new Error('Abra o app com sua conta conectada para retomar o envio.');
+        if(owner()===uid)await open();
+      }
       else if(row.status==='retry-available'){const drafts=await window.TeamBullsWorkflowStorage.list('draft'),draft=drafts.find(item=>item.route?.modal===(row.id.startsWith('w:')?'modal-weekly-checkin':'modal-answer-quest'));if(draft)await window.TeamBullsPrescriptionWorkflow.resumeDraft(draft);else throw new Error('Abra o relatório na aba Relatórios para conferir o período e enviar novamente.');}
       else{
         if(navigator.onLine===false)throw new Error('Sem conexão. O registro continua neste aparelho.');

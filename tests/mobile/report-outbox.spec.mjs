@@ -1,0 +1,117 @@
+import {test,expect} from '@playwright/test';
+import fs from 'node:fs';
+
+const read=name=>fs.readFileSync(new URL('../../'+name,import.meta.url),'utf8');
+const modules=['workflow-storage-v10_10_71','student-report-outbox-v10_10_76','student-report-submit-reconciliation-v10_10_57'];
+const setup=String.raw`
+let CURRENT_USER={uid:'student-a',role:'student',trainerId:'trainer-a'},MODE='cloud';
+const auth={currentUser:{uid:'student-a',getIdToken:async()=> 'fixture-token'}};
+const CFG={firebase:{projectId:'report-fixture'}};
+const db={collection(){return {where(){return this;},get:async()=>({docs:[]})};}};
+const currentDay='2026-12-12',today=()=>currentDay;
+const request={studentId:'student-a',pending:true,kind:'scheduled',requestKey:'scheduled:2026-12-12',dueDate:currentDay};
+const weeklyCheckinDocId=(uid,key)=>uid+'-'+key;
+const weeklyId=weeklyCheckinDocId(request.studentId,request.requestKey);
+const buildWeeklyCheckinQuestions=()=>({questions:['Como foi?'],sectionAt:{}});
+window.TeamBullsWeeklyReportIntegrity={openedRequest:()=>request,assertSubmissionCurrent:async value=>{
+  if(value.studentId!==CURRENT_USER.uid||value.requestKey!==request.requestKey)throw new Error('Período alterado');
+}};
+let WEEKLY_CHECKIN_FILES=[],QUESTIONNAIRE_REPORT_FILES=[];
+let CUR_ANSWER_QUEST_ID='written-report',CURRENT_ANSWER_REPORT={id:CUR_ANSWER_QUEST_ID,studentId:'student-a',trainerId:'trainer-a',requestMode:'written',questions:['Como foi?']};
+const CHECKIN_POSES=['a','b','c','d','e','f'];
+const compressImageFile=async file=>'data:image/jpeg;base64,'+btoa(await file.text());
+const showToast=()=>{},loadWeeklyCheckinState=async()=>{},renderCalendar=()=>{};
+function submitWeeklyCheckin(){throw new Error('Envio semanal legado');}
+function submitQuestionnaireAnswers(){throw new Error('Envio de questionário legado');}
+let fakeOnline=sessionStorage.getItem('online')==='yes',advance=0;
+const now=Date.now.bind(Date);Date.now=()=>now()+advance;
+Object.defineProperty(navigator,'onLine',{get:()=>fakeOnline});
+window.setReportOnline=value=>{fakeOnline=value;sessionStorage.setItem('online',value?'yes':'no');window.dispatchEvent(new Event(value?'online':'offline'));};
+window.advanceReportTime=()=>{advance+=61000;};
+window.setReportUser=uid=>{CURRENT_USER={uid,role:'student',trainerId:'trainer-a'};auth.currentUser={uid,getIdToken:async()=> 'fixture-token'};};
+window.seedPhotos=()=>{WEEKLY_CHECKIN_FILES=CHECKIN_POSES.map((photo,index)=>new File(['photo-'+photo],index+'.jpg',{type:'image/jpeg'}));};
+window.fetch=async (url,options)=>{const result=await window.reportFixtureFetch(url,options?.method||'GET',options?.body||'',auth.currentUser.uid);return {status:result.status,ok:result.status<400,json:async()=>result.data};};
+`;
+
+async function fixture(page,{alreadyReceived=false}={}){
+  const remote=new Map(),commits=[];
+  const path='projects/report-fixture/databases/(default)/documents/';
+  const question=path+'questionnaires/written-report';
+  remote.set(question,{name:question,updateTime:'2026-12-12T12:00:00Z',fields:{
+    studentId:{stringValue:'student-a'},trainerId:{stringValue:'trainer-a'},requestMode:{stringValue:'written'},questions:{arrayValue:{values:[{stringValue:'Como foi?'}]}},answered:{booleanValue:false}
+  }});
+  await page.exposeFunction('reportFixtureFetch',(url,method,body,uid)=>{
+    expect(uid).toBe('student-a');
+    if(url.endsWith(':runQuery')){
+      const query=JSON.parse(body).structuredQuery;
+      expect(query.where.fieldFilter.value.stringValue).toBe(uid);
+      return {status:200,data:[...remote.values()].filter(row=>row.name.startsWith(path+'weeklyCheckins/')).map(document=>({document})).concat({readTime:'2026-12-12T12:00:00Z'})};
+    }
+    if(url.endsWith(':commit')){
+      const writes=JSON.parse(body).writes;
+      commits.push(writes);
+      if(commits.length>1||alreadyReceived){
+        for(const write of writes){
+          const {name,fields}=write.update;
+          const previous=remote.get(name);
+          remote.set(name,{name,fields:{...previous?.fields,...fields},updateTime:'2026-12-12T12:01:00Z'});
+        }
+      }
+      return commits.length===1?{status:503,data:{}}:{status:200,data:{writeResults:writes.map(()=>({})),commitTime:'2026-12-12T12:01:00Z'}};
+    }
+    expect(method).toBe('GET');
+    const row=remote.get(decodeURIComponent(new URL(url).pathname.slice(4)));
+    return row?{status:200,data:row}:{status:404,data:{}};
+  });
+  const html='<!doctype html><meta charset="utf-8"><section id="student-report-outbox" hidden><p></p></section>'+
+    '<div class="modal-backdrop open" id="modal-weekly-checkin"><input id="weekly-checkin-weight" value="73.4"><textarea data-weekly-question>Resposta semanal</textarea><div id="weekly-checkin-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
+    '<div class="modal-backdrop open" id="modal-answer-quest"><div id="quest-answer-form"><textarea>Resposta escrita</textarea></div><div id="questionnaire-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
+    '<script src="/report-outbox/setup.js"></script>'+modules.map(name=>`<script src="/report-outbox/${name}.js"></script>`).join('');
+  await page.route('**/report-outbox/**',route=>{
+    const file=new URL(route.request().url()).pathname.split('/').at(-1);
+    if(!file)return route.fulfill({contentType:'text/html',body:html});
+    return route.fulfill({contentType:'text/javascript',body:file==='setup.js'?setup:read('modules/'+file)});
+  });
+  await page.goto('/report-outbox/');
+  return commits;
+}
+
+test('weekly report survives a reload with six photos and sends when the same student reconnects',async({page})=>{
+  const commits=await fixture(page);
+  await page.evaluate(async()=>{seedPhotos();await submitWeeklyCheckin();});
+  await expect(page.locator('#student-report-outbox')).toContainText('1 relatório salvo');
+  expect(commits).toHaveLength(0);
+  await page.reload();
+  await page.evaluate(()=>{setReportUser('student-b');setReportOnline(true);});
+  expect(await page.evaluate(()=>TeamBullsReportOutbox.list())).toHaveLength(0);
+  expect(commits).toHaveLength(0);
+  await page.evaluate(()=>{
+    setReportUser('student-a');
+    Object.defineProperty(document,'hidden',{get:()=>true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    setReportOnline(true);
+  });
+  await expect.poll(()=>commits.length).toBe(1);
+  expect(commits[0]).toHaveLength(7);
+  const answers=commits[0].at(-1).update.fields.answers.arrayValue.values;
+  expect(answers).toEqual([{stringValue:'Resposta semanal'}]);
+  const encoded=commits[0].slice(0,6).map(write=>write.update.fields.dataUrl.stringValue.split(',')[1]);
+  expect(encoded.map(photo=>Buffer.from(photo,'base64').toString())).toEqual(['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']);
+  await expect.poll(()=>page.evaluate(()=>TeamBullsStudentReportSubmitReconciliation.state().uncertain)).toBe(1);
+  await page.evaluate(()=>{advanceReportTime();setReportOnline(true);});
+  await expect.poll(()=>commits.length).toBe(2);
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  expect(commits[1].at(-1).update.name).toBe(commits[0].at(-1).update.name);
+});
+
+test('written report with a lost acknowledgement is confirmed without a second upload',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  await page.evaluate(()=>submitQuestionnaireAnswers());
+  await expect(page.locator('#questionnaire-send-status')).toContainText('Relatório salvo no aparelho');
+  await page.reload();
+  await page.evaluate(()=>setReportOnline(true));
+  await expect.poll(()=>commits.length).toBe(1);
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  expect(commits[0]).toHaveLength(1);
+  expect(commits[0][0].update.fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta escrita'}]);
+});

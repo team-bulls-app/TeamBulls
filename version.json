@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121201,
-  "revision": "weekly-report-confirmation-1",
-  "publishedAt": "2026-12-12T13:50:41Z",
+  "build": 2026121202,
+  "revision": "student-report-outbox-1",
+  "publishedAt": "2026-12-12T14:07:16Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Corrige a confirmação de relatórios semanais e a reabertura de envios pendentes."
+  "message": "Guarda relatórios neste aparelho e retoma o envio quando a conexão permite."
 }
