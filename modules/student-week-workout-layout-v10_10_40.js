@@ -4,8 +4,9 @@
   if(window.__TEAM_BULLS_STUDENT_DAY_WEEK_WORKOUT_LAYOUT_101040_2__)return;
   window.__TEAM_BULLS_STUDENT_DAY_WEEK_WORKOUT_LAYOUT_101040_2__=true;
 
-  const VERSION='10.10.40-weeklayout4';
+  const VERSION='10.10.40-weeklayout5';
   const selectedWeeks=new Map();
+  let weekChange=null;
 
   const currentUser=()=>{try{return typeof CURRENT_USER!=='undefined'?CURRENT_USER:null;}catch(error){return null;}};
   const coreMode=()=>{try{return typeof MODE!=='undefined'?MODE:'';}catch(error){return'';}};
@@ -49,14 +50,13 @@
   }
 
   function cycleWeek(workout){
-    try{if(studentContext()&&typeof window.TeamBullsWorkoutCompletion?.currentWeek==='function')return clampWeek(window.TeamBullsWorkoutCompletion.currentWeek(workout));}catch(error){}
     try{if(validIsoDate(workout?.startDate)&&typeof v104CycleWeek==='function'&&typeof today==='function')return clampWeek(v104CycleWeek(workout.startDate,today()));}catch(error){}
+    try{if(studentContext()&&typeof window.TeamBullsWorkoutCompletion?.currentWeek==='function')return clampWeek(window.TeamBullsWorkoutCompletion.currentWeek(workout));}catch(error){}
     try{return clampWeek(LAST_SESSION_WEEK);}catch(error){return 1;}
   }
+  const manualWeek=workout=>window.TeamBullsWeekSelectionFix?.weekPreference?.(workout)??selectedWeeks.get(workoutKey(workout))??0;
   function selectedWeek(workout){
-    const key=workoutKey(workout),saved=selectedWeeks.get(key);let week=0;
-    try{if(Number(LAST_SESSION_WEEK)>=1&&Number(LAST_SESSION_WEEK)<=8)week=clampWeek(LAST_SESSION_WEEK);}catch(error){}
-    if(!week&&saved)week=clampWeek(saved);if(!week)week=cycleWeek(workout);selectedWeeks.set(key,week);
+    const week=manualWeek(workout)||cycleWeek(workout);
     try{LAST_SESSION_WEEK=week;}catch(error){}return week;
   }
   function cycleRange(workout,week){
@@ -123,7 +123,12 @@
     let host=document.getElementById('tb-student-day-week-sheet');
     if(!host){
       host=document.createElement('section');host.id='tb-student-day-week-sheet';host.setAttribute('aria-label','Plano semanal desta pasta');
-      host.addEventListener('click',event=>{const nav=event.target.closest?.('[data-week-delta]');if(nav){changeWeek(Number(nav.dataset.weekDelta)||0);return;}const row=event.target.closest?.('[data-week-exercise]');if(row){openExercise(row.dataset.weekExercise,clampWeek(row.dataset.week));return;}const compare=event.target.closest?.('[data-day-week-compare]');if(compare)toggleComparison();});
+      host.addEventListener('click',event=>{
+        const nav=event.target.closest?.('[data-week-delta]');if(nav){void changeWeek(Number(nav.dataset.weekDelta));return;}
+        if(event.target.closest?.('[data-week-auto]')){void chooseWeek(0);return;}
+        const row=event.target.closest?.('[data-week-exercise]');if(row){openExercise(row.dataset.weekExercise,clampWeek(row.dataset.week));return;}
+        if(event.target.closest?.('[data-day-week-compare]'))toggleComparison();
+      });
       legacy.insertAdjacentElement('beforebegin',host);
     }
     if(legacy.dataset.tbDayWeekCompareDefault!=='1'){legacy.dataset.tbDayWeekCompareDefault='1';legacy.hidden=true;}
@@ -135,15 +140,43 @@
 
   function render(context=activeDayContext(),week=0){
     if(!studentContext()||!context?.workout||!context?.day)return false;cleanupWrongGeneralLayout();injectStyles();const ui=ensureDaySheet();if(!ui)return false;
-    const selected=clampWeek(week||selectedWeek(context.workout));selectedWeeks.set(workoutKey(context.workout),selected);try{LAST_SESSION_WEEK=selected;}catch(error){}
+    const selected=clampWeek(week||selectedWeek(context.workout));try{LAST_SESSION_WEEK=selected;}catch(error){}
     const range=cycleRange(context.workout,selected),current=isCurrentCycleWeek(context.workout,selected),body=context.items.length?context.items.map(exercise=>rowHtml(exercise,context.workout,selected)).join(''):'<div class="prescription-empty">Nenhum exercício cadastrado nesta pasta.</div>';
     ui.host.innerHTML=`<div class="tb-week-sheet-head"><button type="button" class="tb-week-nav" data-week-delta="-1" ${selected<=1?'disabled':''} aria-label="Semana anterior">‹</button><div class="tb-week-heading"><span class="tb-week-kicker">${html(context.day.name)} · PLANO DO TREINO</span><div class="tb-week-heading-row"><strong>SEMANA ${selected} <small>/ 8</small></strong>${current?'<span class="tb-week-current-badge">ATUAL</span>':''}</div>${range?`<span class="tb-week-range">${html(range)}</span>`:''}</div><button type="button" class="tb-week-nav" data-week-delta="1" ${selected>=8?'disabled':''} aria-label="Próxima semana">›</button></div><div class="tb-week-columns" aria-hidden="true"><span>EXERCÍCIO</span><span>PRESCRIÇÃO</span><span></span></div>${body}<button type="button" class="tb-day-week-compare" data-day-week-compare aria-expanded="${String(!ui.legacy.hidden)}">${ui.legacy.hidden?'▦ COMPARAR AS 8 SEMANAS':'▦ OCULTAR COMPARAÇÃO DAS 8 SEMANAS'}</button>`;
+    if(manualWeek(context.workout)&&validIsoDate(context.workout.startDate)){
+      const automatic=document.createElement('button');automatic.className='btn-ghost';automatic.type='button';
+      automatic.dataset.weekAuto='1';automatic.textContent='Usar semana pela data';
+      ui.host.querySelector('.tb-week-sheet-head')?.after(automatic);
+    }
     syncComparisonButton(ui.host,ui.legacy);return true;
   }
-  function setWeek(context,week,{refreshComparison=true}={}){if(!context?.workout)return 1;const next=clampWeek(week);selectedWeeks.set(workoutKey(context.workout),next);try{LAST_SESSION_WEEK=next;}catch(error){}render(context,next);if(refreshComparison&&!document.getElementById('student-day-weekly-board')?.hidden)refreshLegacy(context);return next;}
-  function changeWeek(delta){const context=activeDayContext();if(!context)return false;const current=selectedWeek(context.workout),next=clampWeek(current+(Number(delta)||0));if(next===current)return false;setWeek(context,next);return true;}
+  async function chooseWeek(week){
+    const context=activeDayContext(),owner=currentUser()?.uid;
+    if(!context||!studentContext()||weekChange)return false;
+    const guide=window.TeamBullsWorkoutCompletion?.updateGuidedWeekForWorkout?.(context.workout,week);
+    if(guide){
+      weekChange=guide;
+      try{if(!await guide)return false;}catch{return false;}finally{weekChange=null;}
+    }else if(window.TeamBullsWeekSelectionFix){
+      window.TeamBullsWeekSelectionFix.setWorkoutWeek(context.workout,week);
+    }else{
+      const key=workoutKey(context.workout);
+      if(week)selectedWeeks.set(key,week);else selectedWeeks.delete(key);
+    }
+    const current=activeDayContext();
+    if(currentUser()?.uid!==owner||current?.workout.id!==context.workout.id||current?.day.id!==context.day.id)return false;
+    render(current);
+    if(!document.getElementById('student-day-weekly-board')?.hidden)refreshLegacy(current);
+    return true;
+  }
+  function changeWeek(delta){
+    const context=activeDayContext();if(!context)return false;
+    const current=selectedWeek(context.workout),next=clampWeek(current+(Number(delta)||0));
+    return next!==current&&chooseWeek(next);
+  }
   function openExercise(exerciseId,week){
-    const context=activeDayContext();if(!context||!exerciseId||!context.items.some(item=>String(item?.id||'')===String(exerciseId)))return false;const selected=setWeek(context,week,{refreshComparison:false});
+    const context=activeDayContext();if(!context||!exerciseId||!context.items.some(item=>String(item?.id||'')===String(exerciseId)))return false;
+    const selected=clampWeek(week);try{LAST_SESSION_WEEK=selected;}catch(error){}
     try{if(typeof openStudentWeekExercise==='function'){openStudentWeekExercise(exerciseId,selected);return true;}}catch(error){}
     try{if(typeof window.openExercise==='function'){window.openExercise(exerciseId);return true;}}catch(error){}return false;
   }

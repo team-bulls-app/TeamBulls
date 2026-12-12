@@ -6,10 +6,10 @@ import {source} from './session-variant-protocol-check.mjs';
 const read=file=>fs.readFileSync(file,'utf8');
 
 // Use the delivered authenticated preflight transport with synthetic responses.
-const reportCalls=[];
+const reportCalls=[],reportTimeouts=[];
 const reportUser={uid:'student',getIdToken:async()=> 'synthetic-id-token'};
 const report=vm.createContext({
-  window:{addEventListener(){}},console,setTimeout:()=>0,clearTimeout(){},AbortController,
+  window:{addEventListener(){}},console,setTimeout:(_,ms)=>reportTimeouts.push(ms),clearTimeout(){},AbortController,
   CURRENT_USER:{uid:'student',role:'student'},MODE:'cloud',db:{},
   auth:{currentUser:reportUser},CFG:{firebase:{projectId:'example'},appCheckSiteKey:'configured'},
   firebase:{appCheck:()=>({getToken:async()=>({token:'synthetic-app-check'})})},
@@ -25,7 +25,7 @@ const report=vm.createContext({
 const reportModule=read('modules/student-report-submit-reconciliation-v10_10_57.js').replace(
   "  install();[120,500,1400].forEach(delay=>setTimeout(install,delay));",
   `  window.testWeeklyReceipt=async id=>readWeeklyReceipt(id,reportScope(),await authHeaders());
-  window.testReportCommit=()=>restCommit([{}],'teste',reportScope());`
+  window.testReportCommit=(writes=[{}])=>restCommit(writes,'teste',reportScope());`
 );
 vm.runInContext(reportModule,report);
 const readPeriod=report.window.TeamBullsStudentReportSubmitReconciliation.readWeeklyPeriod;
@@ -67,6 +67,11 @@ report.fetch=async()=>({ok:true,json:async()=>({})});
 await assert.rejects(report.window.testReportCommit(),error=>error.definite===false,'An incomplete success response must be reconciled');
 report.fetch=async()=>({ok:true,json:async()=>({writeResults:[{}],commitTime:'2026-11-01T10:30:00Z'})});
 await report.window.testReportCommit();
+assert.equal(reportTimeouts.at(-1),35000,'written reports keep the original deadline');
+await report.window.testReportCommit([{data:'x'.repeat(3600000)}]);
+assert(reportTimeouts.at(-1)>=150000,'a large photo report must have time to upload on a slow link');
+await report.window.testReportCommit([{data:'x'.repeat(6600000)}]);
+assert.equal(reportTimeouts.at(-1),180000,'even the largest report has a bounded upload');
 
 // Never reuse a load from another variation or overwrite a value typed in the current set.
 {
@@ -88,15 +93,20 @@ const exercises=['first','second','third'].map(id=>({id,sessions:[]}));
 const priorExercise={id:'prev',sessions:[{date:'2026-11-14',week:1,sets:[{weight:10,reps:8}]}]};
 const otherExercise={id:'later-exercise',sessions:[]};
 const workout={id:'w',isActive:true,startDate:'2026-11-01',exercises};
-let activeScreen='screen-home',date='2026-11-15',confirmAction;
+let activeScreen='screen-home',date='2026-11-15',confirmAction,sessionOpen=false,editorCount=0,weekPreference=0;
 const actions=new Set();
 const stored=new Map(),remote=new Map(),messages=[],opened=[];
+const sessionWeekInput={value:''};
+const sessionModal={classList:{contains:name=>name==='open'&&sessionOpen}};
+const pendingSeries=[];
 const progress=vm.createContext({
   console,CURRENT_USER:{uid:'student',role:'student',status:'active'},MODE:'cloud',ACCESS_MODE:'cloud',
   auth:{currentUser:{uid:'student'}},navigator:{onLine:true},AUTH_STATE_REVISION:1,
-  CUR_WORKOUT:'w',CUR_DAY:'Dia A',CUR_EX:null,LAST_SESSION_WEEK:1,
+  CUR_WORKOUT:'w',CUR_DAY:'Dia A',CUR_EX:null,LAST_SESSION_WEEK:1,SESSION_WID:'',SESSION_EID:'',SESSION_CREATE_ID:'',
   openCalDay:null,getCalendarMonthData:null,openExerciseFromCalendar:null,openCalendar:null,
-  window:{addEventListener(){}},document:{createElement:()=>({}),head:{appendChild(){}},addEventListener(){},getElementById(){return null;},querySelector(){return null;}},
+  window:{addEventListener(){},TeamBullsWeekSelectionFix:{weekPreference:()=>weekPreference,setWorkoutWeek:(_workout,week)=>{weekPreference=week;}},
+    TeamBullsSessionPerformance:{sessions:()=>pendingSeries}},
+  document:{createElement:()=>({}),head:{appendChild(){}},addEventListener(){},getElementById(id){return id==='modal-session'?sessionModal:id==='input-session-week'?sessionWeekInput:null;},querySelector(){return null;}},
   localStorage:{getItem:id=>stored.get(id),setItem:(id,value)=>stored.set(id,value),removeItem:id=>stored.delete(id)},
   Date,today:()=>date,v104CycleWeek:()=>1,normalizedName:value=>String(value).toLowerCase(),
   activeScreenId:()=>activeScreen,getWorkouts:()=>[workout],activeWorkoutId:()=>workout.id,
@@ -106,7 +116,11 @@ const progress=vm.createContext({
   beginAction:name=>{if(actions.has(name))return false;actions.add(name);return true;},endAction:name=>actions.delete(name),
   showConfirm:(_title,message,confirmed)=>{messages.push(message);confirmAction=confirmed;},
   EXERCISE_OPTIONS:{groups:[]},cachedExerciseCatalog:()=>null,findExerciseGroup:()=>null,
-  openLogSessionModal:()=>opened.push([progress.CUR_WORKOUT,progress.CUR_EX]),
+  openLogSessionModal:()=>{
+    opened.push([progress.CUR_WORKOUT,progress.CUR_EX]);
+    progress.SESSION_WID=progress.CUR_WORKOUT;progress.SESSION_EID=progress.CUR_EX;progress.SESSION_CREATE_ID='editor-'+ ++editorCount;
+    sessionWeekInput.value=String(progress.window.TeamBullsWorkoutCompletion.sessionWeekOverride());sessionOpen=true;
+  },
   openWorkout:()=>{throw new Error('Unexpected navigation to the workout tab');},
   cloudGet:async query=>{
     assert(query.filters.some(([field,value])=>field==='studentUid'&&value==='student'),'Access requires an owner-scoped query');
@@ -158,6 +172,36 @@ progress.CURRENT_USER={uid:'student',role:'student',status:'active'};
 activeScreen='screen-home';
 assert(await api.startGuidedFromHome());
 assert.equal(guide().status,'active');
+
+assert.equal(await api.registerGuided(),true);
+assert.equal(sessionWeekInput.value,'1','A abertura usa a semana do treino, antes do modal aparecer');
+sessionWeekInput.value='3';
+const weekChange=api.setSessionWeek(3);
+assert.equal(await api.awaitSessionWeek(),true,'Salvar aguarda a escolha de semana do treino guiado');
+assert.equal(await weekChange,true);
+assert.equal(guide().week,3);
+assert.equal(api.currentWeek(workout),3,'O dia e o treino guiado compartilham a semana manual');
+assert.equal(guide().exerciseId,'third','Trocar de semana mantém o exercício atual');
+sessionOpen=false;
+assert.equal(api.sessionWeekOverride(),0);
+assert.equal(api.awaitSessionWeek(),null);
+pendingSeries.push({id:'different-week',workoutId:'w',exerciseId:'third',week:1,date,sets:[{weight:10,reps:8}]});
+assert.equal(api.finishExercise(),false,'Uma série de outra semana não dá avanço no treino atual');
+sessionOpen=false;
+pendingSeries.push({id:'local-guided-series',workoutId:'w',exerciseId:'third',week:3,date:'2026-11-10',
+  sets:[{weight:10,reps:8}],createdAt:{seconds:Math.ceil(Date.now()/1000)}});
+assert.equal(await api.finishExercise(),true,'Uma série gravada localmente avança sem esperar a nuvem ou o histórico redesenhar');
+assert.equal(guide().exerciseId,'first');
+assert.equal(await api.updateGuidedWeekForWorkout(workout,0),true);
+assert.equal(guide().week,1,'O modo automático volta à semana calculada pela data');
+assert.equal(guide().exerciseId,'third','O exercício da semana anterior é retomado');
+assert.equal(guide().done.length,0,'O progresso de outra semana não é reatribuído');
+assert.equal(await api.updateGuidedWeekForWorkout(workout,3),true);
+assert.equal(guide().done[0],'third','A semana escolhida preserva o seu próprio progresso');
+assert.equal(guide().exerciseId,'first');
+assert.equal(await api.updateGuidedWeekForWorkout(workout,0),true);
+pendingSeries.length=0;
+
 for(const id of ['third','second','first']){
   if(id==='second'){
     assert.equal(guide().exerciseId,'first','Aparelho ocupado volta logo depois do próximo exercício');

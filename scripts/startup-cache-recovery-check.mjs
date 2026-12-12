@@ -23,6 +23,9 @@ assert(update.includes(`const CURRENT_BUILD=${BUILD};`),'Atualizador divergiu do
 assert(sw.includes(`const BUILD_REVISION=${BUILD};`),'Service Worker divergiu do build publicado.');
 assert(bridge.includes(`const BUILD_REVISION=${BUILD};`),'Service Worker legado divergiu do build publicado.');
 assert(sw===bridge,'sw.js e sw_47.js divergiram durante a estabilização.');
+assert(sw.includes('const NETWORK_TIMEOUT_MS=4500;'),'O prazo da navegação e dos recursos comuns mudou.');
+assert(sw.includes('const FIREBASE_SDK_NETWORK_TIMEOUT_MS=8500;'),'O SDK sem cache precisa de prazo para redes mais lentas.');
+assert(sw.includes("fetchWithTimeout(request.url,FIREBASE_SDK_NETWORK_TIMEOUT_MS,{mode:'cors',credentials:'omit'})"),'O prazo adicional deve ser aplicado somente ao SDK público do Firebase.');
 assert(update.includes('const CHECK_INTERVAL_MS=2*60*1000;'),'Atualizador voltou a esperar vinte minutos entre verificações em primeiro plano.');
 assert(update.includes("const STUDENT_DIET_COMPACT_MODULE='./modules/student-diet-compact-live-v10_10_23.js?v=10.10.23-dietcompact3';"),'Atualizador não aquece a revisão compacta da dieta do aluno.');
 assert(sw.includes("./modules/student-diet-compact-live-v10_10_23.js?v=10.10.23-dietcompact3"),'Shell offline não inclui a revisão compacta da dieta do aluno.');

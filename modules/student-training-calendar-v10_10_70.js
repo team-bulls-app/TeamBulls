@@ -9,7 +9,9 @@
   const cycleLoadedAt=new Map();
   const monthCache=new Map();
   let calendarReturn='home',calendarLoadSeq=0,trainerCalendarExerciseReturn=null;
+  let guidedEditor=null,guideWeekFlight=null;
   const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
+  const validWeek=value=>Number.isInteger(Number(value))&&Number(value)>=1&&Number(value)<=8?Number(value):0;
   const currentUser=()=>{try{return CURRENT_USER||null;}catch(error){return null;}};
   const mode=()=>{try{return String(MODE||'');}catch(error){return'';}};
   const localOwner=()=>{try{return String(INACTIVE_UID||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER||'local-guest');}catch(error){return'local-guest';}};
@@ -140,7 +142,11 @@
   function completionFor(workout,week,day,uid=ownerUid()){
     if(!uid)return null;const data=readLocal(uid);return data.completions[completionId(uid,workout,week,day)]||null;
   }
-  function currentWeek(workout,uid=ownerUid()){
+  function workoutWeekPreference(workout){
+    return validWeek(window.TeamBullsWeekSelectionFix?.weekPreference?.(workout));
+  }
+  function automaticWeek(workout,uid=ownerUid()){
+    if(validDate(workout?.startDate))return legacyInitialWeek(workout);
     if(!workout)return 1;const state=stateFor(workout,uid),initial=Math.max(1,Math.min(8,Number(state?.initialWeek)||legacyInitialWeek(workout))),days=workoutDays(workout);
     if(!days.length)return initial;
     const data=readLocal(uid);
@@ -148,6 +154,9 @@
       if(days.some(day=>!data.completions[completionId(uid,workout,week,day)]))return week;
     }
     return 8;
+  }
+  function currentWeek(workout,uid=ownerUid()){
+    return workoutWeekPreference(workout)||automaticWeek(workout,uid);
   }
   function isWeekComplete(workout,week,uid=ownerUid()){
     const days=workoutDays(workout);return days.length>0&&days.every(day=>!!completionFor(workout,week,day,uid));
@@ -262,7 +271,8 @@
   function setCompletionPanel(workout,day,uid){
     const host=document.getElementById('student-workout-completion');if(!host||!workout||!day)return;
     renderStudentScheduleNotice(workout,day,uid);
-    const state=stateFor(workout,uid),week=currentWeek(workout,uid),record=completionFor(workout,week,day,uid),days=workoutDays(workout),done=days.filter(item=>completionFor(workout,week,item,uid)).length;
+    const guide=readGuide(uid),week=sameDay(guide,workout,day)?guide.week:currentWeek(workout,uid);
+    const state=stateFor(workout,uid),record=completionFor(workout,week,day,uid),days=workoutDays(workout),done=days.filter(item=>completionFor(workout,week,item,uid)).length;
     const canWrite=studentCanComplete(uid),allDone=isWeekComplete(workout,week,uid),cycleDone=week===8&&allDone;
     const pending=Object.values(readLocal(uid).completions).filter(item=>item.workoutId===String(workout.id)&&item.startDate===cycleStartDate(workout)&&item.pendingSync);
     const needsRetry=!!(pending.length||state?.pendingSync);
@@ -271,7 +281,6 @@
       :record?(mode()==='cloud'?'Dia concluído nesta semana · sincronizado':'Dia concluído nesta semana')
       :state?.syncError?'Não foi possível carregar ou sincronizar o progresso.':state?.pendingSync?'Progresso salvo neste aparelho · aguardando sincronização':'';
     const pendingNote=pending.length&&!record?.pendingSync?`<div class="workout-completion-status pending">${pending.length} confirmação(ões) aguardando sincronização</div>`:'';
-    const guide=readGuide(uid);
     const start=guide
       ?(sameDay(guide,workout,day)?guidedPanel(guide):`<p class="student-guided-context">Você já tem um treino iniciado.</p>${guideButton('Abrir treino iniciado','showFullDay()')}`)
       :canWrite&&exercisesForDay(workout,day.name).length?guideButton('Iniciar treino','startGuidedWorkout()',true):'';
@@ -417,7 +426,8 @@
     if(validDate(workout.startDate)&&date<workout.startDate)return {status:'future'};
     const days=workoutDays(workout),week=currentWeek(workout,uid),cycleStart=cycleStartDate(workout),data=readLocal(uid);
     const completions=Object.values(data.completions).filter(item=>item.workoutId===String(workout.id)&&item.startDate===cycleStart&&item.completedDate<=date);
-    const completedToday=completions.find(item=>item.completedDate===date);
+    const manual=!!workoutWeekPreference(workout);
+    const completedToday=completions.find(item=>item.completedDate===date&&(!manual||Number(item.week)===week));
     if(completedToday)return {status:'today-complete',workout,week,day:days.find(day=>String(day.id)===String(completedToday.dayId))};
     const ordered=days.map(day=>{
       const exercises=exercisesForDay(workout,day.name);
@@ -440,7 +450,7 @@
     const weekday=(new Date(date+'T12:00:00').getDay()+6)%7;
     const weekdays=workout.trainingRecommendations?.weekdays;
     const rest=Array.isArray(weekdays)&&weekdays.length&&!weekdays.includes(weekday);
-    return next?{status:rest?'rest':'ready',workout,week,day:next.day}:{status:ordered.some(item=>item.exercises.length)?'cycle-complete':'empty',week};
+    return next?{status:rest?'rest':'ready',workout,week,day:next.day}:{status:ordered.some(item=>item.exercises.length)?(week===8?'cycle-complete':'week-complete'):'empty',week};
   }
   function matchesScheduledDay(plan,workout,day){
     return !!plan.workout&&!!plan.day&&String(plan.workout.id)===String(workout.id)&&String(plan.day.id)===String(day.id);
@@ -474,9 +484,10 @@
     if(validDate(workout.startDate)&&today()<workout.startDate){showToast('Este protocolo ainda não começou.',true);return false;}
     const exercises=exercisesForDay(workout,day.name),first=exercises[0];
     if(!first){showToast('Este dia ainda não tem exercícios prescritos.',true);return false;}
-    const date=today(),priorSessions=repeat?exercises.flatMap(exercise=>(exercise.sessions||[])
+    const date=today(),startedAt=Date.now(),priorSessions=repeat?exercises.flatMap(exercise=>(exercise.sessions||[])
       .filter(session=>session.date===date&&Number(session.week)===week&&session.id).map(session=>String(session.id))):[];
-    return saveGuide(uid,null,{id:idFor('guide',uid,Date.now()),uid,workoutId:workout.id,dayId:String(day.id),cycle:cycleKey(workout),week,date,done:[],deferred:[],exerciseId:String(first.id),status:'active',repeat,priorSessions},completionId(uid,workout,week,day));
+    const weekMode=workoutWeekPreference(workout)?'manual':'automatic';
+    return saveGuide(uid,null,{id:idFor('guide',uid,startedAt),uid,workoutId:workout.id,dayId:String(day.id),cycle:cycleKey(workout),week,weekMode,date,startedAt,done:[],deferred:[],exerciseId:String(first.id),status:'active',repeat,priorSessions},completionId(uid,workout,week,day));
   }
   async function startGuidedFromHome(allowRest=false){
     const uid=ownerUid();
@@ -557,32 +568,163 @@
     if(guide.status==='active'){refreshBattleScreens();return true;}
     return saveGuide(guide.uid,guide,{...guide,status:'active'});
   }
+  function guideWeekMode(guide,workout){
+    return guide.weekMode||(workoutWeekPreference(workout)?'manual':'automatic');
+  }
+  function weekProgress(guide){
+    const {done,deferred,exerciseId,order,occupied,waitingIds}=guide;
+    return {done,deferred,exerciseId,order,occupied,waitingIds};
+  }
+  function createdAtMillis(session){
+    const stamp=session?.createdAt;
+    if(typeof stamp?.toMillis==='function')return stamp.toMillis();
+    if(stamp instanceof Date)return stamp.getTime();
+    return Number(stamp?.seconds)*1000+(Number(stamp?.nanoseconds)||0)/1e6;
+  }
+  function exerciseSessions(context){
+    const pending=window.TeamBullsSessionPerformance?.sessions?.(context.uid)||[];
+    return [...(context.exercise?.sessions||[]),...pending.filter(session=>String(session.workoutId)===String(context.workout.id)&&String(session.exerciseId)===String(context.exercise?.id))];
+  }
+  async function persistGuideWeek(context,week,automatic,focusedExerciseId){
+    const {guide,workout,day,exercises}=context;
+    if(!canUseGuide(guide)||!validWeek(week))return false;
+    const weekMode=automatic?'automatic':'manual',sameWeek=Number(guide.week)===week;
+    if(sameWeek&&guideWeekMode(guide,workout)===weekMode)return true;
+    const savedWeeks={...guide.savedWeeks,[guide.week]:weekProgress(guide)};
+    const saved=sameWeek?weekProgress(guide):savedWeeks[week];
+    const requested=focusedExerciseId??saved?.exerciseId??String(context.exercise?.id||'');
+    const nextExercise=requested&&!saved?.done.includes(requested)?requested:saved?.exerciseId||'';
+    const progress=saved||{done:[],deferred:guide.deferred,order:guide.order,occupied:guide.occupied,waitingIds:guide.waitingIds};
+    const repeat=!!completionFor(workout,week,day,guide.uid);
+    const priorSessions=new Set(guide.priorSessions||[]);
+    if(repeat&&!sameWeek)for(const item of exercises)for(const session of item.sessions||[]){
+      if(session.id&&Number(session.week)===week&&!(createdAtMillis(session)>=guide.startedAt))priorSessions.add(String(session.id));
+    }
+    const next={...guide,...progress,exerciseId:nextExercise,week,weekMode,savedWeeks,repeat,priorSessions:[...priorSessions]};
+    if(!await saveGuide(guide.uid,guide,next,completionId(guide.uid,workout,week,day)))return false;
+    window.TeamBullsWeekSelectionFix?.setWorkoutWeek?.(workout,automatic?0:week);
+    return true;
+  }
+  function switchGuideWeek(context,week,automatic,focusedExerciseId){
+    const {guide}=context,previous=guideWeekFlight?.id===guide.id?guideWeekFlight.promise:null;
+    const flight={id:guide.id,promise:null};
+    const run=()=>{
+      const latest=guideContext();
+      if(latest?.guide.id!==guide.id||latest.uid!==guide.uid)return false;
+      return persistGuideWeek(latest,week,automatic,focusedExerciseId);
+    };
+    flight.promise=Promise.resolve(previous).then(run).catch(error=>{
+      console.warn('Falha ao trocar a semana do treino',error);
+      return false;
+    }).finally(()=>{if(guideWeekFlight===flight)guideWeekFlight=null;});
+    guideWeekFlight=flight;
+    return flight.promise;
+  }
+  function afterGuideWeekChange(action){
+    const flight=guideWeekFlight,guide=readGuide();
+    if(!flight||flight.id!==guide?.id)return null;
+    const screen=activeScreenId(),navigation=typeof NAVIGATION_SEQ==='number'?NAVIGATION_SEQ:null;
+    return flight.promise.then(ok=>ok&&ownerUid()===guide.uid&&readGuide()?.id===guide.id&&screen===activeScreenId()&&
+      (navigation===null||navigation===NAVIGATION_SEQ)?action():false);
+  }
+  function updateGuidedWeekForWorkout(workout,week){
+    const context=guideContext();
+    if(!context||cycleKey(workout)!==context.guide.cycle)return null;
+    return switchGuideWeek(context,week===0?automaticWeek(workout,context.uid):validWeek(week),week===0);
+  }
+  async function selectGuidedWeek(select){
+    const context=guideContext();
+    if(!context||select.disabled)return false;
+    const automatic=select.value==='auto',week=automatic?automaticWeek(context.workout,context.uid):validWeek(select.value);
+    select.disabled=true;
+    try{return await switchGuideWeek(context,week,automatic);}
+    finally{
+      if(select.isConnected){
+        const guide=readGuide();
+        if(guide?.id===context.guide.id)select.value=guideWeekMode(guide,context.workout)==='automatic'?'auto':String(guide.week);
+        select.disabled=false;
+      }
+    }
+  }
+  function editorForOpenSession(){
+    const editor=guidedEditor;
+    if(!editor||ownerUid()!==editor.uid||(editor.authRevision!==null&&AUTH_STATE_REVISION!==editor.authRevision))return null;
+    if(editor.opening)return editor;
+    const modal=document.getElementById('modal-session');
+    return modal?.classList.contains('open')&&String(SESSION_WID)===editor.workoutId&&String(SESSION_EID)===editor.exerciseId&&
+      (typeof SESSION_CREATE_ID==='undefined'||SESSION_CREATE_ID===editor.createId)?editor:null;
+  }
+  function currentEditorContext(editor){
+    const context=guideContext();
+    return context?.guide.id===editor.guideId&&context.exercises.some(item=>String(item.id)===editor.exerciseId)?context:null;
+  }
+  function sessionWeekOverride(){
+    const editor=editorForOpenSession();
+    return editor?validWeek(currentEditorContext(editor)?.guide.week):0;
+  }
+  function setSessionWeek(week,{automatic=false}={}){
+    const editor=editorForOpenSession();
+    if(!editor)return null;
+    const task=Promise.resolve(editor.pending).then(()=>{
+      if(editorForOpenSession()!==editor)return false;
+      const context=currentEditorContext(editor);
+      return context?switchGuideWeek(context,validWeek(week),automatic,editor.exerciseId):false;
+    }).catch(()=>false);
+    editor.pending=task;
+    return task;
+  }
+  function awaitSessionWeek(){
+    const editor=editorForOpenSession();
+    if(!editor)return null;
+    const pending=editor.pending;
+    return Promise.resolve(pending).then(()=>{
+      if(editorForOpenSession()!==editor)return false;
+      if(editor.pending!==pending)return awaitSessionWeek();
+      const week=validWeek(document.getElementById('input-session-week')?.value);
+      return !!week&&week===sessionWeekOverride();
+    });
+  }
   function registerGuided(){
+    const pending=afterGuideWeekChange(registerGuided);if(pending)return pending;
     const context=guideContext(),guide=context?.guide,exercise=context?.exercise;
     if(!exercise||guide.status!=='active'||!canUseGuide(guide))return false;
     const previous=[CUR_WORKOUT,CUR_DAY,CUR_EX,LAST_SESSION_WEEK];
+    const editor={uid:guide.uid,guideId:guide.id,workoutId:String(guide.workoutId),exerciseId:String(exercise.id),
+      authRevision:typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null,opening:true,pending:null};
+    guidedEditor=editor;
+    let opened=false;
     try{
       CUR_WORKOUT=context.workout.id;CUR_DAY=context.day.name;CUR_EX=exercise.id;LAST_SESSION_WEEK=guide.week;
       const {variant}=guidedVariant(exercise,guide);
-      const opened=openLogSessionModal({itemId:variant?.id||'',name:variant?.name||exercise.name});
-      if(opened===false)return false;
+      if(openLogSessionModal({itemId:variant?.id||'',name:variant?.name||exercise.name})===false)return false;
       const select=document.getElementById('input-session-week');
       if(select&&Number(select.value)!==guide.week){
         select.value=String(guide.week);SESSION_EDITOR_WEEK=guide.week;LAST_SESSION_WEEK=guide.week;
         populateSessionEditorForWeek(guide.week);
       }
+      editor.createId=typeof SESSION_CREATE_ID==='undefined'?null:SESSION_CREATE_ID;
+      opened=true;
       return true;
-    }finally{[CUR_WORKOUT,CUR_DAY,CUR_EX,LAST_SESSION_WEEK]=previous;}
+    }finally{
+      editor.opening=false;
+      if(!opened&&guidedEditor===editor)guidedEditor=null;
+      [CUR_WORKOUT,CUR_DAY,CUR_EX,LAST_SESSION_WEEK]=previous;
+    }
   }
   function finishExercise(){
+    const pending=afterGuideWeekChange(finishExercise);if(pending)return pending;
     const context=guideContext(),guide=context?.guide,exercise=context?.exercise;
     if(!exercise||guide.status!=='active'||!canUseGuide(guide))return false;
-    const date=today(),logged=(exercise.sessions||[]).some(session=>validDate(session.date)&&session.date>=guide.date&&session.date<=date&&Number(session.week)===guide.week&&session.sets?.length&&!guide.priorSessions?.includes(String(session.id)));
+    const date=today(),prior=new Set(guide.priorSessions||[]);
+    const logged=exerciseSessions(context).some(session=>validDate(session.date)&&session.date<=date&&
+      Number(session.week)===Number(guide.week)&&session.sets?.length&&!prior.has(String(session.id))&&
+      (session.date>=guide.date||createdAtMillis(session)>=guide.startedAt));
     if(!logged){showToast('Registre as séries realizadas antes de seguir para o próximo exercício.',true);registerGuided();return false;}
     const order=context.queue.slice(1).map(item=>String(item.id));
     return saveGuide(guide.uid,guide,{...guide,done:[...guide.done,String(exercise.id)],exerciseId:order[0]||'',order,occupied:[]});
   }
   function postponeExercise(occupied=true){
+    const pending=afterGuideWeekChange(()=>postponeExercise(occupied));if(pending)return pending;
     const context=guideContext(),guide=context?.guide;
     if(guide?.status!=='active'||!canUseGuide(guide)||context.queue.length<2)return false;
     const [exercise,...others]=context.queue;
@@ -651,6 +793,7 @@
     return true;
   }
   async function finishGuided(confirmPartial=false,expected=null){
+    const pending=afterGuideWeekChange(()=>finishGuided(confirmPartial,expected));if(pending)return pending;
     const context=guideContext(),guide=context?.guide;
     if(!canUseGuide(guide))return false;
     if(expected&&(guide.id!==expected.id||guide.revision!==expected.revision))return false;
@@ -731,10 +874,15 @@
     const context=guideContext(guide);
     if(!canUseGuide(guide))return '';
     if(!context)return `<p>O dia iniciado não está disponível neste protocolo.</p>${guideButton('Cancelar treino iniciado','cancelGuided()')}`;
-    const {day,exercise,exercises,remaining}=context;
+    const {workout,day,exercise,exercises,remaining}=context;
     const done=exercises.length-remaining.length,finished=!remaining.length;
     const progress=`${done} de ${exercises.length} exercícios concluídos`;
     const paused=guide.status==='paused';
+    const weekMode=guideWeekMode(guide,workout);
+    const automatic=automaticWeek(workout,guide.uid);
+    const weekLabel=weekMode==='automatic'&&guide.week===automatic?`Pela data (semana ${automatic})`:`Pela data (hoje: semana ${automatic})`;
+    const weekOptions=Array.from({length:8},(_,index)=>index+1).map(week=>
+      `<option value="${week}"${weekMode==='manual'&&guide.week===week?' selected':''}>Semana ${week}</option>`).join('');
     let step='';
     if(paused)step=guideButton('Retomar treino','resumeGuided()',true);
     else if(finished)step=guideButton('Concluir treino','finishGuided()',true);
@@ -755,12 +903,15 @@
         ${remaining.length>1?`<details class="student-guided-options"><summary>Pular exercício</summary><div class="student-guided-actions">${guideButton('Aparelho ocupado','postponeExercise(true)')}${guideButton('Desconforto ou outro problema','postponeExercise(false)')}</div></details>`:''}</div>`;
     }
     return `<div class="student-guided-card"><div class="student-guided-heading"><div><p class="student-guided-state">${paused?'Treino pausado':'Treino em andamento'}</p><strong>${escapeHtml(day.name)}</strong></div><span>Semana ${guide.week}</span></div>
+      ${finished?'':`<label class="student-guided-week"><span>Semana do treino</span><select class="form-input" onchange="TeamBullsWorkoutCompletion.selectGuidedWeek(this)"><option value="auto"${weekMode==='automatic'?' selected':''}>${weekLabel}</option>${weekOptions}</select></label>`}
       <div class="student-guided-progress"><p role="status">${progress}</p><progress aria-label="${progress}" max="${exercises.length||1}" value="${done}"></progress></div>
       ${step}<details class="student-guided-options"><summary>Opções do treino</summary><div class="student-guided-actions">${exercise?guideButton('Ver histórico','showGuidedHistory()'):''}${guideButton('Ver treino todo','showFullDay()')}${!paused&&!finished?guideButton('Pausar treino','pauseGuided()'):''}${!finished?guideButton('Encerrar treino','finishGuided()'):''}${guideButton('Cancelar início','cancelGuided()')}</div></details></div>`;
   }
   const style=document.createElement('style');style.textContent=`
     .student-guided-card{border:1px solid var(--border-l);border-left:3px solid var(--accent);background:var(--surface);padding:12px;margin:12px 0}
     .student-guided-step .student-guided-prescription{display:grid;gap:7px;min-width:0}
+    .student-guided-week{display:grid;gap:4px;max-width:280px;margin:8px 0;font:600 calc(.815rem * var(--font-scale,1))/1.25 'Barlow',system-ui,sans-serif;color:var(--text-dim)}
+    .student-guided-week select{width:100%;min-height:44px}
     .student-guided-step .student-guided-metrics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:0}
     .student-guided-metrics>div{display:grid;gap:3px;align-content:center;min-width:0;min-height:72px;padding:10px 12px;border-radius:7px;background:#942332;color:#fff}
     .student-guided-metrics dt{font:700 calc(.85rem * var(--font-scale,1))/1.2 'Barlow',system-ui,sans-serif}
@@ -976,6 +1127,7 @@
       empty:'Nenhum dia de treino disponível.',
       future:'Seu protocolo de treino ainda não começou.',
       'today-complete':'Treino de hoje concluído.',
+      'week-complete':'Treinos desta semana concluídos.',
       'cycle-complete':'Ciclo do protocolo concluído.'
     };
     const details=available?`<strong>${escapeHtml(plan.day.name)}</strong><span>Semana ${plan.week}${plan.status==='rest'?' · Descanso recomendado':''}</span>`:messages[plan?.status];
@@ -1078,7 +1230,8 @@
     retry:async id=>{const owner=ownerUid(),data=readLocal(owner);if(!owner||!(data.states[id]||data.completions[id]))return false;return syncPending(owner);},
     currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,dietForDate,
     startGuidedWorkout,startGuidedFromHome,resumeGuided,pauseGuided,cancelGuided,finishGuided,
-    guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState
+    guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState,
+    updateGuidedWeekForWorkout,selectGuidedWeek,sessionWeekOverride,setSessionWeek,awaitSessionWeek
   });
   if(document.getElementById('screen-day')?.classList.contains('active'))renderStudentDay();
   if(document.getElementById('screen-home')?.classList.contains('active'))refreshHomeSummary();

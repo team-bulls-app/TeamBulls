@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__)return;
   window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__=true;
 
-  const VERSION='10.10.63-sessionperf9';
+  const VERSION='10.10.63-sessionperf10';
   const QUEUE_PREFIX='team_bulls_pending_sessions_v1_';
   const SYNC_DIAGNOSTIC_PREFIX='team_bulls_session_sync_diag_v1_';
   const SESSION_SNAPSHOT_VERSION=3;
@@ -549,6 +549,8 @@
     const base=saveSession;
     const fastSave=async function(){
       if(!registeredStudent())return base.apply(this,arguments);
+      const guideWeek=typeof ensureGuidedSessionWeekBeforeSave==='function'?ensureGuidedSessionWeekBeforeSave():null;
+      if(guideWeek&&!(await guideWeek))return false;
       const wid=SESSION_WID||CUR_WORKOUT,eid=SESSION_EID||CUR_EX;
       if(!wid||!eid){alert('Erro: exercício não identificado. Feche e tente novamente.');return;}
       const date=document.getElementById('input-session-date')?.value;

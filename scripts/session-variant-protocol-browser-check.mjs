@@ -518,6 +518,10 @@ try{
  await command('Page.reload');
  for(let i=0;i<120;i++){try{if(await evaluate(`performance.timeOrigin!==${previousOrigin}&&!!window.TeamBullsWorkoutCompletion`))break;}catch{}await sleep(30);}
  await evaluate(`openBattleFixture()`);
+ for(let i=0;i<100;i++){
+   if(await evaluate(`/Treino pausado/.test(document.getElementById('home-daily-summary').textContent)`))break;
+   await sleep(30);
+ }
  assert.match(await evaluate(`document.getElementById('home-daily-summary').textContent`),/Treino pausado/);
  assert(await evaluate(api+'.resumeGuided()'));
  assert.equal(await evaluate(`document.querySelector('#home-daily-summary h3').textContent`),'Remada com apoio');

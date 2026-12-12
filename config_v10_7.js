@@ -16,10 +16,10 @@ if('caches' in window){
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const STARTUP_FIREBASE_ERROR='Sem acesso ao servidor. Use sua conta offline já validada, o modo local ou tente novamente.';
   const stored=key=>{try{return typeof storageGet==='function'?storageGet(key):localStorage.getItem(key);}catch(error){return null;}};
+  const guestMode=()=>stored('teamms_offline_pref')==='1'||stored('teamms_offline_mode')==='guest';
   const restoringCloudSession=()=>{
     const uid=String(stored('teamms_last_user_uid')||'').trim();
-    const guest=stored('teamms_offline_pref')==='1'||stored('teamms_offline_mode')==='guest';
-    return !!uid&&!guest&&navigator.onLine!==false;
+    return !!uid&&!guestMode()&&navigator.onLine!==false;
   };
   const firebaseServices=()=>{
     try{
@@ -73,23 +73,24 @@ if('caches' in window){
     else{error.textContent='';error.classList.remove('show');}
     return true;
   };
-  const shouldRecoverColdStart=()=>navigator.onLine!==false&&(restoringCloudSession()||hasStartupFirebaseError());
+  const shouldRecoverColdStart=()=>navigator.onLine!==false&&!guestMode()&&(restoringCloudSession()||hasStartupFirebaseError());
+  const resumeReadySession=()=>{
+    optimizeLocalPersistence();
+    if(!shouldRecoverColdStart())return false;
+    clearStartupFirebaseError();
+    if(typeof setLoadingMessage==='function')setLoadingMessage('verificando sessão...');
+    if(typeof startAuthListener==='function')startAuthListener();
+    return true;
+  };
   const recoverColdStartFirebase=(reason='resume')=>{
     if(!shouldRecoverColdStart())return Promise.resolve(false);
     if(firebaseReady()){
-      optimizeLocalPersistence();clearStartupFirebaseError();
-      try{if(typeof setLoadingMessage==='function')setLoadingMessage('verificando sessão...');if(typeof startAuthListener==='function')startAuthListener();}catch(error){}
-      return Promise.resolve(true);
+      try{return Promise.resolve(resumeReadySession());}catch(error){return Promise.resolve(false);}
     }
     if(coldStartRecoveryPromise)return coldStartRecoveryPromise;
     if(typeof ensureFirebaseReady!=='function')return Promise.resolve(false);
-    coldStartRecoveryPromise=Promise.resolve().then(()=>ensureFirebaseReady()).then(ok=>{
-      if(!ok)return false;
-      optimizeLocalPersistence();clearStartupFirebaseError();
-      if(typeof setLoadingMessage==='function')setLoadingMessage('verificando sessão...');
-      if(typeof startAuthListener==='function')startAuthListener();
-      return true;
-    }).catch(error=>{console.warn('[Team Bulls] Retomada do Firebase após cold start continuará disponível.',reason,error?.code||error?.message||error);return false;}).finally(()=>{coldStartRecoveryPromise=null;});
+    coldStartRecoveryPromise=Promise.resolve().then(()=>ensureFirebaseReady()).then(ok=>!!ok&&resumeReadySession())
+      .catch(error=>{console.warn('[Team Bulls] Retomada do Firebase após cold start continuará disponível.',reason,error?.code||error?.message||error);return false;}).finally(()=>{coldStartRecoveryPromise=null;});
     return coldStartRecoveryPromise;
   };
   const patch=()=>{
@@ -112,6 +113,8 @@ if('caches' in window){
         // O core limita cada etapa do SDK. Não cortar a soma app + auth/firestore.
         else if(label==='App Check')limit=Math.min(limit,2500);
         else if(label==='login')limit=Math.min(limit,12000);
+        // A guarda espera o perfil confirmado pelo servidor, inclusive em redes de alta latência.
+        else if(label==='leitura do perfil')limit=Math.max(limit,8000);
         return base(task,limit,label);
       };
       wrapped.__tbFirebaseResilience=true;withTimeout=wrapped;
@@ -127,25 +130,50 @@ if('caches' in window){
     }
     if(typeof initOptionalAppCheck==='function'&&!initOptionalAppCheck.__tbEnterpriseProvider){const legacy=initOptionalAppCheck;const wrapped=async function(){const key=String(typeof CFG!=='undefined'&&CFG.appCheckSiteKey||'').trim();if(!key||typeof firebase==='undefined')return false;try{const ok=await loadSdkOnce('https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check-compat.js',()=>typeof firebase.appCheck==='function');if(!ok)return false;const Provider=firebase.appCheck?.ReCaptchaEnterpriseProvider;if(typeof Provider==='function'){firebase.appCheck().activate(new Provider(key),true);return true;}return await legacy();}catch(error){const message=String(error?.message||error||'').toLowerCase();if(message.includes('already')&&message.includes('activ'))return true;console.warn('App Check Enterprise não iniciado',error);return false;}};wrapped.__tbEnterpriseProvider=true;initOptionalAppCheck=wrapped;}
     if(typeof ensureFirebaseReady==='function'&&!ensureFirebaseReady.__tbRetry){
-      const base=ensureFirebaseReady;let readinessPromise=null;
+      const base=ensureFirebaseReady;let readinessPromise=null,retryPromise=null;
+      const waitForRetry=()=>withTimeout(retryPromise,3500,'retomar conexão segura').catch(()=>false);
       const wrapped=function(){
         if(firebaseReady()){optimizeLocalPersistence();return Promise.resolve(true);}
         if(readinessPromise)return readinessPromise;
+        if(retryPromise)return waitForRetry();
         readinessPromise=(async()=>{
-          const first=await base();
+          const first=await Promise.resolve().then(base).catch(()=>false);
           if(first){optimizeLocalPersistence();return true;}
-          if(!navigator.onLine)return false;
+          if(navigator.onLine===false)return false;
           await delay(250);
-          try{
-            const ready=await withTimeout(ensureFirebaseCore(),3500,'retomar conexão segura');
-            const ok=!!(ready&&initFirebase());if(ok)optimizeLocalPersistence();return ok;
-          }catch(error){console.warn('Firebase indisponível após tentativa curta de retomada',error);return false;}
+          if(navigator.onLine===false)return false;
+          // O prazo curto libera a interface; a tentativa compartilhada ainda
+          // pode concluir a inicialização nos limites de carregamento do SDK.
+          let timedOut=false;
+          retryPromise=Promise.resolve().then(base).then(ok=>{
+            if(ok){if(timedOut)resumeReadySession();else optimizeLocalPersistence();}
+            return !!ok;
+          }).catch(()=>false).finally(()=>{retryPromise=null;});
+          return waitForRetry().then(ok=>{timedOut=!ok;return ok;});
         })().finally(()=>{readinessPromise=null;});
         return readinessPromise;
       };
       wrapped.__tbRetry=true;ensureFirebaseReady=wrapped;
     }
-    if(typeof cloudGet==='function'&&!cloudGet.__tbRetry){const base=cloudGet;const wrapped=async function(reference,label='consulta'){try{return await base(reference,label);}catch(error){const retryable=navigator.onLine&&(typeof isNetworkLikeError==='function'?isNetworkLikeError(error):false);if(!retryable)throw error;await delay(400);return base(reference,label+' · nova tentativa');}};wrapped.__tbRetry=true;cloudGet=wrapped;}
+    if(typeof cloudGet==='function'&&!cloudGet.__tbRetry){
+      const base=cloudGet;
+      const service=()=>typeof auth!=='undefined'?auth:null;
+      const revision=()=>typeof AUTH_STATE_REVISION!=='undefined'?AUTH_STATE_REVISION:null;
+      const wrapped=async function(reference,label='consulta'){
+        const started=Date.now(),originalAuth=service(),uid=originalAuth?.currentUser?.uid,originalRevision=revision();
+        const sameSession=()=>service()===originalAuth&&originalAuth?.currentUser?.uid===uid&&revision()===originalRevision;
+        try{return await base(reference,label);}catch(error){
+          const code=String(error?.code||'').toLowerCase();
+          const terminal=/permission-denied|unauthenticated|resource-exhausted/.test(code);
+          const stillRunning=code==='team-bulls/timeout'||(typeof isFirestoreClientInternalFailure==='function'&&isFirestoreClientInternalFailure(error));
+          if(terminal||stillRunning||Date.now()-started>2000||!sameSession()||navigator.onLine===false||typeof isNetworkLikeError!=='function'||!isNetworkLikeError(error))throw error;
+          await delay(400);
+          if(!sameSession()||navigator.onLine===false)throw error;
+          return base(reference,label+' · nova tentativa');
+        }
+      };
+      wrapped.__tbRetry=true;cloudGet=wrapped;
+    }
     return true;
   };
   const installAndWarm=()=>{const ok=patch();if(ok)setTimeout(()=>warmFirebase(),0);return ok;};
@@ -161,8 +189,17 @@ if('caches' in window){
   window.addEventListener('pageshow',()=>resume('pageshow'),{passive:true});
   window.addEventListener('online',()=>resume('online'),{passive:true});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume('visible');},{passive:true});
+  const connection=navigator.connection;
+  const linkType=()=>[connection?.type,connection?.effectiveType].filter(Boolean).join('|');
+  let lastLink=linkType(),linkTimer=0;
+  connection?.addEventListener?.('change',()=>{
+    const next=linkType();
+    if(!next||next===lastLink)return;
+    lastLink=next;clearTimeout(linkTimer);
+    linkTimer=setTimeout(()=>{if(document.visibilityState!=='hidden'&&navigator.onLine!==false)resume('connection-change');},650);
+  },{passive:true});
   document.addEventListener('click',event=>{if(event.target?.closest?.('#btn-login'))markLoginProgress();},true);
-  window.TeamBullsAuthWarmup=Object.freeze({version:'10.10.61-authwarm3',warm:warmFirebase,recover:recoverColdStartFirebase,state:()=>({installed,warming:!!firebaseWarmPromise,recovering:!!coldStartRecoveryPromise,ready:firebaseReady()})});
+  window.TeamBullsAuthWarmup=Object.freeze({version:'10.10.61-authwarm4',warm:warmFirebase,recover:recoverColdStartFirebase,state:()=>({installed,warming:!!firebaseWarmPromise,recovering:!!coldStartRecoveryPromise,ready:firebaseReady()})});
 })();
 
 (()=>{
@@ -188,9 +225,9 @@ if('caches' in window){
     './modules/student-home-layout-v10_10_15.js?v=10.10.21-home7',
     './modules/button-action-integrity-v10_10_38.js?v=10.10.38-buttonintegrity2',
     './modules/student-home-fast-protocol-date-v10_10_31.js?v=10.10.31-fastdates2',
-    './modules/session-save-performance-v10_10_9.js?v=10.10.63-sessionperf9',
+    './modules/session-save-performance-v10_10_9.js?v=10.10.63-sessionperf10',
     './modules/pending-session-mutations-v10_10_34.js?v=10.10.63-pendingsession4',
-    './modules/week-selection-fix-v10_10_9.js?v=10.10.9-weekselection1',
+    './modules/week-selection-fix-v10_10_9.js?v=10.10.9-weekselection2',
     './modules/session-integrity-v10_10_39.js?v=10.10.63-sessionintegrity2',
     './modules/student-request-realtime-v10_10_32.js?v=10.10.32-studentrealtime7',
     './modules/student-weekly-report-entry-v10_10_35.js?v=10.10.35-weeklyentry2',
@@ -202,7 +239,7 @@ if('caches' in window){
     './modules/student-hotbar-payments-v10_10_22.js?v=10.10.22-studentpay2'
   ];
   const modules=[
-    './modules/destructive-actions-supply-fix-v10_10_29.js?v=10.10.29-destructive-supply3','./modules/supply-options-label-v10_10_24.js?v=10.10.24-supplylabel1','./modules/app-update-v10_10_9.js?v=10.10.9&device=local-access2&dietscroll=2','./modules/diet-scroll-fix-v10_10_9.js?v=10.10.9&scroll=stable2','./modules/modal-form-guard-v10_10_9.js?v=10.10.9&independent=1','./modules/trainer-workspace-v10_10_9.js?v=10.10.9-workspace7','./modules/cardio-timer-fix-v10_10_9.js?v=10.10.9-cardio1','./modules/global-performance-v10_10_9.js?v=10.10.9-perf2','./modules/workout-ux-fix-v10_10_9.js?v=10.10.9-workout3','./modules/desktop-performance-v10_10_9.js?v=10.10.9-desktop1','./modules/ger-bulk-v10_10_9.js?v=10.10.9-ger2','./modules/prescription-actions-layout-v10_10_9.js?v=10.10.9-actions2','./modules/prescription-propagation-v10_10_9.js?v=10.10.9-propagation2','./modules/diet-delete-fix-v10_10_9.js?v=10.10.9-dietdelete1','./modules/student-guidance-v10_10_9-v2.js?v=10.10.9-guidance6','./modules/remove-stretch-planilha-v10_10_9.js?v=10.10.9-stretchremove2','./modules/registration-integrity-v10_10_9.js?v=10.10.9-registration2','./modules/photo-quality-download-v10_10_9.js?v=10.10.9-photoquality3','./modules/heic-report-conversion-v10_10_12.js?v=10.10.12-heic4','./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability18','./modules/legacy-student-link-repair-v10_10_10.js?v=10.10.10-legacy-links6','./modules/workflow-controls-v10_10_10.js?v=10.10.10-workflow3','./modules/prescription-lock-bridge-v10_10_10.js?v=10.10.10-lockbridge1','./modules/ger-lock-bridge-v10_10_10.js?v=10.10.10-gerlock1','./modules/report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos2','./modules/usability-audit-v10_10_10.js?v=10.10.10-audit1','./modules/modal-stack-stability-v10_10_9.js?v=10.10.9-modal2&fix=freeze1&layers=independent1','./modules/diet-calculation-math-v10_10_9.js?v=10.10.10-dietmath1','./modules/diet-calculation-evolution-v10_10_9.js?v=10.10.10-dietcalc2','./modules/diet-portion-presets-v10_10_9.js?v=10.10.10-portions1','./modules/diet-personalization-v10_10_11.js?v=10.10.11-dietpersonal2','./modules/diet-live-calories-v10_10_11.js?v=10.10.11-dietcalories2','./modules/training-integrity-v10_10_11.js?v=10.10.11-training1','./modules/report-schedule-consistency-v10_10_11.js?v=10.10.11-reportschedule2','./modules/weekly-report-access-v10_10_28.js?v=10.10.28-weeklyaccess1','./modules/trainer-overdue-report-status-v10_10_33.js?v=10.10.33-overduestatus3','./modules/cardio-finish-alert-v10_10_11.js?v=10.10.11-cardioalert2','./modules/release-coherence-v10_10_10.js?v=10.10.12-release6','./modules/custom-food-calorie-bridge-v10_10_12.js?v=10.10.13-customfood6','./modules/trainer-diet-workspace-v10_10_11.js?v=10.10.11-dietworkspace3','./modules/diet-copy-v10_10_28.js?v=10.10.28-dietcopy2','./modules/trainer-inbox-payments-v10_10_12.js?v=10.10.12-inboxpayments8','./modules/trainer-sent-reports-v10_10_33.js?v=10.10.33-sentreports1','./modules/trainer-feedback-archive-v10_10_37.js?v=10.10.37-feedbackarchive2','./modules/trainer-billing-student-projection-v10_10_22.js?v=10.10.22-billingprojection2','./modules/trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood2','./modules/trainer-evolution-v10_10_75.js?v=10.10.75-evolution1'
+    './modules/destructive-actions-supply-fix-v10_10_29.js?v=10.10.29-destructive-supply3','./modules/supply-options-label-v10_10_24.js?v=10.10.24-supplylabel1','./modules/app-update-v10_10_9.js?v=10.10.9&device=local-access2&dietscroll=2','./modules/diet-scroll-fix-v10_10_9.js?v=10.10.9&scroll=stable2','./modules/modal-form-guard-v10_10_9.js?v=10.10.9&independent=1','./modules/trainer-workspace-v10_10_9.js?v=10.10.9-workspace7','./modules/cardio-timer-fix-v10_10_9.js?v=10.10.9-cardio1','./modules/global-performance-v10_10_9.js?v=10.10.9-perf2','./modules/workout-ux-fix-v10_10_9.js?v=10.10.9-workout3','./modules/desktop-performance-v10_10_9.js?v=10.10.9-desktop1','./modules/ger-bulk-v10_10_9.js?v=10.10.9-ger2','./modules/prescription-actions-layout-v10_10_9.js?v=10.10.9-actions2','./modules/prescription-propagation-v10_10_9.js?v=10.10.9-propagation2','./modules/diet-delete-fix-v10_10_9.js?v=10.10.9-dietdelete1','./modules/student-guidance-v10_10_9-v2.js?v=10.10.9-guidance6','./modules/remove-stretch-planilha-v10_10_9.js?v=10.10.9-stretchremove2','./modules/registration-integrity-v10_10_9.js?v=10.10.9-registration2','./modules/photo-quality-download-v10_10_9.js?v=10.10.9-photoquality3','./modules/heic-report-conversion-v10_10_12.js?v=10.10.12-heic4','./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability19','./modules/legacy-student-link-repair-v10_10_10.js?v=10.10.10-legacy-links6','./modules/workflow-controls-v10_10_10.js?v=10.10.10-workflow3','./modules/prescription-lock-bridge-v10_10_10.js?v=10.10.10-lockbridge1','./modules/ger-lock-bridge-v10_10_10.js?v=10.10.10-gerlock1','./modules/report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos2','./modules/usability-audit-v10_10_10.js?v=10.10.10-audit1','./modules/modal-stack-stability-v10_10_9.js?v=10.10.9-modal2&fix=freeze1&layers=independent1','./modules/diet-calculation-math-v10_10_9.js?v=10.10.10-dietmath1','./modules/diet-calculation-evolution-v10_10_9.js?v=10.10.10-dietcalc2','./modules/diet-portion-presets-v10_10_9.js?v=10.10.10-portions1','./modules/diet-personalization-v10_10_11.js?v=10.10.11-dietpersonal2','./modules/diet-live-calories-v10_10_11.js?v=10.10.11-dietcalories2','./modules/training-integrity-v10_10_11.js?v=10.10.11-training1','./modules/report-schedule-consistency-v10_10_11.js?v=10.10.11-reportschedule2','./modules/weekly-report-access-v10_10_28.js?v=10.10.28-weeklyaccess1','./modules/trainer-overdue-report-status-v10_10_33.js?v=10.10.33-overduestatus3','./modules/cardio-finish-alert-v10_10_11.js?v=10.10.11-cardioalert2','./modules/release-coherence-v10_10_10.js?v=10.10.12-release6','./modules/custom-food-calorie-bridge-v10_10_12.js?v=10.10.13-customfood6','./modules/trainer-diet-workspace-v10_10_11.js?v=10.10.11-dietworkspace3','./modules/diet-copy-v10_10_28.js?v=10.10.28-dietcopy2','./modules/trainer-inbox-payments-v10_10_12.js?v=10.10.12-inboxpayments8','./modules/trainer-sent-reports-v10_10_33.js?v=10.10.33-sentreports1','./modules/trainer-feedback-archive-v10_10_37.js?v=10.10.37-feedbackarchive2','./modules/trainer-billing-student-projection-v10_10_22.js?v=10.10.22-billingprojection2','./modules/trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood2','./modules/trainer-evolution-v10_10_75.js?v=10.10.75-evolution1'
   ];
   const MODULE_ROOT='./modules/';
   const trainerOnlyModules=new Set([
@@ -352,7 +389,7 @@ if('caches' in window){
     window.addEventListener('pageshow',contextChanged,{passive:true});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')contextChanged();},{passive:true});
   };
-  const load=async()=>{if(requested)return;requested=true;for(const src of criticalModules)await loadScript(src,6500);installSessionGate();contextChanged();};
+  const load=async()=>{if(requested)return;requested=true;for(const src of criticalModules)await loadScript(src,6500);installSessionGate();contextChanged();scheduleHeal();};
   preloadModules(criticalModules);
   window.TeamBullsRuntimePerformance=Object.freeze({version:'10.10.61-startup13',context:'role-aware-low-contention'});
   window.TeamBullsRuntimeLoader=Object.freeze({version:'10.10.61-startup13',ready,state:runtimeDetail,retry:healFailedModules,student:loadStudentPriority});

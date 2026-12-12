@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox1';
+  const version='10.10.76-reportoutbox2';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const storage=()=>window.TeamBullsWorkflowStorage;
   const owner=()=>CURRENT_USER?.role==='student'?String(CURRENT_USER.uid||''):'';
@@ -65,7 +65,10 @@
         if(owner()!==uid||!transport.active()||!online())break;
         const target=scope(uid,row.id);
         const job=await storage().get(target);
-        if(!job||owner()!==uid||!transport.active()||job.status!=='report-queued')continue;
+        if(owner()!==uid||!transport.active()||!online())break;
+        // A lista já viu o trabalho. Uma leitura local interrompida não remove a pendência.
+        if(!job){retry=true;continue;}
+        if(job.status!=='report-queued')continue;
         try{
           const result=await transport.send(job);
           if(owner()!==uid)break;

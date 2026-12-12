@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121202,
-  "revision": "student-report-outbox-1",
-  "publishedAt": "2026-12-12T14:07:16Z",
+  "build": 2026121203,
+  "revision": "workout-weeks-mobile-link-1",
+  "publishedAt": "2026-12-12T14:42:10Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Guarda relatórios neste aparelho e retoma o envio quando a conexão permite."
+  "message": "Corrige a semana do treino guiado e melhora a recuperação em conexões instáveis."
 }
