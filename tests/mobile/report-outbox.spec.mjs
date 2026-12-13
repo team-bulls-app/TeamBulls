@@ -13,9 +13,10 @@ const request={studentId:'student-a',pending:true,kind:'scheduled',requestKey:'s
 const weeklyCheckinDocId=(uid,key)=>uid+'-'+key;
 const weeklyId=weeklyCheckinDocId(request.studentId,request.requestKey);
 const buildWeeklyCheckinQuestions=()=>({questions:['Como foi?'],sectionAt:{}});
-window.TeamBullsWeeklyReportIntegrity={openedRequest:()=>request,assertSubmissionCurrent:async value=>{
+const assertFixtureWeek=async value=>{
   if(value.studentId!==CURRENT_USER.uid||value.requestKey!==request.requestKey)throw new Error('Período alterado');
-}};
+};
+window.TeamBullsWeeklyReportIntegrity={openedRequest:()=>request,assertSubmissionCurrent:assertFixtureWeek,assertQueuedSubmission:assertFixtureWeek};
 let WEEKLY_CHECKIN_FILES=[],QUESTIONNAIRE_REPORT_FILES=[];
 let CUR_ANSWER_QUEST_ID='written-report',CURRENT_ANSWER_REPORT={id:CUR_ANSWER_QUEST_ID,studentId:'student-a',trainerId:'trainer-a',requestMode:'written',questions:['Como foi?']};
 const CHECKIN_POSES=['a','b','c','d','e','f'];
@@ -39,34 +40,40 @@ window.fetch=async (url,options)=>{
 };
 `;
 
-async function fixture(page,{alreadyReceived=false,interruptedReads=[]}={}){
+async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWeekly=false}={}){
   const remote=new Map(),commits=[];
   const path='projects/report-fixture/databases/(default)/documents/';
   const question=path+'questionnaires/written-report';
   remote.set(question,{name:question,updateTime:'2026-12-12T12:00:00Z',fields:{
     studentId:{stringValue:'student-a'},trainerId:{stringValue:'trainer-a'},requestMode:{stringValue:'written'},questions:{arrayValue:{values:[{stringValue:'Como foi?'}]}},answered:{booleanValue:false}
   }});
+  if(legacyWeekly){
+    const schedule=path+'checkinSchedules/student-a';
+    remote.set(schedule,{name:schedule,fields:{studentId:{stringValue:'student-a'},nextDueDate:{stringValue:'2026-12-16'},intervalDays:{integerValue:'7'},enabled:{booleanValue:true}}});
+  }
   await page.exposeFunction('reportFixtureFetch',(url,method,body,uid)=>{
     expect(uid).toBe('student-a');
     if(url.endsWith(':runQuery')){
       const query=JSON.parse(body).structuredQuery;
+      if(legacyWeekly)expect(query.from[0].collectionId).toBe('weeklyCheckins');
       expect(query.where.fieldFilter.value.stringValue).toBe(uid);
       return {status:200,data:[...remote.values()].filter(row=>row.name.startsWith(path+'weeklyCheckins/')).map(document=>({document})).concat({readTime:'2026-12-12T12:00:00Z'})};
     }
     if(url.endsWith(':commit')){
       const writes=JSON.parse(body).writes;
       commits.push(writes);
-      if(commits.length>1||alreadyReceived){
+      if(commits.length>1||alreadyReceived||legacyWeekly){
         for(const write of writes){
           const {name,fields}=write.update;
           const previous=remote.get(name);
           remote.set(name,{name,fields:{...previous?.fields,...fields},updateTime:'2026-12-12T12:01:00Z'});
         }
       }
-      if(commits.length===1)return alreadyReceived?{status:200,interrupted:true}:{status:503,data:{}};
+      if(commits.length===1&&!legacyWeekly)return alreadyReceived?{status:200,interrupted:true}:{status:503,data:{}};
       return {status:200,data:{writeResults:writes.map(()=>({})),commitTime:'2026-12-12T12:01:00Z'}};
     }
     expect(method).toBe('GET');
+    if(legacyWeekly)expect(url).not.toContain('/protocolReviewSchedules/');
     const row=remote.get(decodeURIComponent(new URL(url).pathname.slice(4)));
     if(row?.name===question&&interruptedReads.length){interruptedReads.pop();return {status:200,interrupted:true};}
     return row?{status:200,data:row}:{status:404,data:{}};
@@ -74,7 +81,7 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[]}={}){
   const html='<!doctype html><meta charset="utf-8"><section id="student-report-outbox" hidden><p></p></section>'+
     '<div class="modal-backdrop open" id="modal-weekly-checkin"><input id="weekly-checkin-weight" value="73.4"><textarea data-weekly-question>Resposta semanal</textarea><div id="weekly-checkin-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
     '<div class="modal-backdrop open" id="modal-answer-quest"><div id="quest-answer-form"><textarea>Resposta escrita</textarea></div><div id="questionnaire-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
-    '<script src="/report-outbox/setup.js"></script>'+modules.map(name=>`<script src="/report-outbox/${name}.js"></script>`).join('');
+    '<script src="/report-outbox/setup.js"></script>'+[...modules,...(legacyWeekly?['weekly-report-integrity-v10_10_58']:[])].map(name=>`<script src="/report-outbox/${name}.js"></script>`).join('');
   await page.route('**/report-outbox/**',route=>{
     const file=new URL(route.request().url()).pathname.split('/').at(-1);
     if(!file)return route.fulfill({contentType:'text/html',body:html});
@@ -83,6 +90,33 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[]}={}){
   await page.goto('/report-outbox/');
   return commits;
 }
+
+test('a formerly blocked weekly report ships on reopening with its original period, answers and six photos',async({page})=>{
+  const commits=await fixture(page,{legacyWeekly:true});
+  await page.evaluate(async()=>{
+    seedPhotos();
+    const dueDate='2026-11-25',requestKey='scheduled:'+dueDate,id=weeklyCheckinDocId('student-a',requestKey);
+    const oldRequest={studentId:'student-a',kind:'scheduled',requestKey,dueDate,pending:true};
+    const result=await TeamBullsWorkflowStorage.put({owner:'student-a',subject:'student-a',kind:'delivery',id:'w:'+id},{
+      source:'report-outbox',status:'report-blocked',reportKind:'w',reportId:id,
+      payload:{request:oldRequest,weight:76.4,answers:['Resposta guardada antes da atualização'],questions:['Como foi?'],sectionAt:{}},
+      files:WEEKLY_CHECKIN_FILES.map((blob,index)=>({id:String(index),name:blob.name,blob}))
+    });
+    if(!result.media)throw new Error('O teste precisa de uma cópia local completa');
+    sessionStorage.setItem('online','yes');
+  });
+  expect(commits).toHaveLength(0);
+  await page.reload();
+  await expect.poll(()=>commits.length).toBe(1);
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  const writes=commits[0],report=writes.at(-1).update;
+  expect(writes).toHaveLength(7);
+  expect(report.name).toMatch(/scheduled:2026-11-25$/);
+  expect(report.fields.dueDate.stringValue).toBe('2026-11-25');
+  expect(report.fields.weight.doubleValue).toBe(76.4);
+  expect(report.fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta guardada antes da atualização'}]);
+  expect(writes.slice(0,6).map(write=>Buffer.from(write.update.fields.dataUrl.stringValue.split(',')[1],'base64').toString())).toEqual(['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']);
+});
 
 test('weekly report survives a reload with six photos and sends when the same student reconnects',async({page})=>{
   const commits=await fixture(page);

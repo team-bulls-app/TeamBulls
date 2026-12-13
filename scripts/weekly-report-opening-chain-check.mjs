@@ -14,6 +14,7 @@ vm.runInContext(`
   let formRequest=null,submissionRequest=null,opening=false,opened=0;
   const student=()=>true,notify=()=>{};
   const refreshCanonicalRequest=async()=>({kind:'manual',requestKey:'manual:extra-1',dueDate:'2026-09-28',pending:true});
+  const weeklyCheckinDocId=(uid,requestKey)=>uid+'|'+requestKey;
   function openWeeklyCheckinModal(){if(!formRequest)return false;opened++;return true;}
   function openState(){return {opened,opening,formRequest};}
   ${integrity.slice(start,end)}
@@ -37,6 +38,7 @@ assert.equal(await context.openWeeklyCheckinModal(),true);
 assert.equal(context.openState().opened,2,'segundo toque após fechar/abrir deve continuar funcionando');
 context.window.TeamBullsStudentReportSubmitReconciliation={reconcileWeeklyPending:async options=>{
   assert.equal(options.openingForm,true);
+  assert.equal(options.id,'student-1|manual:extra-1');
   return null;
 }};
 assert.equal(await context.openWeeklyCheckinModal(),true,'ausência confirmada precisa liberar o formulário no mesmo toque');

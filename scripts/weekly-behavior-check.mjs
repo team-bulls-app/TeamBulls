@@ -127,6 +127,51 @@ assert.equal(submits,submitsBeforeFailedProbe);
 rejectForcedRecheck=false;
 assert.equal(await context.submitWeeklyCheckin(),true,'the same open request can be retried after connectivity returns');
 assert.equal(submits,submitsBeforeFailedProbe+1);
+// A saved weekly submission retains its original authorized period when the
+// display moves on, and does not depend on the newer monthly context.
+{
+  context.today=()=> '2026-09-29';
+  const original=Object.freeze({kind:'scheduled',studentId:'student-a',requestKey:'scheduled:2026-09-21',dueDate:'2026-09-21',pending:true});
+  const baseSchedule={studentId:'student-a',nextDueDate:'2026-09-14',intervalDays:7};
+  let schedule=baseSchedule,history=[];
+  const reject=(opened,reason)=>assert.rejects(integrity.assertQueuedSubmission(opened),error=>error?.code==='team-bulls/weekly-'+reason);
+  context.window.TeamBullsStudentReportSubmitReconciliation={readWeeklyPeriod:async(uid,options)=>{
+    assert.equal(uid,'student-a');assert.equal(options.weeklyOnly,true);
+    return {schedule,history};
+  }};
+  assert.equal(context.computeCheckinRequest(baseSchedule,[]).dueDate,'2026-09-28');
+  assert.equal(await integrity.assertQueuedSubmission(original),true);
+  assert.equal(await integrity.assertQueuedSubmission({...original,scheduleVersion:'2026-09-14|7'}),true);
+  await reject({...original,studentId:'student-b'},'request-invalid');
+  await reject({...original,pending:false},'request-invalid');
+  await reject({...original,dueDate:'2026-09-31',requestKey:'scheduled:2026-09-31'},'request-invalid');
+
+  schedule={...baseSchedule,studentId:'student-b'};await reject(original,'schedule-invalid');
+  schedule={...baseSchedule,enabled:false};await reject(original,'schedule-disabled');
+  schedule={...baseSchedule,nextDueDate:'2026-09-28'};
+  assert.equal(context.computeCheckinRequest(schedule,[]).dueDate,'2026-09-28');
+  assert.equal(await integrity.assertQueuedSubmission(original),true,'an older authorized job keeps its date even when the stored anchor advances');
+  await reject({...original,scheduleVersion:'2026-09-14|7'},'schedule-changed');
+  schedule={...baseSchedule,intervalDays:10};await reject({...original,scheduleVersion:'2026-09-14|7'},'schedule-changed');
+  schedule=baseSchedule;history=[{...row,requestKey:'',dueDate:original.dueDate,createdAt:{seconds:Date.parse('2026-09-21T15:00:00Z')/1000}}];
+  await reject(original,'already-delivered');
+  history=[{...earlyRows[1]}];
+  assert.equal(await integrity.assertQueuedSubmission({...original,recovery:true,documentKey:original.requestKey+':recovery:v1'}),true);
+  await reject({...original,documentKey:original.requestKey+':recovery:v1'},'request-invalid');
+
+  const manual={...original,kind:'manual',requestKey:'manual:extra-a',dueDate:'2026-09-22'};
+  history=[];schedule={...baseSchedule,extraRequestId:'extra-a',extraRequestedAt:manual.dueDate};
+  assert.equal(await integrity.assertQueuedSubmission(manual),true);
+  history=[{...row,requestKind:'manual',requestKey:manual.requestKey}];await reject(manual,'already-delivered');
+  history=[];schedule={...schedule,extraRequestedAt:'2026-09-23'};await reject(manual,'schedule-changed');
+  context.window.TeamBullsStudentReportSubmitReconciliation.readWeeklyPeriod=async()=>{
+    context.auth.currentUser={uid:'student-b'};
+    return {schedule:baseSchedule,history:[]};
+  };
+  await reject(original,'session-changed');
+  context.auth.currentUser={uid:'student-a'};
+  delete context.window.TeamBullsStudentReportSubmitReconciliation;
+}
 // Exercise the canonical submit: denied create must not confirm an old document;
 // uncertain delivery only succeeds if all seven persisted writes match.
 const submitContext={...context,window:{addEventListener(){}},CURRENT_USER:{uid:'student-a',role:'student'},auth:{currentUser:{uid:'student-a'}},navigator:{onLine:true},File:class File{},beginAction:()=>true,endAction(){},weeklyCheckinDocId:()=> 'weekly-id',today:()=> '2026-09-20',buildWeeklyCheckinQuestions:()=>({questions:['Como foi?'],sectionAt:{}}),CHECKIN_POSES:photos,loadWeeklyCheckinState:async()=>{},renderCalendar(){},showToast(){},alert(){},CFG:{projectId:'test'},setTimeout:(fn,delay)=>{if(!delay)queueMicrotask(fn);return 0;},clearTimeout(){},document:{getElementById:()=>({value:'82.5'}),querySelectorAll:()=>[{value:'Bem'}]}};

@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate16';
+  const VERSION='10.10.57-submitstate17';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -35,15 +35,16 @@
     Promise.resolve(task).then(value=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);},error=>{if(settled)return;settled=true;clearTimeout(timer);reject(error);});
   });
   const notify=(message,isError=false)=>{try{if(typeof showToast==='function')showToast(message,!!isError);else console[isError?'warn':'info']('[Team Bulls]',message);}catch(error){}};
-  function recordReportError(error,stage){
+  function recordReportError(error,stage,kind){
     const code=({401:'unauthenticated',403:'permission-denied',409:'conflict',429:'unavailable',503:'unavailable'})[error.status];
-    window.TeamBullsWorkflowSync?.recordError?.(code?{code}:error,stage,false);
+    const action=kind==='w'?'submitWeeklyCheckin':kind==='q'?'submitQuestionnaireAnswers':undefined;
+    window.TeamBullsWorkflowSync?.recordError?.(code?{code}:error,stage,false,action);
   }
   function reportStatus(kind,message,stage='',error=null){
     const panel=document.getElementById(kind==='q'?'questionnaire-send-status':'weekly-checkin-send-status');
     const line=panel?.querySelector?.('[data-report-send-message]');
     if(line&&!panel.closest('.modal-backdrop')?.classList.contains('open'))return;
-    if(error)recordReportError(error,stage);
+    if(error)recordReportError(error,stage,kind);
     if(!line){if(message)notify(message,!!error);return;}
     panel.hidden=!message;
     panel.classList.toggle('has-error',!!error);
@@ -185,7 +186,7 @@
     return reportQueryDocuments(rows,'O histórico semanal não foi confirmado pelo servidor.');
   }
 
-  async function readWeeklyPeriod(uid){
+  async function readWeeklyPeriod(uid,{weeklyOnly=false}={}){
     const user=auth?.currentUser;
     const assertOwner=()=>{
       if(!uid||studentUid()!==uid||user?.uid!==uid||auth?.currentUser!==user)
@@ -197,6 +198,15 @@
     const schedule=await restGet('checkinSchedules',uid,headers);
     assertOwner();
     if(!schedule)return{schedule:null,history:[]};
+    const decodedSchedule=decodeRestReportFields(schedule.fields);
+    const decodeRows=documents=>documents.map(document=>({
+      ...decodeRestReportFields(document.fields),id:document.name.split('/').at(-1)
+    }));
+    if(weeklyOnly){
+      const documents=await readOwnedWeeklyHistory(uid,headers);
+      assertOwner();
+      return {schedule:decodedSchedule,history:decodeRows(documents)};
+    }
     const monthlyBody=JSON.stringify({structuredQuery:{from:[{collectionId:'questionnaires'}],
       where:{compositeFilter:{op:'AND',filters:[
         {fieldFilter:{field:{fieldPath:'studentId'},op:'EQUAL',value:{stringValue:uid}}},
@@ -208,10 +218,7 @@
       fetchJson(queryUrl(),{method:'POST',headers,body:monthlyBody},REST_GET_TIMEOUT,'confirmar histórico mensal')
     ]);
     assertOwner();
-    const decodeRows=documents=>documents.map(document=>({
-      ...decodeRestReportFields(document.fields),id:document.name.split('/').at(-1)
-    }));
-    return {schedule:decodeRestReportFields(schedule.fields),history:decodeRows(rows),
+    return {schedule:decodedSchedule,history:decodeRows(rows),
       protocolSchedule:protocol?{...decodeRestReportFields(protocol.fields),studentId:uid}:null,
       monthlyReports:decodeRows(reportQueryDocuments(monthlyRows,'O histórico mensal não foi confirmado pelo servidor.'))};
   }
@@ -488,7 +495,7 @@
       const message=verificationMessage(result,verificationError);
       if(attemptButton(attempt))reportStatus(attempt.kind,message,'report-confirmation',verificationError);
       else if(!quiet){
-        if(verificationError)recordReportError(verificationError,'report-confirmation');
+        if(verificationError)recordReportError(verificationError,'report-confirmation',attempt.kind);
         notify(message,true);
       }
       return false;
@@ -496,13 +503,13 @@
     attempt.flight=task;
     return task;
   }
-  async function reconcileWeeklyPending({openingForm=false}={}){
+  async function reconcileWeeklyPending({openingForm=false,id=''}={}){
     const scope=reportScope();
     if(!scope.current())return false;
     await restorePendingReceipts();
     if(!scope.current())return false;
     for(const attempt of uncertain.values()){
-      if(attempt.kind==='w'&&attempt.scope.uid===scope.uid&&attempt.scope.current()){
+      if(attempt.kind==='w'&&(!id||attempt.id===id)&&attempt.scope.uid===scope.uid&&attempt.scope.current()){
         const result=await checkAttempt(attempt,{openingForm});
         if(openingForm&&attempt.retryAvailable&&attempt.scope.current())continue;
         return result;
@@ -532,13 +539,18 @@
     let status;
     try{status=await outbox().enqueue(uid,kind,id,payload,files);}catch{}
     if(captureUid()!==uid)return false;
-    if(status!=='queued'){
+    if(status==='blocked'){
+      reportStatus(kind,'A tentativa anterior continua salva. Veja o motivo do envio pendente na Central de sincronização.');
+      return 'queued';
+    }
+    if(status!=='queued'&&status!=='already-queued'){
       reportStatus(kind,'Não foi possível guardar todo o relatório. Mantenha o formulário aberto e tente novamente.','report-local-save',{code:'team-bulls/report-local-save'});
       return false;
     }
-    const message='Relatório salvo no aparelho. O envio será retomado automaticamente quando for possível.';
+    const message=status==='already-queued'?'Relatório salvo no aparelho. A tentativa anterior continua na fila de envio.':
+      'Relatório salvo no aparelho. O envio será retomado automaticamente quando for possível.';
     reportStatus(kind,message);
-    return false;
+    return 'queued';
   }
 
   async function robustQuestionnaireSubmit(){
@@ -626,12 +638,13 @@
   async function robustWeeklySubmit(){
     const scope=reportScope(),uid=captureUid();
     if(!uid)return false;
-    if(scope.current()){
-      const pending=await reconcileWeeklyPending();if(pending!==null)return pending;
-    }
-    if(captureUid()!==uid)return false;
     const integrity=window.TeamBullsWeeklyReportIntegrity;
     const request=outbox()?integrity?.openedRequest?.():integrity?.submissionRequest?.();
+    if(scope.current()&&(!outbox()||request?.studentId===uid)){
+      const id=request?.studentId===uid?weeklyCheckinDocId(uid,request.documentKey||request.requestKey):'';
+      const pending=await reconcileWeeklyPending({id});if(pending!==null)return pending;
+    }
+    if(captureUid()!==uid)return false;
     if(!request||request.studentId!==uid||!request.pending){reportStatus('w','Abra o relatório atualizado antes de enviar.','report-period',new Error('Período indisponível'));return false;}
     const weight=Number(String(document.getElementById('weekly-checkin-weight')?.value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
     const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
@@ -656,7 +669,8 @@
          ainda não existe, as Rules de leitura não têm resource.data.studentId para
          provar a propriedade e o Firestore responde permission-denied. A precondição
          currentDocument.exists:false do commit já impede duplicação sem abrir regra. */
-      if(background)await window.TeamBullsWeeklyReportIntegrity.assertSubmissionCurrent(request);
+      const integrity=window.TeamBullsWeeklyReportIntegrity;
+      if(background)await integrity.assertQueuedSubmission(request);
       const photoIds=[],writes=[];
       for(let index=0;index<6;index++){
         if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
@@ -671,7 +685,8 @@
       if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
       stage='report-period';
       status('Confirmando período do relatório…');
-      await window.TeamBullsWeeklyReportIntegrity?.assertSubmissionCurrent?.(request);
+      if(background)await integrity.assertQueuedSubmission(request);
+      else await integrity?.assertSubmissionCurrent?.(request);
       if(!current())throw new Error('As fotos ou o relatório mudaram. Toque em Enviar novamente.');
       writes.push(createWrite('weeklyCheckins',checkinId,checkinData));
       stage='report-delivery';
@@ -689,17 +704,33 @@
   robustWeeklySubmit.__tbRestCanonical101057=true;
   robustWeeklySubmit.__tbWeeklyAttempt6=true;
 
+  function matchesSavedWeeklyAnswers(document,payload){
+    if(!document||!payload?.request)return false;
+    return sameRestFields(restFields({
+      studentId:payload.request.studentId,requestKey:payload.request.requestKey,dueDate:payload.request.dueDate,
+      weight:Math.round(Number(payload.weight)*10)/10,questions:payload.questions,answers:payload.answers
+    }),document.fields);
+  }
   async function sendQueued(job){
     const scope=reportScope(),uid=scope.uid,{reportKind:kind,reportId:id,payload}=job;
     if(!scope.current()||uid!==job.owner||navigator.onLine===false)return 'retry';
     const key=attemptKey(kind,id,uid);
+    let stage='report-confirmation';
+    const visible=()=>{
+      const opened=window.TeamBullsWeeklyReportIntegrity?.openedRequest?.();
+      return kind==='q'?questionnaireOpen(id):opened?.studentId===uid&&weeklyCheckinDocId(uid,opened.documentKey||opened.requestKey)===id;
+    };
     const finish=()=>{
       if(!scope.current())return 'retry';
       window.TeamBullsStudentTrainerActivityBridge?.indexReport?.(kind,id,uid);
-      const opened=window.TeamBullsWeeklyReportIntegrity?.openedRequest?.();
-      if(kind==='q'?questionnaireOpen(id):opened?.studentId===uid&&weeklyCheckinDocId(uid,opened.documentKey||opened.requestKey)===id)
-        reportStatus(kind,'Relatório confirmado na sua conta.');
+      if(visible())reportStatus(kind,'Relatório confirmado na sua conta.');
       return 'confirmed';
+    };
+    const hold=(reason,error)=>{
+      const failure=error||{code:'team-bulls/weekly-'+reason};
+      recordReportError(failure,stage,kind);
+      if(visible())reportStatus(kind,outbox()?.failureText(reason)||'O relatório continua salvo neste aparelho.',stage,failure);
+      return {state:'blocked',reason};
     };
     try{
       await restorePendingReceipts();
@@ -708,28 +739,38 @@
       if(pending){
         pending.background=true;
         const result=await checkAttempt(pending,{quiet:true});
-        if(result===true||pending.deliveryRegistered)return finish();
+        if(result===true)return finish();
+        if(pending.deliveryRegistered){
+          if(kind==='w'&&!matchesSavedWeeklyAnswers(await readWeeklyReceipt(id,scope,await authHeaders()),payload))return hold('duplicate');
+          return finish();
+        }
         if(!pending.retryAvailable){
-          if(pending.lookupError?.status===403||String(pending.lookupError?.code||'').includes('permission-denied'))return 'blocked';
+          if(pending.lookupError?.status===403||String(pending.lookupError?.code||'').includes('permission-denied'))return hold('permission',pending.lookupError);
           return 'retry';
         }
       }
-      if(!payload||!['q','w'].includes(kind)||!Array.isArray(job.files))return 'blocked';
+      stage='report-local-save';
+      if(!payload||!['q','w'].includes(kind)||!Array.isArray(job.files))return hold('files');
       const files=job.files.map(file=>file.blob instanceof Blob?new File([file.blob],file.name,{type:file.blob.type}):null);
       const requiredPhotos=kind==='w'||payload.requiresPhotos?6:0;
-      if(files.length!==requiredPhotos||files.some(file=>!file))return 'blocked';
+      if(files.length!==requiredPhotos||files.some(file=>!file))return hold('files');
       let result;
       if(kind==='w'){
+        stage='report-period';
         const request=payload.request;
-        if(request?.studentId!==uid||weeklyCheckinDocId(uid,request.documentKey||request.requestKey)!==id)return 'blocked';
+        if(request?.studentId!==uid||weeklyCheckinDocId(uid,request.documentKey||request.requestKey)!==id)return hold('period');
+        stage='report-confirmation';
         const previous=await readWeeklyReceipt(id,scope,await authHeaders());
         if(previous?.fields?.studentId?.stringValue===uid){
+          if(!matchesSavedWeeklyAnswers(previous,payload))return hold('duplicate');
           await settleDelivery({kind,id,key,scope,background:true},'registered');
           return finish();
         }
+        stage='report-delivery';
         result=await sendWeekly({...payload,files,checkinId:id},scope,true);
       }else{
-        if(payload.report?.studentId!==uid||payload.report.id!==id)return 'blocked';
+        stage='report-delivery';
+        if(payload.report?.studentId!==uid||payload.report.id!==id)return hold('period');
         result=await sendQuestionnaire({...payload,files,reportId:id},scope,true);
       }
       return result===true||result==='confirmed'?finish():'retry';
@@ -739,8 +780,14 @@
       const transient=navigator.onLine===false||[0,401,408,409,429,500,502,503,504].includes(error?.status)
         ||/unavailable|aborted|unauthenticated|timeout|offline|network|connection|conexão/.test(code+' '+String(error?.message||'').toLowerCase());
       if(transient)return 'retry';
-      recordReportError(error,'report-outbox');
-      return 'blocked';
+      if(code.startsWith('team-bulls/weekly-')){
+        stage='report-period';
+        if(code.endsWith('already-delivered'))return hold('duplicate',error);
+        if(/schedule-(invalid|disabled)$/.test(code))return hold('schedule',error);
+        return hold('period',error);
+      }
+      if(error?.status===403||code.includes('permission-denied'))return hold('permission',error);
+      return hold('other',error);
     }
   }
 
@@ -793,5 +840,5 @@
   });
 
   window.TeamBullsStudentReportSubmitReconciliation=Object.freeze({version:VERSION,install,reportStatus,syncItems:recoverAttempts,retry:retryReceipt,reconcile:reconcileQuestionnaires,reconcileWeeklyPending,readWeeklyPeriod,weeklyReceipt:()=>weeklyReceipt,state:()=>({pending:installedPending,questionnaire:installedQuestionnaire,weekly:installedWeekly,uncertain:uncertain.size,transport:'firestore-rest-commit'})});
-  outbox()?.connect({active:()=>reportScope().current()&&!!window.TeamBullsWeeklyReportIntegrity?.assertSubmissionCurrent,send:sendQueued});
+  outbox()?.connect({active:()=>reportScope().current()&&!!window.TeamBullsWeeklyReportIntegrity?.assertQueuedSubmission,send:sendQueued});
 })();
