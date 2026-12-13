@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121203,
-  "revision": "workout-weeks-mobile-link-1",
-  "publishedAt": "2026-12-12T14:42:10Z",
+  "build": 2026121204,
+  "revision": "recover-scheduled-report-1",
+  "publishedAt": "2026-12-13T01:27:48Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Corrige a semana do treino guiado e melhora a recuperação em conexões instáveis."
+  "message": "Retoma o envio de relatórios semanais guardados, preservando as respostas, as fotos e o período original."
 }

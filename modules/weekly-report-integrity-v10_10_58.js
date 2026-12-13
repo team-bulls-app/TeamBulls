@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity13';
+  const VERSION='10.10.58-weeklyintegrity14';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -150,6 +150,8 @@
     computeCheckinRequest=canonicalRequest;
   }
   const identity=request=>request?[request.kind,request.requestKey,request.dueDate,request.documentKey||request.requestKey].join('|'):'';
+  const checkinIdFor=(uid,request)=>typeof weeklyCheckinDocId==='function'
+    ?weeklyCheckinDocId(uid,request.documentKey||request.requestKey):'';
   function hasOpenGuard(fn){
     for(let depth=0;depth<20&&typeof fn==='function';depth++,fn=fn.__tbBase){if(fn.__tbWeeklyForm4)return true;}
     return false;
@@ -165,11 +167,13 @@
       opening=true;formRequest=null;
       try{
         const uid=String(CURRENT_USER.uid);
-        const pending=await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.({openingForm:true});
+        const request=await refreshCanonicalRequest(uid);
+        if(!student()||CURRENT_USER.uid!==uid)return false;
+        if(!request.pending){notify(request.suppressedByMonthly?'A atualização mensal tem prioridade. Abra a aba Relatórios para responder ao mensal.':'O próximo relatório estará disponível em '+request.dueDate+'. Para um envio adicional, peça um relatório extra ao treinador.');return false;}
+        const id=checkinIdFor(uid,request);
+        const pending=id?await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.({id,openingForm:true}):null;
         if(pending===true||pending===false)return pending;
         if(!student()||CURRENT_USER.uid!==uid)return false;
-        const request=await refreshCanonicalRequest(uid);
-        if(!request.pending){notify(request.suppressedByMonthly?'A atualização mensal tem prioridade. Abra a aba Relatórios para responder ao mensal.':'O próximo relatório estará disponível em '+request.dueDate+'. Para um envio adicional, peça um relatório extra ao treinador.');return false;}
         formRequest=Object.freeze({...request,studentId:uid});
         return base.apply(this,arguments);
       }catch(error){formRequest=null;notify('Não foi possível confirmar a solicitação no servidor. Tente abrir o relatório novamente.',true);return false;}
@@ -264,7 +268,57 @@
     WEEKLY_CHECKINS=history;
     WEEKLY_CHECKIN_REQUEST=request;
     WEEKLY_CHECKIN_STATE_UID=uid;
-    return request;
+    return {...request,scheduleVersion:queuedScheduleVersion(schedule)};
+  }
+
+  function queuedScheduleVersion(schedule){
+    return `${String(schedule?.nextDueDate||'')}|${Number(schedule?.intervalDays)||7}`;
+  }
+  function civilDate(value){
+    const date=isoDate(value),ms=Date.parse(date+'T00:00:00Z');
+    return date&&Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===date?date:'';
+  }
+  const weeklyError=(reason,message)=>Object.assign(new Error(message),{code:'team-bulls/weekly-'+reason});
+  async function assertQueuedSubmission(opened){
+    const uid=String(CURRENT_USER?.uid||''),user=auth?.currentUser;
+    const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
+    const current=()=>student()&&CURRENT_USER?.uid===uid&&auth?.currentUser===user&&user?.uid===uid&&
+      (revision===null||revision===AUTH_STATE_REVISION);
+    if(!uid||!current())throw weeklyError('session-changed','A sessão mudou antes de verificar o envio semanal.');
+    const due=civilDate(opened?.dueDate),kind=opened?.kind,key=opened?.requestKey,documentKey=opened?.documentKey||key;
+    const validKey=kind==='scheduled'?key==='scheduled:'+due&&
+      (documentKey===key||opened.recovery===true&&documentKey===key+':recovery:v1')
+      :kind==='manual'&&typeof key==='string'&&key.startsWith('manual:')&&key.length>7&&documentKey===key;
+    if(opened?.studentId!==uid||opened.pending!==true||!due||due>today()||!validKey)
+      throw weeklyError('request-invalid','O relatório salvo não tem uma solicitação semanal válida.');
+
+    const read=window.TeamBullsStudentReportSubmitReconciliation?.readWeeklyPeriod;
+    if(typeof read!=='function')throw weeklyError('snapshot-unavailable','A consulta semanal ainda está carregando.');
+    const fresh=await read(uid,{weeklyOnly:true});
+    if(!current())throw weeklyError('session-changed','A sessão mudou durante a consulta semanal.');
+    const {schedule,history}=fresh||{},next=civilDate(schedule?.nextDueDate);
+    if(!schedule||schedule.studentId!==uid||!next)
+      throw weeklyError('schedule-invalid','A programação semanal precisa ser conferida pelo treinador.');
+    if(schedule.enabled===false)throw weeklyError('schedule-disabled','Os relatórios semanais estão desativados nesta conta.');
+    if(!Array.isArray(history))throw weeklyError('snapshot-unavailable','O servidor não confirmou o histórico semanal.');
+
+    // O prazo do relatório guardado fica fixo durante a retomada. A chegada de
+    // uma semana nova ou de um aviso mensal não muda a solicitação já preenchida.
+    const manualMatches=typeof schedule.extraRequestId==='string'&&!!schedule.extraRequestId&&
+      key==='manual:'+schedule.extraRequestId&&due===civilDate(schedule.extraRequestedAt);
+    const scheduledMatches=!opened.scheduleVersion||due>=next&&opened.scheduleVersion===queuedScheduleVersion(schedule);
+    if(!(kind==='manual'?manualMatches:scheduledMatches))
+      throw weeklyError('schedule-changed','A solicitação deste relatório salvo mudou. O original foi mantido neste aparelho.');
+
+    const delivered=history.some(row=>{
+      if(row?.studentId!==uid)return false;
+      if(kind==='manual')return row.requestKey===key;
+      if(row.requestKind==='manual')return false;
+      const samePeriod=row.requestKey===key||!row.requestKey&&civilDate(row.dueDate)===due;
+      return samePeriod&&effectiveSubmittedDate(row)>=due;
+    });
+    if(delivered)throw weeklyError('already-delivered','O servidor já tem um relatório deste período. Confira o histórico.');
+    return true;
   }
 
   function unwrapSubmit(fn){
@@ -298,10 +352,11 @@
         if(wrapped.busy)return false;
         wrapped.busy=true;
         try{
-        const pending=await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.();
-        if(pending===true||pending===false)return pending;
         const opened=formRequest;
         if(!opened||opened.studentId!==uid){status('Abra o relatório novamente antes de enviar.','report-period',new Error('Período indisponível'));return false;}
+        const id=checkinIdFor(uid,opened);
+        const pending=id?await window.TeamBullsStudentReportSubmitReconciliation?.reconcileWeeklyPending?.({id}):null;
+        if(pending===true||pending===false)return pending;
         const modal=document.getElementById('modal-weekly-checkin');
         try{
           status('Confirmando o período do relatório…');
@@ -358,6 +413,7 @@
     canOpenForm:()=>!!formRequest&&student()&&formRequest.studentId===CURRENT_USER.uid,
     submissionRequest:()=>submissionRequest,
     openedRequest:()=>formRequest,
+    assertQueuedSubmission,
     assertSubmissionCurrent:async opened=>{
       const fresh=await refreshCanonicalRequest(String(opened?.studentId||''));
       if(!fresh.pending||identity(opened)!==identity(fresh))throw new Error('A programação mudou. A atualização mensal tem prioridade quando estiver disponível. Suas respostas continuam neste formulário.');
