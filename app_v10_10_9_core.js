@@ -4471,13 +4471,134 @@ async function sendQuestionnaire(){
   }catch(e){ alert('Erro ao enviar relatório: '+cloudWriteError(e,'enviar o relatório')); }
   finally{endAction('send-questionnaire','modal-send-quest');}
 }
+// Os relatórios usam o mesmo calendário da consultoria em todos os aparelhos.
+let reportDayFormatter;
+function reportDateFromTimestamp(value){
+  if(value==null)return '';
+  if(typeof value==='string'&&parseCivilDate(value))return value;
+  try{
+    const millis=typeof value.toMillis==='function'?value.toMillis():typeof value.toDate==='function'?value.toDate().getTime():
+      Number.isFinite(value.seconds)?value.seconds*1000+Number(value.nanoseconds||0)/1e6:
+      typeof value==='number'?value:typeof value==='string'?Date.parse(value):value instanceof Date?value.getTime():NaN;
+    if(!Number.isFinite(millis))return '';
+    reportDayFormatter??=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+    const parts=Object.fromEntries(reportDayFormatter.formatToParts(millis).map(part=>[part.type,part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }catch{return '';}
+}
+function reportToday(){return reportDateFromTimestamp(Date.now())||today();}
+function reportDeliveryDate(report,kind){
+  const weekly=kind==='weekly';
+  if(!report||(!weekly&&report.answered!==true))return '';
+  return reportDateFromTimestamp(weekly?report.createdAt:report.answeredAt)||
+    (parseCivilDate(report.submittedDate)?report.submittedDate:'');
+}
+function reportTimelineDate(report,kind){
+  if(!report)return '';
+  if(kind==='weekly'||report.answered===true)return reportDeliveryDate(report,kind);
+  return parseCivilDate(report.dueDate)?report.dueDate:reportDateFromTimestamp(report.createdAt);
+}
+function reportDateCaption(report,kind){
+  const date=reportTimelineDate(report,kind);
+  if(kind==='weekly'||report?.answered===true)return date?`Entregue em ${fmt(date)}`:'Data de entrega indisponível';
+  if(!date)return 'Data da solicitação indisponível';
+  return `${parseCivilDate(report?.dueDate)?'Prazo':'Solicitado em'} ${fmt(date)}`;
+}
+function reportWrittenDateIndex(report){
+  return (Array.isArray(report?.questions)?report.questions:[]).findIndex(question=>{
+    const plain=normalizedName(question).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[:?.]+$/,'');
+    return /^(data do envio do relatorio|data do relatorio|data da atualizacao|data informada no relatorio)$/.test(plain);
+  });
+}
+function reportWrittenDateValue(report){
+  if(parseCivilDate(report?.writtenReportDate))return report.writtenReportDate;
+  const written=String(report?.answers?.[reportWrittenDateIndex(report)]||'').trim();
+  if(parseCivilDate(written))return written;
+  const parts=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(written);
+  if(!parts)return '';
+  const iso=`${parts[3]}-${parts[2].padStart(2,'0')}-${parts[1].padStart(2,'0')}`;
+  return parseCivilDate(iso)?iso:'';
+}
+function reportAnswerRows(report){
+  const writtenIndex=reportWrittenDateIndex(report),written=reportWrittenDateValue(report);
+  return (Array.isArray(report.questions)?report.questions:[]).map((question,index)=>{
+    const isWritten=index===writtenIndex;
+    const label=isWritten?'Data informada no relatório:':question;
+    const value=isWritten&&written?fmt(written):report.answers?.[index]||'(sem resposta)';
+    const header=report.sectionAt?.[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:'';
+    return `${header}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(label)}</div><div class="a"${isWritten?' data-written-report-answer':''}>${esc(value)}</div></div>`;
+  }).join('');
+}
+function reportDateEditIsCurrent(trainerUid,studentUid,revision){
+  return !!trainerUid&&!!studentUid&&MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===trainerUid&&
+    auth?.currentUser?.uid===trainerUid&&VIEW_STUDENT?.uid===studentUid&&AUTH_STATE_REVISION===revision;
+}
+async function saveWrittenReportDate(report,kind,date,previous,stillViewing){
+  if(!['weekly','questionnaire'].includes(kind)||!report?.id||reportWrittenDateIndex(report)<0||!parseCivilDate(date))
+    throw new Error('Informe uma data válida.');
+  const trainerUid=CURRENT_USER?.uid,studentUid=report.studentId,revision=AUTH_STATE_REVISION;
+  const current=()=>reportDateEditIsCurrent(trainerUid,studentUid,revision)&&stillViewing();
+  if(!current())throw new Error('Abra novamente o relatório deste aluno.');
+  const ref=db.collection(kind==='weekly'?'weeklyCheckins':'questionnaires').doc(String(report.id));
+  await cloudWrite(db.runTransaction(async transaction=>{
+    if(!current())throw new Error('O relatório aberto mudou.');
+    const snapshot=await transaction.get(ref),fresh=snapshot.data();
+    if(!current()||!snapshot.exists||fresh?.studentId!==studentUid||
+       (kind==='questionnaire'&&(fresh.answered!==true||fresh.cancelledAt))||reportWrittenDateIndex(fresh)<0)
+      throw new Error('O relatório não está mais disponível para edição.');
+    if((fresh.writtenReportDate??null)!==previous&&fresh.writtenReportDate!==date)
+      throw new Error('A data foi alterada em outro aparelho. Reabra o relatório para conferir.');
+    if(fresh.writtenReportDate!==date)transaction.update(ref,{writtenReportDate:date});
+  }),'salvar data informada');
+}
+function attachReportDetailDates(host,report,kind,fromTrainer){
+  const panel=document.createElement('div'),line=document.createElement('p');
+  panel.className='quest-view-qa';
+  line.className='photo-weight-meta';
+  line.textContent=reportDateCaption(report,kind);
+  panel.append(line);
+  if(parseCivilDate(report.dueDate)){
+    const due=document.createElement('p');
+    due.textContent=(report.requestKind==='manual'?'Solicitado em ':'Prazo ')+fmt(report.dueDate);
+    panel.append(due);
+  }
+  host.prepend(panel);
+  if(!fromTrainer||reportWrittenDateIndex(report)<0||
+     !reportDateEditIsCurrent(CURRENT_USER?.uid,report.studentId,AUTH_STATE_REVISION))return;
+  const editor=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
+  summary.className='btn-ghost';summary.textContent='Editar data informada';
+  const label=document.createElement('label'),input=document.createElement('input'),button=document.createElement('button'),status=document.createElement('p');
+  label.className='form-group';label.textContent='Data informada no relatório';
+  input.className='form-input';input.type='date';input.required=true;input.value=reportWrittenDateValue(report);
+  label.append(input);
+  button.className='btn-primary';button.type='submit';button.textContent='Salvar data';
+  status.setAttribute('role','status');
+  form.append(label,button,status);editor.append(summary,form);panel.append(editor);
+  const modal=host.closest('.modal-backdrop'),stillViewing=()=>panel.isConnected&&modal?.classList.contains('open');
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(button.disabled||!stillViewing())return;
+    const value=input.value,previous=report.writtenReportDate??null;
+    button.disabled=true;input.disabled=true;status.textContent='Salvando…';
+    try{
+      await saveWrittenReportDate(report,kind,value,previous,stillViewing);
+      report.writtenReportDate=value;
+      if(!stillViewing())return;
+      const answer=host.querySelector('[data-written-report-answer]');
+      if(answer)answer.textContent=fmt(value);
+      status.textContent='Data informada salva.';
+    }catch(error){
+      if(stillViewing())status.textContent=cloudWriteError(error,'salvar a data informada');
+    }finally{button.disabled=false;input.disabled=false;}
+  });
+}
 function renderQuestList(cache,listId,emptyId,fromTrainer){
   const list=document.getElementById(listId);
   const empty=document.getElementById(emptyId);
   if(!cache.length){list.innerHTML='';empty.style.display='block';return;}
   empty.style.display='none';
   list.innerHTML=cache.map(q=>{
-    const d=q.createdAt?.seconds?new Date(q.createdAt.seconds*1000).toLocaleDateString('pt-BR'):'—';
+    const d=esc(reportDateCaption(q,'questionnaire'));
     const tap=q.answered?`viewQuestionnaire('${esc(q.id)}',${fromTrainer})`:(fromTrainer?'':`openAnswerQuestionnaire('${esc(q.id)}')`);
     const photoCount=Array.isArray(q.photoIds)?q.photoIds.length:0;
     const photoLabel=q.answered?(photoCount===6?'6 fotos':photoCount?photoCount+' fotos':'histórico sem fotos'):'6 fotos obrigatórias';
@@ -4616,10 +4737,9 @@ async function viewQuestionnaire(qid,fromTrainer){
   const q=cache.find(x=>x.id===qid);if(!q||!q.answered)return;
   const photoIds=Array.isArray(q.photoIds)?q.photoIds.slice(0,6):[];
   const photoBlock=photoIds.length?`<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid">Carregando as ${photoIds.length} fotos...</div>`:'<div class="no-data-inline">Relatório histórico anterior à obrigatoriedade de seis fotos.</div>';
-  document.getElementById('quest-view-body').innerHTML=photoBlock+q.questions.map((qt,i)=>{
-    const heading=q.sectionAt&&q.sectionAt[i]?`<div class="quest-section-title">${esc(q.sectionAt[i])}</div>`:'';
-    return`${heading}<div class="quest-view-qa"><div class="q">${i+1}. ${esc(qt)}</div><div class="a">${esc(q.answers?.[i]||'(sem resposta)')}</div></div>`;
-  }).join('');
+  const body=document.getElementById('quest-view-body');
+  body.innerHTML=photoBlock+reportAnswerRows(q);
+  attachReportDetailDates(body,q,'questionnaire',fromTrainer);
   openModal('modal-view-quest');
   if(!photoIds.length)return;
   const photos=await Promise.all(photoIds.map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
@@ -7612,14 +7732,26 @@ function buildWeeklyCheckinQuestions(){
   result.questions.forEach((question,index)=>{if(/envie fotos/i.test(question))return;if(result.sectionAt[index])sectionAt[filtered.length]=result.sectionAt[index];filtered.push(question);});
   return{questions:filtered,sectionAt};
 }
+function weeklyCheckinQuestionFieldsHtml(questions,sectionAt){
+  const weightIndex=questions.findIndex(question=>/^peso atual\b/i.test(question));
+  return questions.map((question,index)=>{
+    const isWeight=index===weightIndex;
+    const attributes=`class="form-input" data-weekly-question="${index}" required aria-required="true"`;
+    const field=isWeight
+      ?`<input ${attributes} id="weekly-checkin-weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="Ex.: 82,5"/>`
+      :`<textarea ${attributes} aria-label="${esc(question)}" maxlength="5000" rows="2"></textarea>`;
+    const label=isWeight?question.replace(/:\s*$/,'')+' (kg):':question;
+    const section=sectionAt[index]?`<div class="quest-section-title">${esc(sectionAt[index])}</div>`:'';
+    return `${section}<div class="quest-answer-item"><label${isWeight?' for="weekly-checkin-weight"':''}>${index+1}. ${esc(label)}</label>${field}</div>`;
+  }).join('');
+}
 function openWeeklyCheckinModal(){
   if(!window.TeamBullsWeeklyReportIntegrity?.canOpenForm?.()){showToast('O relatório ainda está carregando. Aguarde e tente novamente.',true);return;}
   if(MODE!=='cloud'||CURRENT_USER?.role!=='student'){alert('O relatório semanal exige login ativo.');return;}
   if(!WEEKLY_CHECKIN_REQUEST){loadWeeklyCheckinState(true).then(request=>{if(request)openWeeklyCheckinModal();else alert('Seu treinador ainda não programou o relatório semanal.');});return;}
   const request=WEEKLY_CHECKIN_REQUEST,{questions,sectionAt}=buildWeeklyCheckinQuestions();
   document.getElementById('weekly-checkin-modal-due').textContent=(request.kind==='manual'?'Solicitação extra':'Entrega programada')+' · '+fmt(request.dueDate)+' · exatamente 6 fotos';
-  document.getElementById('weekly-checkin-weight').value='';
-  document.getElementById('weekly-checkin-questions').innerHTML=questions.map((question,index)=>`${sectionAt[index]?`<div class="quest-section-title">${esc(sectionAt[index])}</div>`:''}<div class="quest-answer-item"><label>${index+1}. ${esc(question)}</label><textarea class="form-input" data-weekly-question="${index}" required aria-required="true" maxlength="5000" rows="2"></textarea></div>`).join('');
+  document.getElementById('weekly-checkin-questions').innerHTML=weeklyCheckinQuestionFieldsHtml(questions,sectionAt);
   clearWeeklyCheckinPreviews();WEEKLY_CHECKIN_FILES=Array(6).fill(null);for(let i=0;i<6;i++){const input=document.getElementById('weekly-photo-'+i),preview=document.getElementById('weekly-photo-preview-'+i);if(input)input.value='';if(preview){preview.removeAttribute('src');preview.classList.remove('active');}}
   const submit=document.getElementById('weekly-checkin-submit-button');
   if(submit)submit.textContent='ENVIAR RELATÓRIO + 6 FOTOS';
@@ -7693,15 +7825,19 @@ async function requestExtraWeeklyCheckin(){
 }
 function renderWeeklyCheckinHistory(items,listId){
   const list=document.getElementById(listId);if(!list)return;if(!items.length){list.innerHTML='<div class="no-data-inline">Nenhum relatório semanal enviado.</div>';return;}
-  list.innerHTML=items.map(item=>{const count=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(fmt(item.submittedDate||item.dueDate))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
+  list.innerHTML=items.map(item=>{const count=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
 }
 const V102_OPEN_TS_QUEST=openTsQuestionnaires;
 openTsQuestionnaires=async function(){await V102_OPEN_TS_QUEST();if(VIEW_STUDENT){const checkins=await fetchWeeklyCheckins(VIEW_STUDENT.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'ts-weekly-checkin-list');}};
 const V102_OPEN_MY_QUEST=openMyQuestionnaires;
 openMyQuestionnaires=async function(){await V102_OPEN_MY_QUEST();if(CURRENT_USER?.uid){const checkins=await fetchWeeklyCheckins(CURRENT_USER.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'my-weekly-checkin-list');}};
 async function viewWeeklyCheckin(id){
-  const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;document.getElementById('weekly-checkin-view-title').textContent=(checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal')+' // '+fmt(checkin.submittedDate||checkin.dueDate);
-  const photoCount=Array.isArray(checkin.photoIds)?checkin.photoIds.length:6,host=document.getElementById('weekly-checkin-view-body');host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid">Carregando ${photoCount===1?'a foto':`as ${photoCount} fotos`}...</div>`+(checkin.questions||[]).map((question,index)=>`${checkin.sectionAt&&checkin.sectionAt[index]?`<div class="quest-section-title">${esc(checkin.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(question)}</div><div class="a">${esc(checkin.answers?.[index]||'(sem resposta)')}</div></div>`).join('');openModal('modal-weekly-checkin-view');
+  const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;
+  document.getElementById('weekly-checkin-view-title').textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';
+  const photoCount=Array.isArray(checkin.photoIds)?checkin.photoIds.length:6,host=document.getElementById('weekly-checkin-view-body');
+  host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid">Carregando ${photoCount===1?'a foto':`as ${photoCount} fotos`}...</div>`+reportAnswerRows(checkin);
+  attachReportDetailDates(host,checkin,'weekly',CURRENT_USER?.role==='trainer');
+  openModal('modal-weekly-checkin-view');
   const photos=await Promise.all((checkin.photoIds||[]).slice(0,6).map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
   const grid=document.getElementById('checkin-view-photo-grid');if(!grid)return;grid.innerHTML=photos.filter(Boolean).map((photo,index)=>`<figure><img src="${esc(photo.src)}" alt="${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}"><figcaption>${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}</figcaption></figure>`).join('')||'<div class="no-data-inline">As fotos não estão disponíveis neste momento.</div>';
 }
@@ -9516,13 +9652,14 @@ sendQuestionnaire=async function(){
 
 renderQuestList=function(cache,listId,emptyId,fromTrainer){
   const list=document.getElementById(listId),empty=document.getElementById(emptyId);if(!list||!empty)return;
-  const visible=(cache||[]).filter(report=>!report.cancelledAt);
+  const visible=(cache||[]).filter(report=>!report.cancelledAt)
+    .sort((a,b)=>reportTimelineDate(b,'questionnaire').localeCompare(reportTimelineDate(a,'questionnaire')));
   if(!visible.length){list.innerHTML='';empty.style.display='block';return;}empty.style.display='none';
   list.innerHTML=visible.map(report=>{
     const mode=v109ReportMode(report),monthly=report.reportType==='monthly';
     const state=report.answered?'answered':monthly?(window.TeamBullsMonthlyReports?.status(report)||'loading'):'pending';
     const label=state==='answered'?'Respondido':state==='scheduled'?'Agendado':state==='superseded'?'Ciclo anterior':state==='loading'?'Atualizando':'Aguardando';
-    const date=report.answered&&report.answeredAt?.seconds?new Date(report.answeredAt.seconds*1000).toLocaleDateString('pt-BR'):monthly?fmt(report.dueDate):report.createdAt?.seconds?new Date(report.createdAt.seconds*1000).toLocaleDateString('pt-BR'):'—';
+    const date=reportDateCaption(report,'questionnaire');
     const tap=report.answered?`viewQuestionnaire(${jsArg(report.id)},${fromTrainer})`:(fromTrainer||state!=='pending'?'':`openAnswerQuestionnaire(${jsArg(report.id)})`),photoCount=Array.isArray(report.photoIds)?report.photoIds.length:0;
     const details=[];if(v109ModeRequiresAnswers(mode))details.push(`${report.questions?.length||0} perguntas obrigatórias`);if(v109ModeRequiresPhotos(mode))details.push(report.answered?`${photoCount||0} fotos`:'6 fotos obrigatórias');
     const cancel=fromTrainer&&!report.answered?`<button type="button" class="btn-ghost" style="margin-top:8px" onclick="event.stopPropagation();cancelQuestionnaireRequest(${jsArg(report.id)})">CANCELAR SOLICITAÇÃO</button>`:'';

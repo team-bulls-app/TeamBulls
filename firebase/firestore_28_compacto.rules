@@ -87,6 +87,20 @@ service cloud.firestore {
       return value is string && value.size() == 10
         && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
+    function writtenReportDateOnCalendar(date) {
+      let year = int(date[0:4]);
+      let month = int(date[5:7]);
+      let day = int(date[8:10]);
+      let leapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+      let lastDay = month == 2 ? (leapYear ? 29 : 28) : (month in [4, 6, 9, 11] ? 30 : 31);
+      return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= lastDay;
+    }
+    function canCorrectWrittenReportDate() {
+      let date = request.resource.data.get('writtenReportDate', null);
+      return trainerOwns(resource.data.studentId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['writtenReportDate'])
+        && (date == null || (isoDate(date) && writtenReportDateOnCalendar(date)));
+    }
     function immutable(field) {
       return request.resource.data.get(field, null) == resource.data.get(field, null);
     }
@@ -328,6 +342,8 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cancelledAt', 'cancelledBy'])
           && request.resource.data.cancelledAt is timestamp
           && request.resource.data.cancelledBy == request.auth.uid);
+      allow update: if resource.data.get('answered', false) == true
+        && canCorrectWrittenReportDate();
       allow delete: if false;
     }
 
@@ -480,7 +496,8 @@ service cloud.firestore {
         && request.resource.data.weight >= 20
         && request.resource.data.weight <= 500
         && request.resource.data.createdAt is timestamp;
-      allow update, delete: if false;
+      allow update: if canCorrectWrittenReportDate();
+      allow delete: if false;
     }
 
     match /progressPhotos/{id} {

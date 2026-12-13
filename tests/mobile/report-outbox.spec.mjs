@@ -12,7 +12,7 @@ const currentDay='2026-12-12',today=()=>currentDay;
 const request={studentId:'student-a',pending:true,kind:'scheduled',requestKey:'scheduled:2026-12-12',dueDate:currentDay};
 const weeklyCheckinDocId=(uid,key)=>uid+'-'+key;
 const weeklyId=weeklyCheckinDocId(request.studentId,request.requestKey);
-const buildWeeklyCheckinQuestions=()=>({questions:['Como foi?'],sectionAt:{}});
+const buildWeeklyCheckinQuestions=()=>({questions:['Como foi?','Peso atual em jejum, ao acordar:'],sectionAt:{1:'4. Peso'}});
 const assertFixtureWeek=async value=>{
   if(value.studentId!==CURRENT_USER.uid||value.requestKey!==request.requestKey)throw new Error('Período alterado');
 };
@@ -79,7 +79,7 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWee
     return row?{status:200,data:row}:{status:404,data:{}};
   });
   const html='<!doctype html><meta charset="utf-8"><section id="student-report-outbox" hidden><p></p></section>'+
-    '<div class="modal-backdrop open" id="modal-weekly-checkin"><input id="weekly-checkin-weight" value="73.4"><textarea data-weekly-question>Resposta semanal</textarea><div id="weekly-checkin-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
+    '<div class="modal-backdrop open" id="modal-weekly-checkin"><textarea data-weekly-question="0">Resposta semanal</textarea><input type="number" id="weekly-checkin-weight" data-weekly-question="1" value="73.4"><div id="weekly-checkin-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
     '<div class="modal-backdrop open" id="modal-answer-quest"><div id="quest-answer-form"><textarea>Resposta escrita</textarea></div><div id="questionnaire-send-status" hidden><p data-report-send-message></p><button data-report-copy-diagnostic></button></div></div>'+
     '<script src="/report-outbox/setup.js"></script>'+[...modules,...(legacyWeekly?['weekly-report-integrity-v10_10_58']:[])].map(name=>`<script src="/report-outbox/${name}.js"></script>`).join('');
   await page.route('**/report-outbox/**',route=>{
@@ -135,8 +135,10 @@ test('weekly report survives a reload with six photos and sends when the same st
   });
   await expect.poll(()=>commits.length).toBe(1);
   expect(commits[0]).toHaveLength(7);
-  const answers=commits[0].at(-1).update.fields.answers.arrayValue.values;
-  expect(answers).toEqual([{stringValue:'Resposta semanal'}]);
+  const fields=commits[0].at(-1).update.fields;
+  expect(fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta semanal'},{stringValue:'73.4'}]);
+  expect(fields.weight).toEqual({doubleValue:73.4});
+  expect(commits[0].slice(0,6).every(write=>write.update.fields.weight.doubleValue===73.4)).toBe(true);
   const encoded=commits[0].slice(0,6).map(write=>write.update.fields.dataUrl.stringValue.split(',')[1]);
   expect(encoded.map(photo=>Buffer.from(photo,'base64').toString())).toEqual(['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']);
   await expect.poll(()=>page.evaluate(()=>TeamBullsStudentReportSubmitReconciliation.state().uncertain)).toBe(1);

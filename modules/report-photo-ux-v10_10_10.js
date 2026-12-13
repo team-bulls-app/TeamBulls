@@ -79,8 +79,9 @@
     viewWeeklyCheckin=async function(id){
       const checkin=(typeof WEEKLY_CHECKINS!=='undefined'&&Array.isArray(WEEKLY_CHECKINS)?WEEKLY_CHECKINS:[]).find(item=>String(item.id)===String(id));if(!checkin)return;
       const photoIds=uniqueIds(checkin.photoIds),title=document.getElementById('weekly-checkin-view-title'),host=document.getElementById('weekly-checkin-view-body');if(!host)return;
-      if(title)title.textContent=(checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal')+' // '+fmt(checkin.submittedDate||checkin.dueDate);
-      host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div>${photoIds.length?'<div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid"></div>':'<div class="no-data-inline">Este relatório não possui fotos disponíveis.</div>'}`+(checkin.questions||[]).map((question,index)=>`${checkin.sectionAt&&checkin.sectionAt[index]?`<div class="quest-section-title">${safe(checkin.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${safe(question)}</div><div class="a">${safe(checkin.answers?.[index]||'(sem resposta)')}</div></div>`).join('');
+      if(title)title.textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';
+      host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div>${photoIds.length?'<div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid"></div>':'<div class="no-data-inline">Este relatório não possui fotos disponíveis.</div>'}`+reportAnswerRows(checkin);
+      attachReportDetailDates(host,checkin,'weekly',CURRENT_USER?.role==='trainer');
       openModal('modal-weekly-checkin-view');
       if(photoIds.length)await renderReportPhotoGrid(photoIds,'checkin-view-photo-grid',reportOwnerUid(checkin));
     };
@@ -94,9 +95,11 @@
       const requiresPhotos=typeof v109ModeRequiresPhotos==='function'?v109ModeRequiresPhotos(mode):photoIds.length>0;
       const requiresAnswers=typeof v109ModeRequiresAnswers==='function'?v109ModeRequiresAnswers(mode):true;
       if(requiresPhotos)parts.push(photoIds.length?'<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid"></div>':'<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>');
-      if(requiresAnswers)parts.push((report.questions||[]).map((question,index)=>`${report.sectionAt&&report.sectionAt[index]?`<div class="quest-section-title">${safe(report.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${safe(question)}</div><div class="a">${safe(report.answers?.[index]||'(sem resposta)')}</div></div>`).join(''));
+      if(requiresAnswers)parts.push(reportAnswerRows(report));
       const title=document.getElementById('quest-view-title');if(title)title.textContent=(typeof v109ReportModeLabel==='function'?v109ReportModeLabel(mode):'Relatório')+' respondido';
-      const body=document.getElementById('quest-view-body');if(!body)return;body.innerHTML=parts.join('');openModal('modal-view-quest');
+      const body=document.getElementById('quest-view-body');if(!body)return;body.innerHTML=parts.join('');
+      attachReportDetailDates(body,report,'questionnaire',fromTrainer);
+      openModal('modal-view-quest');
       if(photoIds.length)await renderReportPhotoGrid(photoIds,'questionnaire-view-photo-grid',reportOwnerUid(report));
     };
     viewQuestionnaire.__tbReportPhotoUx=true;

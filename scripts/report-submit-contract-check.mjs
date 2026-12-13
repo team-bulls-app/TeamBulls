@@ -28,6 +28,12 @@ assert(firebase?.firestore?.rules==='firebase/firestore_28_compacto.rules','fire
 has(rules,'function activeOwner(uid)','Rules perderam a prova de aluno autenticado/ativo.');
 has(rules,'function trainerOwns(uid)','Rules perderam o isolamento treinador → aluno.');
 has(rules,'match /{document=**} { allow read, write: if false; }','Deny-all final das Rules 28 desapareceu.');
+const writtenDatePermission=rules.match(/function canCorrectWrittenReportDate\(\) \{([\s\S]*?)\n    \}/)?.[1]||'';
+has(writtenDatePermission,'return trainerOwns(resource.data.studentId)','Correção da data escrita deve exigir o treinador atualmente vinculado ao aluno.');
+has(writtenDatePermission,"affectedKeys().hasOnly(['writtenReportDate'])",'Treinador não pode alterar dados além da data escrita, incluindo datas automáticas.');
+has(writtenDatePermission,"request.resource.data.get('writtenReportDate', null)",'Correção deve ler o valor que será salvo.');
+has(writtenDatePermission,'(date == null || (isoDate(date) && writtenReportDateOnCalendar(date)))','Correção deve aceitar apenas uma data de calendário ou limpar a edição.');
+assert((rules.match(/canCorrectWrittenReportDate\(\)/g)||[]).length===3,'Permissão de edição deve existir só nos relatórios semanal e solicitado.');
 
 // Questionários: o aluno só conclui o próprio documento e não pode alterar
 // identidade, treinador, perguntas ou metadados estruturais.
@@ -38,9 +44,12 @@ has(rules,"questionnaireMode(resource.data) == 'photos'",'Relatório legado some
 has(rules,"questionnaireMode(resource.data) == 'written'",'Relatório escrito legado perdeu inferência segura.');
 has(rules,"questionnaireMode(resource.data) == 'full'",'Relatório completo perdeu inferência segura.');
 has(rules,'request.resource.data.photoIds.size() == 6','Fluxos fotográficos deixaram de exigir exatamente seis IDs.');
+const questionnaire=rules.slice(rules.indexOf('match /questionnaires/{id}'),rules.indexOf('match /pushDevices/{uid}'));
+assert(/allow update: if resource\.data\.get\('answered', false\) == true\s*&& canCorrectWrittenReportDate\(\);/.test(questionnaire),
+  'Treinador só pode corrigir a data escrita de um relatório solicitado respondido.');
 
 // Semanais: criação é do próprio aluno, vinculada à solicitação/agenda,
-// usa exatamente o schema e os seis IDs determinísticos e fica imutável.
+// usa exatamente o schema e os seis IDs determinísticos. Só a data escrita é editável pelo treinador.
 has(rules,'function weeklyPhotoIdsMatch(id, data)','Rules perderam o vínculo determinístico dos seis IDs de foto semanal.');
 has(rules,'function weeklyRequestMatchesSchedule(data)','Rules perderam o vínculo entre relatório semanal e agenda legítima.');
 has(rules,'match /weeklyCheckins/{id}','Rules não cobrem relatórios semanais.');
@@ -61,7 +70,9 @@ has(weekly,'request.resource.data.answers.size() == request.resource.data.questi
 has(weekly,'weeklyPhotoIdsMatch(id, request.resource.data)','Semanal não exige os seis IDs determinísticos do próprio documento.');
 has(weekly,'request.resource.data.weight >= 20','Semanal perdeu limite mínimo de peso.');
 has(weekly,'request.resource.data.weight <= 500','Semanal perdeu limite máximo de peso.');
-has(weekly,'allow update, delete: if false','Semanal confirmado voltou a ser mutável.');
+has(weekly,'allow update: if canCorrectWrittenReportDate();','Relatório semanal precisa restringir alterações à data escrita.');
+has(weekly,'allow delete: if false;','Relatório semanal não pode ser excluído.');
+assert((weekly.match(/allow update:/g)||[]).length===1,'Relatório semanal ganhou uma segunda permissão de alteração.');
 has(rules,"data.requestKey == 'scheduled:' + data.dueDate",'Solicitação semanal programada não amarra requestKey à data.');
 has(rules,"data.requestKey == 'manual:' + checkinScheduleData(data.studentId).get('extraRequestId', '')",'Solicitação semanal extra não amarra requestKey ao pedido do treinador.');
 has(rules,"data.dueDate == checkinScheduleData(data.studentId).get('extraRequestedAt', '')",'Relatório extra não amarra a data ao pedido do treinador.');

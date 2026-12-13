@@ -361,16 +361,18 @@
 
   function latestScheduledCheckin(checkins){
     return (Array.isArray(checkins)?checkins:[])
-      .filter(item=>String(item?.requestKind||'scheduled')!=='manual'&&validIsoDate(item?.submittedDate))
-      .sort((a,b)=>String(b.submittedDate).localeCompare(String(a.submittedDate))||String(b.id||'').localeCompare(String(a.id||'')))[0]||null;
+      .filter(item=>String(item?.requestKind||'scheduled')!=='manual')
+      .map(item=>({item,date:reportDeliveryDate(item,'weekly')}))
+      .filter(entry=>entry.date)
+      .sort((a,b)=>b.date.localeCompare(a.date)||String(b.item.id||'').localeCompare(String(a.item.id||'')))[0]||null;
   }
   function nextScheduledDueFromSubmission(schedule,checkins){
     if(!schedule||!validIsoDate(schedule.nextDueDate))return'';
     const last=latestScheduledCheckin(checkins);if(!last)return String(schedule.nextDueDate);
     const interval=Math.max(1,Math.min(31,Number(schedule.intervalDays)||7));
-    const stored=String(schedule.nextDueDate),lastDue=String(last.dueDate||'');
-    if(validIsoDate(lastDue)&&stored!==lastDue&&stored>String(last.submittedDate))return stored;
-    return addDaysIso(last.submittedDate,interval);
+    const stored=String(schedule.nextDueDate),lastDue=String(last.item.dueDate||'');
+    if(validIsoDate(lastDue)&&stored!==lastDue&&stored>last.date)return stored;
+    return addDaysIso(last.date,interval);
   }
   if(typeof computeCheckinRequest==='function'){
     computeCheckinRequest=function(schedule,checkins){
@@ -409,7 +411,7 @@
         if(intervalInput)intervalInput.value='7';
         if(state){state.textContent=doc.exists?'PROGRAMADO':'NÃO SALVO';state.className='quest-status '+(doc.exists?'answered':'pending');}
         const last=latestScheduledCheckin(checkins);
-        if(help)help.textContent=last?`Último relatório enviado em ${fmt(last.submittedDate)}. Próximo envio automático em ${fmt(effectiveDue)} (7 dias após o envio).`:'Nenhum relatório recebido ainda. Salve a primeira data para iniciar a cobrança semanal.';
+          if(help)help.textContent=last?`Último relatório enviado em ${fmt(last.date)}. Próximo envio automático em ${fmt(effectiveDue)}.`:'Nenhum relatório recebido ainda. Salve a primeira data para iniciar a cobrança semanal.';
         const note=document.getElementById('trainer-cycle-link-note');
         if(note&&TRAINER_CHECKIN_SCHEDULE){const start=TRAINER_CHECKIN_SCHEDULE.cycleStartDate,update=TRAINER_CHECKIN_SCHEDULE.cycleUpdateDate;note.innerHTML=start&&update?`Ciclo alinhado: início <b>${esc(fmt(start))}</b> · atualização <b>${esc(fmt(update))}</b> · relatórios a cada 7 dias após cada envio.`:'Defina as datas do treino ou da dieta ativa para alinhar automaticamente as semanas e relatórios.';}
       }catch(error){
@@ -512,8 +514,8 @@
   window.openFeedbackForWeeklyReport=function(id){
     const item=(WEEKLY_CHECKINS||[]).find(report=>String(report.id)===String(id));if(!item||!VIEW_STUDENT)return;
     if(item.studentId&&String(item.studentId)!==String(VIEW_STUDENT.uid))return;
-    const date=item.submittedDate||item.dueDate||today();
-    openFeedbackModal(item.requestKind==='manual'?'extra':'weekly_report',{sourceType:'weekly_report',sourceId:String(item.id),sourceDate:String(date),title:item.requestKind==='manual'?`Feedback extra de ${fmt(date)}`:`Relatório semanal de ${fmt(date)}`});
+    const date=reportDeliveryDate(item,'weekly'),label=item.requestKind==='manual'?'Feedback extra':'Relatório semanal';
+    openFeedbackModal(item.requestKind==='manual'?'extra':'weekly_report',{sourceType:'weekly_report',sourceId:String(item.id),sourceDate:date,title:date?`${label} de ${fmt(date)}`:label});
   };
   if(typeof renderWeeklyCheckinHistory==='function'){
     renderWeeklyCheckinHistory=function(items,listId){
@@ -522,7 +524,7 @@
       const trainer=CURRENT_USER?.role==='trainer'&&String(listId)==='ts-weekly-checkin-list';
       list.innerHTML=items.map(item=>{
         const count=Array.isArray(item.photoIds)?item.photoIds.length:6;
-        const card=`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(fmt(item.submittedDate||item.dueDate))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos${item.dueDate?' · Período: '+esc(fmt(item.dueDate)):''}</small></div><span class="exercise-row-arrow">›</span></button>`;
+        const card=`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos${item.dueDate?' · Prazo '+esc(fmt(item.dueDate)):''}</small></div><span class="exercise-row-arrow">›</span></button>`;
         return trainer?`<div class="tb-weekly-report-actions">${card}<button type="button" class="btn-add-set tb-report-feedback-btn" onclick="openFeedbackForWeeklyReport(${jsArg(item.id)})">FEEDBACK EXTENSO</button></div>`:card;
       }).join('');
     };

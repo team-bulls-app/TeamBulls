@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts2',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts3',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -29,7 +29,26 @@
   const same=(a,b)=>a&&b&&a.owner===b.owner&&a.subject===b.subject&&a.id===b.id;
   function controls(modal){return[...modal.querySelectorAll('input,select,textarea')].filter(el=>!el.closest('[data-workflow-draft-bar],.tb-workspace-foods,#tb-meal-portion-tool')&&!['password','file','hidden','button','submit','reset'].includes(el.type)&&!el.disabled&&!el.readOnly);}
   function identity(el,index){const row=el.closest('.performed-set-row,.plan-set-row');if(row){const rows=[...row.parentElement.querySelectorAll('.performed-set-row,.plan-set-row')];return 'row:'+rows.indexOf(row)+'|field:'+(el.dataset.f||Object.keys(el.dataset).join('|')||index);}return (el.id||el.getAttribute('data-weekly-question')!==null)?'id:'+el.id+'|weekly:'+el.getAttribute('data-weekly-question'):el.getAttribute('data-question-index')!==null?'question:'+el.getAttribute('data-question-index'):'position:'+index;}
-  function fields(modal){return controls(modal).map((el,index)=>({key:identity(el,index),type:el.type||el.tagName,label:String(el.closest('.quest-answer-item,.form-group,label')?.querySelector('label,.form-label')?.textContent||'').trim().slice(0,180),value:el.type==='checkbox'||el.type==='radio'?!!el.checked:String(el.value||'').slice(0,30000)}));}
+  function controlLabel(el){return String(el.closest('.quest-answer-item,.form-group,label')?.querySelector('label,.form-label')?.textContent||'').trim().slice(0,180);}
+  function fields(modal){return controls(modal).map((el,index)=>({key:identity(el,index),type:el.type||el.tagName,label:controlLabel(el),value:el.type==='checkbox'||el.type==='radio'?!!el.checked:String(el.value||'').slice(0,30000)}));}
+  function recoverableWeight(value){
+    const match=/^(\d{1,3}(?:[.,]\d+)?)(?:\s*kg)?$/i.exec(String(value??'').normalize('NFKC').trim());
+    const weight=Number(match?.[1].replace(',','.'));
+    return weight>=20&&weight<=500?String(weight):'';
+  }
+  function weeklyDraftFields(stored,elements){
+    const weight=elements.find(el=>el.id==='weekly-checkin-weight'&&el.hasAttribute('data-weekly-question'));
+    if(!weight)return stored;
+    const key=identity(weight,elements.indexOf(weight));
+    if(stored.some(field=>field.key===key))return stored;
+    const oldWeightKey='id:weekly-checkin-weight|weekly:null';
+    const oldAnswerKey='id:|weekly:'+weight.getAttribute('data-weekly-question');
+    const oldWeight=stored.find(field=>field.key===oldWeightKey&&field.type==='number');
+    const oldAnswer=stored.find(field=>field.key===oldAnswerKey&&field.type==='textarea'&&/^\d+\.\s+peso atual\b/i.test(field.label));
+    const recovered=recoverableWeight(oldAnswer?.value)||recoverableWeight(oldWeight?.value);
+    if(!recovered)return stored;
+    return [...stored.filter(field=>field!==oldWeight&&field!==oldAnswer),{key,type:weight.type,label:controlLabel(weight),value:recovered}];
+  }
   function photoFiles(id){
     const list=id==='modal-weekly-checkin'?value(()=>WEEKLY_CHECKIN_FILES):id==='modal-answer-quest'?value(()=>QUESTIONNAIRE_REPORT_FILES):[];
     return Array.isArray(list)?list.map((file,index)=>file instanceof Blob?{file,index,id:(id==='modal-weekly-checkin'?'weekly-photo-':'report-photo-')+index}:null).filter(Boolean):[];
@@ -70,7 +89,17 @@
   async function restore(state,record){
     if(!same(state.scope,scope(state.id))||!state.modal.classList.contains('open'))return false;state.restoring=true;let skipped=0;
     try{
-      const apply=()=>{const elements=controls(state.modal);for(const field of record.fields||[]){const index=elements.findIndex((el,i)=>identity(el,i)===field.key);if(index<0){skipped++;continue;}const el=elements[index],label=String(el.closest('.quest-answer-item,.form-group,label')?.querySelector('label,.form-label')?.textContent||'').trim().slice(0,180);if(label!==field.label||field.type!==(el.type||el.tagName)){skipped++;continue;}if(['checkbox','radio'].includes(el.type))el.checked=!!field.value;else el.value=field.value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}};
+      const apply=()=>{
+        const elements=controls(state.modal),stored=record.fields||[];
+        const saved=state.id==='modal-weekly-checkin'?weeklyDraftFields(stored,elements):stored;
+        for(const field of saved){
+          const el=elements.find((item,index)=>identity(item,index)===field.key);
+          if(!el||controlLabel(el)!==field.label||field.type!==(el.type||el.tagName)){skipped++;continue;}
+          if(['checkbox','radio'].includes(el.type))el.checked=!!field.value;else el.value=field.value;
+          el.dispatchEvent(new Event('input',{bubbles:true}));
+          el.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+      };
       apply();
       if(record.shape?.sets&&['modal-session','modal-edit-session'].includes(state.id)&&typeof addSetRow==='function'){for(let i=state.modal.querySelectorAll('.performed-set-row').length;i<Math.min(60,record.shape.sets);i++)(state.id==='modal-edit-session'?addEditSetRow:addSetRow)('','');apply();}
       if(record.shape?.prescription&&state.id==='modal-prescription'&&typeof addPrescriptionSetRow==='function'){for(let i=state.modal.querySelectorAll('.plan-set-row').length;i<Math.min(60,record.shape.prescription);i++)addPrescriptionSetRow();apply();}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 const read=p=>fs.readFileSync(p,'utf8');const digest=p=>createHash('sha256').update(read(p).replace(/\r\n/g,'\n')).digest('hex');
-assert.equal(digest('firebase/firestore_28_compacto.rules'),'ab889038f1dd1911e8ed7c2243bd3cb6facaa14f1910a5282ff43c5a19ba0f7d','Rules 28 must remain unchanged');
+assert.equal(digest('firebase/firestore_28_compacto.rules'),'f162ac9c56ea44e38365441a4026885aa477a89238e124921363cd8b57865234','Rules 28 must retain approved access, including the written report date');
 assert.equal(digest('firebase/storage_6.rules'),'e34f0387a67114f6b841f0013517e433101b2e8148c383ef59b12c7c704db856','Storage 6 must remain unchanged');
 const client=read('modules/trainer-student-administration-v10_10_71.js'),profile=read('modules/student-home-profile-v10_10_12.js'),backend=read('functions/student-administration-trigger.js');
 assert(backend.includes('enforceAppCheck:true')&&backend.includes('verifyIdToken(token,true)'),'Callable must enforce App Check and token revocation');
@@ -16,4 +16,4 @@ assert(config.indexOf("'./modules/security-hardening-v10_10_9.js")<config.indexO
 assert(config.indexOf("'./modules/trainer-student-administration-v10_10_71.js")<config.indexOf("'./modules/student-home-profile-v10_10_12.js"),'Nickname editor must have its authenticated transport ready');
 assert(read('sw.js').includes("'/modules/trainer-student-administration-v10_10_71.js'"),'Administration bridge must be network-first');
 assert(read('index.html').includes("connect-src 'self' https://southamerica-east1-teamms-app.cloudfunctions.net"));
-console.log('PASS administration security contract: unchanged Rules 28/6, server-only registry/preferences, App Check, revoked-token rejection, scoped origin, session guards and coherent delivery.');
+console.log('PASS administration security contract: approved Rules 28/6, server-only registry/preferences, App Check, revoked-token rejection, scoped origin, session guards and coherent delivery.');

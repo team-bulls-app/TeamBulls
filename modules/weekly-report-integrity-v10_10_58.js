@@ -26,6 +26,7 @@
   let recoveredRequestKeys=0;
 
   const student=()=>{try{return CURRENT_USER?.role==='student'&&MODE==='cloud'&&!!db&&!!auth?.currentUser;}catch(error){return false;}};
+  const scheduleToday=()=>typeof reportToday==='function'?reportToday():today();
   const stampMs=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.toDate)return value.toDate().getTime();if(value?.seconds)return Number(value.seconds)*1000;return 0;}catch(error){return 0;}};
   const isoDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?String(value):'';
   const localStampDate=value=>{try{
@@ -44,7 +45,8 @@
     // createdAt é timestamp do servidor e representa quando o documento realmente
     // entrou no Firestore. Ele corrige históricos em que submittedDate ficou preso
     // no período anterior (ex.: envio feito dia 20 ainda exibido como dia 14).
-    return localStampDate(row?.createdAt)||isoDate(row?.submittedDate)||isoDate(row?.dueDate);
+    return typeof reportDeliveryDate==='function'?reportDeliveryDate(row,'weekly'):
+      localStampDate(row?.createdAt)||isoDate(row?.submittedDate);
   }
   function normalizeWeeklyRow(row){
     if(!row||typeof row!=='object')return row;
@@ -111,8 +113,8 @@
     return prepared;
   }
 
-  const prioritize=(request,schedule)=>window.TeamBullsMonthlyReports?.prioritizeWeekly?.(request,schedule)||request;
-  function dueWindow(firstDue,interval,now=today()){
+  const prioritize=(request,schedule,date,sources)=>window.TeamBullsMonthlyReports?.prioritizeWeekly?.(request,schedule,date,sources)||request;
+  function dueWindow(firstDue,interval,now=scheduleToday()){
     if(!isoDate(firstDue)||!isoDate(now)||!Number.isInteger(interval)||interval<1)return null;
     const elapsedDays=(Date.parse(now)-Date.parse(firstDue))/86400000;
     if(!Number.isFinite(elapsedDays))return null;
@@ -121,12 +123,13 @@
       overdueCount:Math.max(0,Math.ceil(elapsedDays/interval))
     };
   }
-  function canonicalRequest(schedule,rows){
+  function canonicalRequest(schedule,rows,sources){
     if(!schedule||schedule.enabled===false||!isoDate(schedule.nextDueDate))return null;
+    const date=isoDate(sources?.date)||scheduleToday();
     const history=historyForRequestCalculation((rows||[]).map(normalizeWeeklyRow));
     const completed=new Set(history.map(row=>String(row.requestKey||'')));
     const manualKey='manual:'+String(schedule.extraRequestId||'');
-    if(schedule.extraRequestId&&!completed.has(manualKey))return prioritize({kind:'manual',requestId:String(schedule.extraRequestId),dueDate:String(schedule.extraRequestedAt||today()),requestKey:manualKey,pending:true},schedule);
+    if(schedule.extraRequestId&&!completed.has(manualKey))return prioritize({kind:'manual',requestId:String(schedule.extraRequestId),dueDate:String(schedule.extraRequestedAt||date),requestKey:manualKey,pending:true},schedule,date,sources);
     const scheduled=history.filter(row=>row.requestKind!=='manual'&&isoDate(row.submittedDate)).sort((a,b)=>b.submittedDate.localeCompare(a.submittedDate));
     const last=scheduled[0],interval=Math.max(1,Math.min(31,Math.trunc(Number(schedule.intervalDays)||7)));
     let due=String(schedule.nextDueDate);
@@ -135,15 +138,15 @@
       // Otherwise count from the actual submission, never from an early duplicate's dueDate.
       if(!(due>last.submittedDate&&!completed.has('scheduled:'+due)))due=addDaysIso(last.submittedDate,interval);
     }
-    const aligned=prioritize({kind:'scheduled',requestId:'',dueDate:due,requestKey:'scheduled:'+due,pending:due<=today()},schedule);
+    const aligned=prioritize({kind:'scheduled',requestId:'',dueDate:due,requestKey:'scheduled:'+due,pending:due<=date},schedule,date,sources);
     if(aligned.suppressedByMonthly)return aligned;
-    const period=dueWindow(aligned.dueDate,interval);
+    const period=dueWindow(aligned.dueDate,interval,date);
     due=period?.dueDate||aligned.dueDate;
     const requestKey='scheduled:'+due;
     const occupied=history.filter(row=>row.requestKey===requestKey);
     const recovery=occupied.length>0&&occupied.every(row=>isoDate(row.submittedDate)&&row.submittedDate<due);
     if(occupied.length&&!recovery)return null;
-    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=today(),overdueCount:period?.overdueCount||0,...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
+    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=date,overdueCount:period?.overdueCount||0,...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
   }
   function installRequestGuard(){
     if(typeof computeCheckinRequest!=='function')return;
