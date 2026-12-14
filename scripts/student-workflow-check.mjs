@@ -304,7 +304,7 @@ const navigation=vm.createContext({
   requestAnimationFrame:fn=>frames.push(fn),
   document:{scrollingElement:page,querySelectorAll:()=>screens,getElementById:id=>id==='app'?application:screens.find(node=>node.id===id)}
 });
-vm.runInContext(['isNavigationCurrent','resetScreenScroll','showScreen'].map(source).join('\n'),navigation);
+vm.runInContext('const photoObservers=new WeakMap();\n'+['clearSecureImages','isNavigationCurrent','resetScreenScroll','showScreen'].map(source).join('\n'),navigation);
 for(const screen of screens){
   for(const node of [page,application,screen]){node.scrollTop=72;node.scrollLeft=12;}
   if(/^(?:screen-trainer(?:-|$)|screen-ts-)/.test(screen.id)){

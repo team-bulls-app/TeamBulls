@@ -3,6 +3,9 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const read=p=>fs.readFileSync(p,'utf8');
 const context={console,Date,setTimeout:()=>0,clearTimeout(){},CURRENT_USER:{role:'trainer'},MODE:'cloud',db:{},window:{addEventListener(){}},document:{addEventListener(){},getElementById(){return null;}}};
+context.Date=class extends Date{
+  static now(){return Date.parse((context.today?.()||'2026-09-22')+'T15:00:00Z');}
+};
 vm.createContext(context);
 vm.runInContext(read('modules/weekly-report-integrity-v10_10_58.js'),context);
 const integrity=context.window.TeamBullsWeeklyReportIntegrity;
