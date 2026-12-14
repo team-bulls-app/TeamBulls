@@ -4,47 +4,15 @@
   if(window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__)return;
   window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__=true;
 
-  const VERSION='10.10.10-reportphotos2';
-  const MAX_RECORD_CACHE=180;
-  const recordCache=new Map();
+  const VERSION='10.10.10-reportphotos3';
   let photoViewRequest=0;
 
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const uniqueIds=values=>[...new Set((Array.isArray(values)?values:[]).map(value=>String(value||'').trim()).filter(Boolean))].slice(0,6);
-  const recordKey=(uid,id)=>String(uid||'')+':'+String(id||'');
-
-  function rememberRecord(uid,record){
-    if(!uid||!record?.id)return;
-    const key=recordKey(uid,record.id);recordCache.delete(key);recordCache.set(key,record);
-    while(recordCache.size>MAX_RECORD_CACHE)recordCache.delete(recordCache.keys().next().value);
-  }
-  function cachedRecord(uid,id){
-    const key=recordKey(uid,id),cached=recordCache.get(key);if(cached)return cached;
-    try{
-      if(typeof PHOTOS_CACHE_UID!=='undefined'&&String(PHOTOS_CACHE_UID||'')===String(uid)&&Array.isArray(PHOTOS_CACHE)){
-        const found=PHOTOS_CACHE.find(item=>String(item.id)===String(id));if(found){rememberRecord(uid,found);return found;}
-      }
-    }catch(error){}
-    return null;
-  }
   function normalizeRecord(uid,doc){
     if(!doc?.exists)return null;const raw=doc.data()||{};
     if(raw.userId&&String(raw.userId)!==String(uid))return null;
     return{...raw,id:doc.id,userId:String(raw.userId||uid),dataUrl:typeof safePhotoDataUrl==='function'?safePhotoDataUrl(raw.dataUrl):String(raw.dataUrl||''),photoPath:typeof safePhotoPath==='function'?safePhotoPath(raw.photoPath):String(raw.photoPath||''),thumbPath:typeof safePhotoPath==='function'?safePhotoPath(raw.thumbPath):String(raw.thumbPath||'')};
-  }
-  function seedGlobalPhotoCache(uid,records){
-    if(!uid||!Array.isArray(records)||!records.length)return;
-    try{
-      if(typeof PHOTOS_CACHE==='undefined')return;
-      if(typeof PHOTOS_CACHE_UID!=='undefined'&&String(PHOTOS_CACHE_UID||'')!==String(uid)){
-        PHOTOS_CACHE=[];PHOTOS_CACHE_UID=uid;
-      }
-      for(const record of records){
-        const index=PHOTOS_CACHE.findIndex(item=>String(item.id)===String(record.id));
-        if(index>=0)PHOTOS_CACHE[index]={...record,...PHOTOS_CACHE[index]};
-        else PHOTOS_CACHE.push(record);
-      }
-    }catch(error){console.warn('[Team Bulls] Cache visual de fotos não pôde ser preparado.',error);}
   }
 
   async function fetchMissingRecords(uid,ids){
@@ -69,16 +37,6 @@
     return found.concat(fallback.filter(Boolean));
   }
 
-  async function reportPhotoRecords(uid,photoIds){
-    const ids=uniqueIds(photoIds),byId=new Map(),missing=[];
-    for(const id of ids){const record=cachedRecord(uid,id);if(record)byId.set(id,record);else missing.push(id);}
-    if(missing.length){
-      const fetched=await fetchMissingRecords(uid,missing);
-      for(const record of fetched){rememberRecord(uid,record);byId.set(String(record.id),record);}
-    }
-    const ordered=ids.map(id=>byId.get(id)).filter(Boolean);seedGlobalPhotoCache(uid,ordered);return ordered;
-  }
-
   function installStyles(){
     if(document.getElementById('tb-report-photo-ux-style'))return;
     const style=document.createElement('style');style.id='tb-report-photo-ux-style';style.textContent=`
@@ -95,18 +53,22 @@
 
   async function renderReportPhotoGrid(photoIds,gridId,uid){
     const grid=document.getElementById(gridId),ids=uniqueIds(photoIds);if(!grid)return;
+    const viewer=CURRENT_USER?.uid,navigation=NAVIGATION_SEQ;
     if(!ids.length){grid.innerHTML='<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>';return;}
     grid.innerHTML=ids.map(()=>'<div class="tb-report-photo-skeleton" aria-hidden="true"></div>').join('');
-    const records=await reportPhotoRecords(uid,ids);if(!grid.isConnected)return;
+    const records=await fetchMissingRecords(uid,ids);
+    if(!grid.isConnected||!grid.closest('.modal-backdrop')?.classList.contains('open')||CURRENT_USER?.uid!==viewer||NAVIGATION_SEQ!==navigation)return;
     const byId=new Map(records.map(record=>[String(record.id),record]));
     grid.innerHTML=ids.map((id,index)=>{
       const record=byId.get(id);if(!record)return'<div class="no-data-inline">Foto indisponível</div>';
-      const direct=(typeof safePhotoDataUrl==='function'?safePhotoDataUrl(record.dataUrl):'')||record._photoThumbSrc||'';
       const pose=String(record.pose||((typeof CHECKIN_POSES!=='undefined'&&CHECKIN_POSES[index])||'Foto'));
-      return`<button type="button" class="tb-report-photo-button" data-tb-report-photo="${safe(id)}" aria-label="Abrir ${safe(pose)} em tamanho maior"><img ${direct?`src="${safe(direct)}"`:''} data-photo-record="progress" data-photo-id="${safe(id)}" loading="lazy" decoding="async" alt="${safe(pose)}"><span>${safe(pose)} · TOQUE PARA AMPLIAR</span></button>`;
+      return`<button type="button" class="tb-report-photo-button" data-tb-report-photo="${safe(id)}" aria-label="Abrir ${safe(pose)} em tamanho maior"><img data-photo-record="progress" data-photo-id="${safe(id)}" loading="lazy" decoding="async" alt="${safe(pose)}"><span>${safe(pose)} · TOQUE PARA AMPLIAR</span></button>`;
     }).join('');
-    grid.querySelectorAll('[data-tb-report-photo]').forEach(button=>button.addEventListener('click',()=>{if(typeof openPhotoView==='function')openPhotoView(button.dataset.tbReportPhoto,true);}));
-    if(typeof hydrateSecureImages==='function')hydrateSecureImages(grid);
+    grid.querySelectorAll('[data-tb-report-photo]').forEach(button=>button.addEventListener('click',()=>{
+      const id=button.dataset.tbReportPhoto;
+      if(CURRENT_USER?.uid===viewer&&NAVIGATION_SEQ===navigation)openPhotoView(id,true,byId.get(id));
+    }));
+    hydrateSecureImages(grid,id=>byId.get(id));
   }
 
   function reportOwnerUid(record){
@@ -117,8 +79,9 @@
     viewWeeklyCheckin=async function(id){
       const checkin=(typeof WEEKLY_CHECKINS!=='undefined'&&Array.isArray(WEEKLY_CHECKINS)?WEEKLY_CHECKINS:[]).find(item=>String(item.id)===String(id));if(!checkin)return;
       const photoIds=uniqueIds(checkin.photoIds),title=document.getElementById('weekly-checkin-view-title'),host=document.getElementById('weekly-checkin-view-body');if(!host)return;
-      if(title)title.textContent=(checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal')+' // '+fmt(checkin.submittedDate||checkin.dueDate);
-      host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div>${photoIds.length?'<div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid"></div>':'<div class="no-data-inline">Este relatório não possui fotos disponíveis.</div>'}`+(checkin.questions||[]).map((question,index)=>`${checkin.sectionAt&&checkin.sectionAt[index]?`<div class="quest-section-title">${safe(checkin.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${safe(question)}</div><div class="a">${safe(checkin.answers?.[index]||'(sem resposta)')}</div></div>`).join('');
+      if(title)title.textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';
+      host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div>${photoIds.length?'<div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid"></div>':'<div class="no-data-inline">Este relatório não possui fotos disponíveis.</div>'}`+reportAnswerRows(checkin);
+      attachReportDetailDates(host,checkin,'weekly',CURRENT_USER?.role==='trainer');
       openModal('modal-weekly-checkin-view');
       if(photoIds.length)await renderReportPhotoGrid(photoIds,'checkin-view-photo-grid',reportOwnerUid(checkin));
     };
@@ -132,9 +95,11 @@
       const requiresPhotos=typeof v109ModeRequiresPhotos==='function'?v109ModeRequiresPhotos(mode):photoIds.length>0;
       const requiresAnswers=typeof v109ModeRequiresAnswers==='function'?v109ModeRequiresAnswers(mode):true;
       if(requiresPhotos)parts.push(photoIds.length?'<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="tb-report-photo-help">Miniaturas leves são carregadas primeiro. Toque em uma foto para abrir a versão completa.</div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid"></div>':'<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>');
-      if(requiresAnswers)parts.push((report.questions||[]).map((question,index)=>`${report.sectionAt&&report.sectionAt[index]?`<div class="quest-section-title">${safe(report.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${safe(question)}</div><div class="a">${safe(report.answers?.[index]||'(sem resposta)')}</div></div>`).join(''));
+      if(requiresAnswers)parts.push(reportAnswerRows(report));
       const title=document.getElementById('quest-view-title');if(title)title.textContent=(typeof v109ReportModeLabel==='function'?v109ReportModeLabel(mode):'Relatório')+' respondido';
-      const body=document.getElementById('quest-view-body');if(!body)return;body.innerHTML=parts.join('');openModal('modal-view-quest');
+      const body=document.getElementById('quest-view-body');if(!body)return;body.innerHTML=parts.join('');
+      attachReportDetailDates(body,report,'questionnaire',fromTrainer);
+      openModal('modal-view-quest');
       if(photoIds.length)await renderReportPhotoGrid(photoIds,'questionnaire-view-photo-grid',reportOwnerUid(report));
     };
     viewQuestionnaire.__tbReportPhotoUx=true;
@@ -144,8 +109,8 @@
   // em segundo plano. Isso também melhora a aba Fotos sem mudar o download original.
   if(typeof openPhotoView==='function'&&!openPhotoView.__tbReportPhotoUx){
     const base=openPhotoView;
-    const wrapped=async function(pid,readonly){
-      const p=typeof PHOTOS_CACHE!=='undefined'&&Array.isArray(PHOTOS_CACHE)?PHOTOS_CACHE.find(item=>String(item.id)===String(pid)):null;
+    const wrapped=async function(pid,readonly,reportRecord){
+      const p=reportRecord||PHOTOS_CACHE.find(item=>String(item.id)===String(pid));
       if(!p)return base.apply(this,arguments);
       const request=++photoViewRequest;CUR_PHOTO_ID=pid;
       const title=document.getElementById('photo-view-title');if(title)title.textContent='Evidência // '+fmt(p.date);
@@ -155,7 +120,7 @@
       const deleteButton=document.getElementById('btn-delete-photo');if(deleteButton)deleteButton.style.display=(readonly||p.checkinId||p.reportId||p.questionnaireId)?'none':'block';
       if(!document.getElementById('modal-photo-view')?.classList.contains('open'))openModal('modal-photo-view');
       let fullReady=false;const context=capturePhotoReadContext(p),result=base.apply(this,arguments),viewerRequest=PHOTO_VIEW_REQUEST;
-      Promise.resolve(typeof resolvePhotoSource==='function'?resolvePhotoSource(p,{full:false}):'').then(src=>{
+      if(!p.hasLegacyProgressImage)Promise.resolve(resolvePhotoSource(p,{full:false})).then(src=>{
         if(!fullReady&&request===photoViewRequest&&viewerRequest===PHOTO_VIEW_REQUEST&&photoReadContextCurrent(context)&&String(CUR_PHOTO_ID)===String(pid)&&document.getElementById('modal-photo-view')?.classList.contains('open')&&src&&img)img.src=src;
       }).catch(()=>{});
       try{const opened=await result;fullReady=opened===true;return opened;}
@@ -168,5 +133,5 @@
   }
 
   installStyles();
-  window.TeamBullsReportPhotoUX=Object.freeze({version:VERSION,cacheSize:()=>recordCache.size});
+  window.TeamBullsReportPhotoUX=Object.freeze({version:VERSION});
 })();

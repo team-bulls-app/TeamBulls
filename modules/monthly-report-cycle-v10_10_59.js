@@ -2,11 +2,12 @@
 'use strict';
 (()=>{
   if(window.TeamBullsMonthlyReports)return;
-  const VERSION='10.10.59-monthly3';
+  const VERSION='10.10.59-monthly4';
   const schedules=new Map();
   let syncPromise=null,syncTrainer='',syncedTrainer='',syncedAt=0;
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
   const monthly=report=>report?.reportType==='monthly';
+  const scheduleToday=()=>typeof reportToday==='function'?reportToday():today();
   const trainer=()=>CURRENT_USER?.role==='trainer'&&MODE==='cloud'&&!!db&&auth?.currentUser?.uid===CURRENT_USER.uid;
   const student=uid=>CURRENT_USER?.role==='student'&&CURRENT_USER.uid===uid&&auth?.currentUser?.uid===uid&&MODE==='cloud';
   const read=(ref,label)=>withTimeout(ref.get({source:'server'}),10000,label);
@@ -14,7 +15,7 @@
 
   function cycle(schedule){
     if(!schedule||!iso(schedule.startDate)||!schedule.studentId||!schedule.trainerId)return null;
-    const state=v109ProtocolState(schedule);
+    const state=v109ProtocolState(schedule,scheduleToday());
     if(!state)return null;
     const {intervalWeeks:weeks,nextDueDate:dueDate}=state;
     // Preserve the identity of an existing request when its due date stays the same.
@@ -24,7 +25,7 @@
     return{key,dueDate,id:stableEntityId('monthly-report',key)};
   }
   function remember(uid,schedule){schedules.set(uid,schedule);}
-  function status(report,schedule=schedules.get(report?.studentId),date=today()){
+  function status(report,schedule=schedules.get(report?.studentId),date=scheduleToday()){
     if(report?.answered===true)return'answered';
     if(report?.cancelledAt)return'cancelled';
     if(!monthly(report))return'pending';
@@ -45,19 +46,22 @@
   const reportHistory=new Map();
   function rememberReports(uid,rows){reportHistory.set(String(uid),(Array.isArray(rows)?rows:[]).filter(report=>monthly(report)&&report.studentId===uid));}
   function answeredDate(report){
+    if(typeof reportDeliveryDate==='function')return reportDeliveryDate(report,'questionnaire');
     const stamp=report?.answeredAt;
     const date=stamp?.toDate?.()||(stamp?.seconds?new Date(stamp.seconds*1000):typeof stamp==='string'?new Date(stamp):null);
     if(date instanceof Date&&!Number.isNaN(date.getTime()))return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');
-    return iso(report?.submittedDate)?String(report.submittedDate):iso(report?.dueDate)?String(report.dueDate):'';
+    return iso(report?.submittedDate)?String(report.submittedDate):'';
   }
-  function prioritizeWeekly(request,weeklySchedule={},date=today()){
+  function prioritizeWeekly(request,weeklySchedule={},date=scheduleToday(),sources){
     if(!request)return request;
     const uid=String(weeklySchedule.studentId||(CURRENT_USER?.role==='student'?CURRENT_USER.uid:'')||'');
     if(!uid)return request;
-    if(!schedules.has(uid)||!reportHistory.has(uid)){
+    const supplied=sources?.monthlySchedule!==undefined&&Array.isArray(sources.monthlyReports);
+    if(!supplied&&(!schedules.has(uid)||!reportHistory.has(uid))){
       return CURRENT_USER?.role==='student'?{...request,pending:false,suppressedByMonthly:true,monthlyContextLoading:true}:request;
     }
-    const schedule=schedules.get(uid),current=cycle(schedule),rows=reportHistory.get(uid);
+    const schedule=supplied?sources.monthlySchedule:schedules.get(uid),current=cycle(schedule);
+    const rows=supplied?sources.monthlyReports.filter(report=>monthly(report)&&report.studentId===uid):reportHistory.get(uid);
     const currentReport=current?rows.find(report=>report.id===current.id&&report.monthlyCycleKey===current.key):null;
     const completed=rows.filter(report=>report.answered===true&&!report.cancelledAt).map(answeredDate).filter(iso).sort().at(-1)||'';
     const resumeDate=completed?addDaysIso(completed,7):'';

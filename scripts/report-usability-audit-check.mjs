@@ -24,14 +24,13 @@ if(failures.length){console.error('\nFalhas da auditoria de relatórios/usabilid
 
 const report=read(reportPath),submit=read(submitPath),audit=read(auditPath),lockBridge=read(lockBridgePath),gerBridge=read(gerBridgePath),config=read('config_v10_7.js'),sw=read('sw.js'),sw47=read('sw_47.js');
 
-has(report,"const MAX_RECORD_CACHE=180",'Cache curto de registros fotográficos não está limitado.');
+assert(!report.includes('recordCache')&&!report.includes('seedGlobalPhotoCache'),'Registros fotográficos não devem se acumular entre relatórios.');
 has(report,"where('userId','==',uid)",'Consulta agrupada de fotos não está vinculada ao aluno atual.');
 has(report,"FieldPath.documentId(),'in',ids",'Consulta agrupada de até seis fotos não está presente.');
 has(report,"db.collection('progressPhotos').doc(id)",'Fallback individual de fotos antigas/ambientes incompatíveis ausente.');
-has(report,'seedGlobalPhotoCache(uid,ordered)','Fotos de relatório não entram no cache usado pelo visualizador.');
 has(report,'data-photo-record="progress"','Miniaturas do relatório não usam o hidratador seguro existente.');
-has(report,'hydrateSecureImages(grid)','Miniaturas não usam carregamento lazy/thumbnail existente.');
-has(report,"openPhotoView(button.dataset.tbReportPhoto,true)",'Foto dentro do relatório não é clicável para ampliar.');
+has(report,'hydrateSecureImages(grid,id=>byId.get(id))','Miniaturas não usam carregamento lazy/thumbnail existente.');
+has(report,'openPhotoView(id,true,byId.get(id))','Foto dentro do relatório não é clicável para ampliar.');
 has(report,"resolvePhotoSource(p,{full:false})",'Visualizador não antecipa a miniatura leve enquanto a versão completa carrega.');
 has(report,"openModal('modal-photo-view')",'Visualizador de foto não abre imediatamente.');
 assert(!report.includes("Promise.all((checkin.photoIds||[]).slice(0,6).map")&&!report.includes("resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'})"),'Relatório voltou a carregar seis fotos originais simultaneamente.');
@@ -70,17 +69,17 @@ has(gerBridge,'if(locked(exercise,current)){protectedWeeks++;continue;}','GER da
 has(gerBridge,"resolveWeekPrescription(snapshot,current)",'GER das semanas destrancadas não materializa corretamente prescrições herdadas ao redor de uma semana protegida.');
 has(gerBridge,"closest('#tb-save-series-only')",'Salvar somente séries pode sugerir gravação em semana trancada.');
 
-const workflowIndex=config.indexOf('workflow-controls-v10_10_10.js?v=10.10.10-workflow3');
+const workflowIndex=config.indexOf('workflow-controls-v10_10_10.js?v=10.10.10-workflow4');
 const lockIndex=config.indexOf('prescription-lock-bridge-v10_10_10.js?v=10.10.10-lockbridge1');
 const gerLockIndex=config.indexOf('ger-lock-bridge-v10_10_10.js?v=10.10.10-gerlock1');
-const reportIndex=config.indexOf('report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos2');
+const reportIndex=config.indexOf('report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos3');
 const auditIndex=config.indexOf('usability-audit-v10_10_10.js?v=10.10.10-audit1');
 const modalIndex=config.indexOf('modal-stack-stability-v10_10_9.js?v=10.10.9-modal2&fix=freeze1&layers=independent1');
 assert(workflowIndex>=0&&lockIndex>workflowIndex&&gerLockIndex>lockIndex&&reportIndex>gerLockIndex&&auditIndex>reportIndex&&modalIndex>auditIndex,'Ordem dos hotfixes de tranca/relatório/auditoria está incorreta.');
 
 for(const [name,source] of [['sw.js',sw],['sw_47.js',sw47]]){
   assert(/const CACHE_HOTFIX='[^']+'/.test(source),`${name} não possui revisão explícita do shell.`);
-  has(source,"./modules/report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos2",`${name} não prepara fotos rápidas de relatório.`);
+  has(source,"./modules/report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos3",`${name} não prepara fotos rápidas de relatório.`);
   has(source,"./modules/usability-audit-v10_10_10.js?v=10.10.10-audit1",`${name} não prepara auditoria de usabilidade.`);
 }
 

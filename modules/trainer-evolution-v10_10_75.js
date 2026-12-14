@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerEvolution)return;
-  const VERSION='10.10.75-evolution1',SCREEN='screen-trainer-evolution';
+  const VERSION='10.10.75-evolution2',SCREEN='screen-trainer-evolution';
   const POSES=['Frente','Costas','Lado direito','Lado esquerdo','Frente contraída','Costas contraída'];
   const number=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
   const safeId=/^[A-Za-z0-9_-]{1,190}$/;
@@ -34,17 +34,8 @@
       return data?.[field]===uid?[{...data,id:doc.id}]:[];
     });
   }
-  function localDate(value){
-    if(!value)return '';
-    if(typeof value==='string'&&dateOk(value))return value;
-    try{
-      const date=value.toDate?.()||new Date(typeof value.seconds==='number'?value.seconds*1000:value);
-      return Number.isNaN(date.getTime())?'':[date.getFullYear(),date.getMonth()+1,date.getDate()].map(part=>String(part).padStart(2,'0')).join('-');
-    }catch(error){return '';}
-  }
   function report(type,item){
-    const date=type==='weekly'?item.submittedDate||item.dueDate
-      :localDate(item.answeredAt)||item.submittedDate||item.dueDate;
+    const date=reportDeliveryDate(item,type);
     const title=type==='weekly'?(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')
       :item.reportType==='monthly'?'Relatório mensal':'Outro relatório';
     const weight=typeof item.weight==='number'&&Number.isFinite(item.weight)&&item.weight>=20&&item.weight<=500?item.weight:null;
@@ -321,7 +312,7 @@
       metric('Peso mais recente',amount(last.weight,'kg'),dateText(last.date))+
       metric('Variação',hasChange?signed(change,'kg'):'—',hasChange?signed(percent,'%'):'Após 2 pesagens')+'</div>'+
       chart(weights.map(item=>({date:item.date,value:item.weight})),'Peso registrado ao longo do tempo (kg)','kg')+
-      '<details><summary>Histórico de pesagens ('+weights.length+')</summary><div class="tev-table"><table class="sets-table"><thead><tr><th>Data do relatório</th><th>Peso</th></tr></thead><tbody>'+
+      '<details><summary>Histórico de pesagens ('+weights.length+')</summary><div class="tev-table"><table class="sets-table"><thead><tr><th>Data de entrega</th><th>Peso</th></tr></thead><tbody>'+
       weights.slice().reverse().map(item=>'<tr><td>'+html(dateText(item.date))+'</td><td>'+html(amount(item.weight,'kg'))+'</td></tr>').join('')+'</tbody></table></div></details>';
   }
   function trainingPanel(selected){

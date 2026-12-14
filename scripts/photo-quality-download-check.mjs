@@ -20,7 +20,7 @@ assert(storagePath==='firebase/storage_7.rules','firebase.json não aponta para 
 assert(fs.existsSync(path.join(root,storagePath)),`Regras Storage ativas ausentes: ${storagePath}`);
 const rules=fs.existsSync(path.join(root,storagePath))?read(storagePath):'';
 
-has(source,"const VERSION='10.10.9-photoquality3'",'Revisão móvel photoquality2 não está ativa.');
+has(source,"const VERSION='10.10.9-photoquality4'",'Revisão móvel photoquality2 não está ativa.');
 has(source,"const ORIGINAL_KIND='progressPhotoOriginals'",'Arquivo original não é preservado em caminho separado.');
 has(source,'MAX_ORIGINAL_BYTES=25*1024*1024','Limite de original de 25 MiB ausente.');
 has(source,'buildProgressPhotoVariants.__tbOriginalArchive','Captura da foto fonte antes da otimização ausente.');
@@ -28,7 +28,7 @@ has(source,"kind==='progressPhotos'?pendingOriginals.get(dataUrl):null",'Origina
 has(source,"contentDisposition:`attachment; filename=",'Original não preserva nome para download.');
 has(source,"button.textContent='↓ BAIXAR FOTO ORIGINAL'",'Botão de download do treinador ausente.');
 has(source,"CURRENT_USER?.role==='trainer'",'Download não está restrito à interface do treinador.');
-has(source,'safePhotoDataUrl(record?.dataUrl)','Compatibilidade de download com fotos antigas em Firestore ausente.');
+has(source,'record.hasLegacyProgressImage?await readLegacyProgressPhoto(record):safePhotoDataUrl(record.dataUrl)','Compatibilidade de download com fotos antigas em Firestore ausente.');
 has(source,'service.ref(original).delete()','Exclusão não remove o original associado.');
 has(source,"if(raw==='image/jpg'||raw==='image/pjpeg')return'image/jpeg'",'MIME JPEG móvel alternativo não é normalizado.');
 has(source,"createImageBitmap(file,{imageOrientation:'from-image'})",'Primeira tentativa de decode móvel com orientação está ausente.');
@@ -44,7 +44,7 @@ has(conversion,'preparedJpegInputs.delete(file);return baseDecode(prepared);','E
 has(conversion,"await withReportPreview(()=>base(slot,syntheticEvent(selected[slot])))",'Seleção em lote de seis fotos não ativa a preparação antecipada de JPG.');
 has(conversion,"return withReportPreview(()=>base.apply(context,args))",'Seleção individual de foto não ativa a preparação antecipada de JPG.');
 
-has(config,"./modules/photo-quality-download-v10_10_9.js?v=10.10.9-photoquality3",'Loader não inclui a revisão móvel de qualidade/download.');
+has(config,"./modules/photo-quality-download-v10_10_9.js?v=10.10.9-photoquality4",'Loader não inclui a revisão móvel de qualidade/download.');
 has(config,"./modules/heic-report-conversion-v10_10_12.js?v=10.10.12-heic4",'Loader não inclui o runtime mutável de conversão/preparo de fotos.');
 has(rules,'match /progressPhotoOriginals/{uid}/{photoId}','Regras do Storage não cobrem originais.');
 has(rules,"request.resource.contentType.matches('image/(jpeg|png|webp|gif|avif|heic|heif)')",'Tipos de imagem originais permitidos estão incorretos.');

@@ -3,6 +3,9 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const read=p=>fs.readFileSync(p,'utf8');
 const context={console,Date,setTimeout:()=>0,clearTimeout(){},CURRENT_USER:{role:'trainer'},MODE:'cloud',db:{},window:{addEventListener(){}},document:{addEventListener(){},getElementById(){return null;}}};
+context.Date=class extends Date{
+  static now(){return Date.parse((context.today?.()||'2026-09-22')+'T15:00:00Z');}
+};
 vm.createContext(context);
 vm.runInContext(read('modules/weekly-report-integrity-v10_10_58.js'),context);
 const integrity=context.window.TeamBullsWeeklyReportIntegrity;
@@ -25,11 +28,12 @@ assert.equal(recoveryId,context.weeklyCheckinDocId('student-a','scheduled:2026-0
 assert.notEqual(recoveryId,context.weeklyCheckinDocId('student-a','scheduled:2026-09-21'));
 assert.notEqual(recoveryId,context.weeklyCheckinDocId('student-b','scheduled:2026-09-21:recovery:v1'));
 vm.runInContext(core.slice(core.indexOf('function parseCivilDate('),core.indexOf('async function fetchWeeklyCheckins(')),context);
+vm.runInContext(core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function reportTimelineDate(')),context);
 context.today=()=> '2026-09-22';
 const workflow=read('modules/workflow-controls-v10_10_10.js');
 vm.runInContext(workflow.slice(workflow.indexOf('  function latestScheduledCheckin('),workflow.indexOf("  if(typeof renderWeeklyCheckinCard==='function')")),context);
 integrity.install();
-const next=context.computeCheckinRequest({nextDueDate:'2026-09-14',intervalDays:7},[row,later]);
+const next=context.computeCheckinRequest({nextDueDate:'2026-09-14',intervalDays:7},[row,{...later,writtenReportDate:'2026-09-19'}]);
 assert.equal(next.dueDate,'2026-09-27');
 assert.equal(context.computeCheckinRequest({nextDueDate:'2026-09-14',enabled:false},[]),null);
 // Reproduce the production pattern using synthetic identities: two submissions

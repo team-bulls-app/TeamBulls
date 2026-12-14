@@ -1087,6 +1087,7 @@ async function deleteCloudPhoto(path){
 }
 async function resolvePhotoSource(record,options={}){
   const direct=safePhotoDataUrl(record?.dataUrl);if(direct)return direct;
+  if(record?.hasLegacyProgressImage)return readLegacyProgressPhoto(record);
   const allowFull=options.full===true&&CURRENT_USER?.role==='trainer';
   const cacheField=allowFull?'_photoSrc':'_photoThumbSrc';if(record?.[cacheField])return record[cacheField];
   if(record?.photoKey){const local=await mediaObjectUrl(record.photoKey);if(local){record[cacheField]=local;return local;}}
@@ -1095,10 +1096,26 @@ async function resolvePhotoSource(record,options={}){
   if(PHOTO_URL_CACHE.has(path))return PHOTO_URL_CACHE.get(path);
   try{const service=await ensureStorageService();if(!service)return'';const url=await withTimeout(service.ref(path).getDownloadURL(),7000,'abrir fotografia');PHOTO_URL_CACHE.set(path,url);record[cacheField]=url;return url;}catch(error){console.warn('Foto indisponível',path,error?.code||error?.message);return'';}
 }
-function hydrateSecureImages(root=document){
+const photoObservers=new WeakMap();
+function clearSecureImages(root){
+  if(!root)return;
+  photoObservers.get(root)?.disconnect();
+  photoObservers.delete(root);
+  if(root.firstChild)root.replaceChildren();
+}
+function hydrateSecureImages(root=document,findRecord){
   const nodes=[...root.querySelectorAll('img[data-photo-record]')];
-  const load=async img=>{if(img.dataset.loaded==='1')return;img.dataset.loaded='1';const bucket=img.dataset.photoRecord==='progress'?PHOTOS_CACHE:FREE_MEAL_LOGS;const record=bucket.find(item=>String(item.id)===String(img.dataset.photoId));const src=await resolvePhotoSource(record,{full:false});if(src&&img.isConnected)img.src=src;};
-  if('IntersectionObserver' in window){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){observer.unobserve(entry.target);load(entry.target);}}),{rootMargin:'240px'});nodes.forEach(node=>observer.observe(node));}
+  const uid=CURRENT_USER?.uid;
+  const load=async img=>{
+    if(!img.isConnected||CURRENT_USER?.uid!==uid||img.dataset.loaded==='1')return;
+    img.dataset.loaded='1';
+    const bucket=img.dataset.photoRecord==='progress'?PHOTOS_CACHE:FREE_MEAL_LOGS;
+    const record=findRecord?findRecord(img.dataset.photoId):bucket.find(item=>String(item.id)===String(img.dataset.photoId));
+    const src=await resolvePhotoSource(record,{full:false});
+    if(src&&img.isConnected&&CURRENT_USER?.uid===uid)img.src=src;
+  };
+  photoObservers.get(root)?.disconnect();
+  if('IntersectionObserver' in window){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){observer.unobserve(entry.target);load(entry.target);}}),{rootMargin:'240px'});photoObservers.set(root,observer);nodes.forEach(node=>observer.observe(node));}
   else nodes.forEach(load);
 }
 const jsArg=s=>esc(JSON.stringify(String(s)));
@@ -1493,7 +1510,11 @@ async function confirmLogout(){
     TRAINER_STUDENT_LOAD_SEQ++;
     PHOTOS_LOAD_SEQ++;
     CLOUD_WORKOUTS=[];
-    PHOTOS_CACHE=[];PHOTOS_CACHE_UID=null;
+    PHOTOS_CACHE=[];PHOTOS_CACHE_UID=null;PHOTO_VIEW_REPORT_RECORD=null;
+    PHOTO_URL_CACHE.clear();
+    closeModal('modal-photo-view');
+    closeModal('modal-weekly-checkin-view');
+    closeModal('modal-view-quest');
     HOME_BANNERS_KEY='';HOME_BANNERS_LAST=0;
     const feedbackBanner=document.getElementById('feedback-banner');if(feedbackBanner)feedbackBanner.style.display='none';
     const questBanner=document.getElementById('quest-banner');if(questBanner)questBanner.style.display='none';
@@ -1617,7 +1638,7 @@ function resumeOfflineProfile(state){
   if(PROFILE_GUARD_STATE!==state||!user||user.uid!==state.uid||CURRENT_USER?.uid!==state.uid||ACCESS_MODE!=='offline-registered'||AUTH_PROCESSING_UID)return;
   void handleAuthStateUser(user);
 }
-async function handleAuthStateUser(user){
+async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
   AUTH_CALLBACK_SEEN=true;
   if(!user){
     AUTH_STATE_REVISION++;
@@ -1641,7 +1662,9 @@ async function handleAuthStateUser(user){
   // liberados depois que o perfil remoto é validado.
   let cachedShellOpened=false;
   try{
-    cachedShellOpened=restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
+    const keepScreen=preserveStudentScreen&&ACCESS_MODE==='offline-registered'
+      &&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===user.uid;
+    cachedShellOpened=keepScreen||restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
     if(navigator.onLine===false){
       if(!cachedShellOpened)bootToAuth('Sem conexão. Entre com uma conta validada neste aparelho para acessar os dados salvos.');
       return;
@@ -1691,7 +1714,7 @@ async function handleAuthStateUser(user){
     const chip=document.getElementById('user-chip-name');if(chip)chip.textContent=CURRENT_USER.name||'aluno';
 
     const cached=loadCloudBackup(user.uid);
-    CLOUD_WORKOUTS=cached;populateHistoryFromWorkouts(cached);renderHome();showScreen('screen-home');startProfileGuard(user.uid);
+    CLOUD_WORKOUTS=cached;populateHistoryFromWorkouts(cached);renderHome();if(!keepScreen)showScreen('screen-home');startProfileGuard(user.uid);
 
     const hasOffline=hasStoredLocal();
     const hasPending=storageGet('teamms_migration_pending')==='1'&&(!pendingOwner||pendingOwner===user.uid);
@@ -1768,6 +1791,8 @@ function showScreen(id,expectedToken=null){
   const target=document.getElementById(id);
   if(!target){console.error('Tela inexistente:',id);window.TeamBullsRecovery?.reveal?.('Uma parte da interface não foi carregada corretamente.');return false;}
   NAVIGATION_SEQ++;
+  if(id!=='screen-photos')clearSecureImages(document.getElementById('photos-grid-el'));
+  if(id!=='screen-ts-photos')clearSecureImages(document.getElementById('ts-photos-grid'));
   document.querySelectorAll('.screen').forEach(screen=>screen.classList.remove('active'));
   target.classList.add('active');
   resetScreenScroll(target);
@@ -4102,8 +4127,10 @@ let CUR_PHOTO_ID=null;
 var PHOTO_VIEW_REQUEST=0,PHOTO_COMPARE_REQUEST=0;
 let PHOTOS_CACHE_UID=null;
 let PHOTOS_LOAD_SEQ=0;
+let PHOTO_VIEW_REPORT_RECORD=null;
 let PENDING_PHOTO_WEIGHT=null;
 const MAX_PHOTOS_PER_UPLOAD=6;
+const PROGRESS_PHOTO_QUERY_SIZE=12,PROGRESS_PHOTO_PAGE_SIZE=12;
 async function decodeImageForCompression(file){
   if(!(file instanceof Blob)||!String(file.type||'').startsWith('image/'))throw new Error('Escolha uma imagem válida.');
   if('createImageBitmap' in window){
@@ -4142,34 +4169,60 @@ async function openPhotos(){
 async function loadPhotos(uidOverride){
   const targetUid=uidOverride||CURRENT_USER.uid;
   const loadSeq=++PHOTOS_LOAD_SEQ;
+  const current=()=>loadSeq===PHOTOS_LOAD_SEQ;
   try{
-    const snap=await cloudGet(db.collection('progressPhotos').where('userId','==',targetUid),'fotos de evolução');
-    const photos=snap.docs.map(d=>{
-      const raw=d.data()||{};
-      return{...raw,id:d.id,userId:String(raw.userId||targetUid),dataUrl:safePhotoDataUrl(raw.dataUrl),photoPath:safePhotoPath(raw.photoPath),thumbPath:safePhotoPath(raw.thumbPath)};
-    }).filter(p=>p.dataUrl||p.photoPath||p.thumbPath);
+    const query=db.collection('progressPhotos').where('userId','==',targetUid)
+      .orderBy(firebase.firestore.FieldPath.documentId()).limit(PROGRESS_PHOTO_QUERY_SIZE);
+    const photos=[];
+    let cursor=null;
+    do{
+      const snap=await cloudGet(cursor?query.startAfter(cursor):query,'fotos de evolução');
+      if(!current())return PHOTOS_CACHE;
+      for(const doc of snap.docs){
+        const {dataUrl,...record}=doc.data()||{};
+        const photoPath=safePhotoPath(record.photoPath),thumbPath=safePhotoPath(record.thumbPath);
+        const hasLegacyProgressImage=!!safePhotoDataUrl(dataUrl);
+        if(hasLegacyProgressImage||photoPath||thumbPath){
+          photos.push({...record,id:doc.id,userId:targetUid,photoPath,thumbPath,hasLegacyProgressImage});
+        }
+      }
+      cursor=snap.docs.length===PROGRESS_PHOTO_QUERY_SIZE?snap.docs.at(-1).id:null;
+    }while(cursor);
     photos.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
-    if(loadSeq!==PHOTOS_LOAD_SEQ)return PHOTOS_CACHE;
     PHOTOS_CACHE=photos;
     PHOTOS_CACHE_UID=targetUid;
     return photos;
   }catch(e){
+    if(!current())return PHOTOS_CACHE;
     console.error('loadPhotos',e);
-    if(loadSeq===PHOTOS_LOAD_SEQ&&PHOTOS_CACHE_UID!==targetUid)PHOTOS_CACHE=[];
+    if(PHOTOS_CACHE_UID!==targetUid)PHOTOS_CACHE=[];
     showToast('Não foi possível atualizar as fotos.',true);
     return PHOTOS_CACHE;
   }
 }
-function renderPhotosGallery(gridId,emptyId,readonly){
+async function readLegacyProgressPhoto(record){
+  try{
+    const doc=await cloudGet(db.collection('progressPhotos').doc(record.id),'foto de evolução');
+    const photo=doc.exists?doc.data():null;
+    return photo?.userId===record.userId?safePhotoDataUrl(photo.dataUrl):'';
+  }catch{return'';}
+}
+function renderPhotosGallery(gridId,emptyId,readonly,page=0){
   const grid=document.getElementById(gridId);
   const empty=document.getElementById(emptyId);
   if(!grid)return;
-  if(!PHOTOS_CACHE.length){grid.innerHTML='';if(empty)empty.style.display='block';return;}
+  clearSecureImages(grid);
+  if(!PHOTOS_CACHE.length){if(empty)empty.style.display='block';return;}
   if(empty)empty.style.display='none';
-  grid.innerHTML=PHOTOS_CACHE.map(p=>{
-    const direct=safePhotoDataUrl(p.dataUrl)||p._photoSrc||'';
-    return`<div class="photo-thumb" onclick="openPhotoView(${jsArg(p.id)},${readonly})"><img ${direct?`src="${esc(direct)}"`:''} data-photo-record="progress" data-photo-id="${esc(p.id)}" loading="lazy" decoding="async" alt="Evidência de ${esc(fmt(p.date))}"><div class="photo-thumb-date">${esc(fmt(p.date))}${Number(p.weight)>0?'<br>'+esc(Number(p.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg':''}</div></div>`;
-  }).join('');
+  const start=page*PROGRESS_PHOTO_PAGE_SIZE,pages=Math.ceil(PHOTOS_CACHE.length/PROGRESS_PHOTO_PAGE_SIZE);
+  grid.innerHTML=PHOTOS_CACHE.slice(start,start+PROGRESS_PHOTO_PAGE_SIZE).map(p=>`<div class="photo-thumb" onclick="openPhotoView(${jsArg(p.id)},${readonly})"><img data-photo-record="progress" data-photo-id="${esc(p.id)}" loading="lazy" decoding="async" alt="Evidência de ${esc(fmt(p.date))}"><div class="photo-thumb-date">${esc(fmt(p.date))}${Number(p.weight)>0?'<br>'+esc(Number(p.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg':''}</div></div>`).join('');
+  if(pages>1){
+    grid.insertAdjacentHTML('beforeend',`<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px"><button type="button" class="btn btn-outline" data-photo-page="${page-1}" ${page===0?'disabled':''}>Anteriores</button><span>Página ${page+1} de ${pages}</span><button type="button" class="btn btn-outline" data-photo-page="${page+1}" ${page+1===pages?'disabled':''}>Próximas</button></div>`);
+    grid.querySelectorAll('button[data-photo-page]').forEach(button=>button.addEventListener('click',()=>{
+      renderPhotosGallery(gridId,emptyId,readonly,Number(button.dataset.photoPage));
+      grid.scrollIntoView({block:'start'});
+    }));
+  }
   hydrateSecureImages(grid);
 }
 function triggerPhotoUpload(){
@@ -4238,13 +4291,13 @@ async function handlePhotoSelected(ev){
   }finally{endAction('upload-photo','modal-photo-upload');}
 }
 function capturePhotoReadContext(record){return {record,uid:CURRENT_USER?.uid,role:CURRENT_USER?.role,cacheUid:PHOTOS_CACHE_UID,navigation:NAVIGATION_SEQ};}
-function photoReadContextCurrent(context){return CURRENT_USER?.uid===context.uid&&CURRENT_USER?.role===context.role&&PHOTOS_CACHE_UID===context.cacheUid&&NAVIGATION_SEQ===context.navigation&&PHOTOS_CACHE.includes(context.record);}
-function beginPhotoViewRequest(record,pid){CUR_PHOTO_ID=pid;const button=document.getElementById('btn-download-photo');if(button)button.style.display='none';return {...capturePhotoReadContext(record),request:++PHOTO_VIEW_REQUEST};}
+function photoReadContextCurrent(context){return CURRENT_USER?.uid===context.uid&&CURRENT_USER?.role===context.role&&PHOTOS_CACHE_UID===context.cacheUid&&NAVIGATION_SEQ===context.navigation&&(PHOTOS_CACHE.includes(context.record)||PHOTO_VIEW_REPORT_RECORD===context.record);}
+function beginPhotoViewRequest(record,pid,fromReport=false){CUR_PHOTO_ID=pid;PHOTO_VIEW_REPORT_RECORD=fromReport?record:null;const button=document.getElementById('btn-download-photo');if(button){button.style.display='none';button.onclick=null;}return {...capturePhotoReadContext(record),request:++PHOTO_VIEW_REQUEST};}
 function photoViewRequestCurrent(context){return context.request===PHOTO_VIEW_REQUEST&&String(CUR_PHOTO_ID)===String(context.record.id)&&photoReadContextCurrent(context);}
 
-async function openPhotoView(pid,readonly){
-  const p=PHOTOS_CACHE.find(x=>x.id===pid);if(!p)return;
-  const context=beginPhotoViewRequest(p,pid);
+async function openPhotoView(pid,readonly,reportRecord){
+  const p=reportRecord||PHOTOS_CACHE.find(x=>x.id===pid);if(!p)return;
+  const context=beginPhotoViewRequest(p,pid,!!reportRecord);
   document.getElementById('photo-view-title').textContent='Evidência // '+fmt(p.date);
   const img=document.getElementById('photo-view-img');
   img.removeAttribute('src');
@@ -4418,13 +4471,134 @@ async function sendQuestionnaire(){
   }catch(e){ alert('Erro ao enviar relatório: '+cloudWriteError(e,'enviar o relatório')); }
   finally{endAction('send-questionnaire','modal-send-quest');}
 }
+// Os relatórios usam o mesmo calendário da consultoria em todos os aparelhos.
+let reportDayFormatter;
+function reportDateFromTimestamp(value){
+  if(value==null)return '';
+  if(typeof value==='string'&&parseCivilDate(value))return value;
+  try{
+    const millis=typeof value.toMillis==='function'?value.toMillis():typeof value.toDate==='function'?value.toDate().getTime():
+      Number.isFinite(value.seconds)?value.seconds*1000+Number(value.nanoseconds||0)/1e6:
+      typeof value==='number'?value:typeof value==='string'?Date.parse(value):value instanceof Date?value.getTime():NaN;
+    if(!Number.isFinite(millis))return '';
+    reportDayFormatter??=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+    const parts=Object.fromEntries(reportDayFormatter.formatToParts(millis).map(part=>[part.type,part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }catch{return '';}
+}
+function reportToday(){return reportDateFromTimestamp(Date.now())||today();}
+function reportDeliveryDate(report,kind){
+  const weekly=kind==='weekly';
+  if(!report||(!weekly&&report.answered!==true))return '';
+  return reportDateFromTimestamp(weekly?report.createdAt:report.answeredAt)||
+    (parseCivilDate(report.submittedDate)?report.submittedDate:'');
+}
+function reportTimelineDate(report,kind){
+  if(!report)return '';
+  if(kind==='weekly'||report.answered===true)return reportDeliveryDate(report,kind);
+  return parseCivilDate(report.dueDate)?report.dueDate:reportDateFromTimestamp(report.createdAt);
+}
+function reportDateCaption(report,kind){
+  const date=reportTimelineDate(report,kind);
+  if(kind==='weekly'||report?.answered===true)return date?`Entregue em ${fmt(date)}`:'Data de entrega indisponível';
+  if(!date)return 'Data da solicitação indisponível';
+  return `${parseCivilDate(report?.dueDate)?'Prazo':'Solicitado em'} ${fmt(date)}`;
+}
+function reportWrittenDateIndex(report){
+  return (Array.isArray(report?.questions)?report.questions:[]).findIndex(question=>{
+    const plain=normalizedName(question).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[:?.]+$/,'');
+    return /^(data do envio do relatorio|data do relatorio|data da atualizacao|data informada no relatorio)$/.test(plain);
+  });
+}
+function reportWrittenDateValue(report){
+  if(parseCivilDate(report?.writtenReportDate))return report.writtenReportDate;
+  const written=String(report?.answers?.[reportWrittenDateIndex(report)]||'').trim();
+  if(parseCivilDate(written))return written;
+  const parts=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(written);
+  if(!parts)return '';
+  const iso=`${parts[3]}-${parts[2].padStart(2,'0')}-${parts[1].padStart(2,'0')}`;
+  return parseCivilDate(iso)?iso:'';
+}
+function reportAnswerRows(report){
+  const writtenIndex=reportWrittenDateIndex(report),written=reportWrittenDateValue(report);
+  return (Array.isArray(report.questions)?report.questions:[]).map((question,index)=>{
+    const isWritten=index===writtenIndex;
+    const label=isWritten?'Data informada no relatório:':question;
+    const value=isWritten&&written?fmt(written):report.answers?.[index]||'(sem resposta)';
+    const header=report.sectionAt?.[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:'';
+    return `${header}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(label)}</div><div class="a"${isWritten?' data-written-report-answer':''}>${esc(value)}</div></div>`;
+  }).join('');
+}
+function reportDateEditIsCurrent(trainerUid,studentUid,revision){
+  return !!trainerUid&&!!studentUid&&MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===trainerUid&&
+    auth?.currentUser?.uid===trainerUid&&VIEW_STUDENT?.uid===studentUid&&AUTH_STATE_REVISION===revision;
+}
+async function saveWrittenReportDate(report,kind,date,previous,stillViewing){
+  if(!['weekly','questionnaire'].includes(kind)||!report?.id||reportWrittenDateIndex(report)<0||!parseCivilDate(date))
+    throw new Error('Informe uma data válida.');
+  const trainerUid=CURRENT_USER?.uid,studentUid=report.studentId,revision=AUTH_STATE_REVISION;
+  const current=()=>reportDateEditIsCurrent(trainerUid,studentUid,revision)&&stillViewing();
+  if(!current())throw new Error('Abra novamente o relatório deste aluno.');
+  const ref=db.collection(kind==='weekly'?'weeklyCheckins':'questionnaires').doc(String(report.id));
+  await cloudWrite(db.runTransaction(async transaction=>{
+    if(!current())throw new Error('O relatório aberto mudou.');
+    const snapshot=await transaction.get(ref),fresh=snapshot.data();
+    if(!current()||!snapshot.exists||fresh?.studentId!==studentUid||
+       (kind==='questionnaire'&&(fresh.answered!==true||fresh.cancelledAt))||reportWrittenDateIndex(fresh)<0)
+      throw new Error('O relatório não está mais disponível para edição.');
+    if((fresh.writtenReportDate??null)!==previous&&fresh.writtenReportDate!==date)
+      throw new Error('A data foi alterada em outro aparelho. Reabra o relatório para conferir.');
+    if(fresh.writtenReportDate!==date)transaction.update(ref,{writtenReportDate:date});
+  }),'salvar data informada');
+}
+function attachReportDetailDates(host,report,kind,fromTrainer){
+  const panel=document.createElement('div'),line=document.createElement('p');
+  panel.className='quest-view-qa';
+  line.className='photo-weight-meta';
+  line.textContent=reportDateCaption(report,kind);
+  panel.append(line);
+  if(parseCivilDate(report.dueDate)){
+    const due=document.createElement('p');
+    due.textContent=(report.requestKind==='manual'?'Solicitado em ':'Prazo ')+fmt(report.dueDate);
+    panel.append(due);
+  }
+  host.prepend(panel);
+  if(!fromTrainer||reportWrittenDateIndex(report)<0||
+     !reportDateEditIsCurrent(CURRENT_USER?.uid,report.studentId,AUTH_STATE_REVISION))return;
+  const editor=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
+  summary.className='btn-ghost';summary.textContent='Editar data informada';
+  const label=document.createElement('label'),input=document.createElement('input'),button=document.createElement('button'),status=document.createElement('p');
+  label.className='form-group';label.textContent='Data informada no relatório';
+  input.className='form-input';input.type='date';input.required=true;input.value=reportWrittenDateValue(report);
+  label.append(input);
+  button.className='btn-primary';button.type='submit';button.textContent='Salvar data';
+  status.setAttribute('role','status');
+  form.append(label,button,status);editor.append(summary,form);panel.append(editor);
+  const modal=host.closest('.modal-backdrop'),stillViewing=()=>panel.isConnected&&modal?.classList.contains('open');
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(button.disabled||!stillViewing())return;
+    const value=input.value,previous=report.writtenReportDate??null;
+    button.disabled=true;input.disabled=true;status.textContent='Salvando…';
+    try{
+      await saveWrittenReportDate(report,kind,value,previous,stillViewing);
+      report.writtenReportDate=value;
+      if(!stillViewing())return;
+      const answer=host.querySelector('[data-written-report-answer]');
+      if(answer)answer.textContent=fmt(value);
+      status.textContent='Data informada salva.';
+    }catch(error){
+      if(stillViewing())status.textContent=cloudWriteError(error,'salvar a data informada');
+    }finally{button.disabled=false;input.disabled=false;}
+  });
+}
 function renderQuestList(cache,listId,emptyId,fromTrainer){
   const list=document.getElementById(listId);
   const empty=document.getElementById(emptyId);
   if(!cache.length){list.innerHTML='';empty.style.display='block';return;}
   empty.style.display='none';
   list.innerHTML=cache.map(q=>{
-    const d=q.createdAt?.seconds?new Date(q.createdAt.seconds*1000).toLocaleDateString('pt-BR'):'—';
+    const d=esc(reportDateCaption(q,'questionnaire'));
     const tap=q.answered?`viewQuestionnaire('${esc(q.id)}',${fromTrainer})`:(fromTrainer?'':`openAnswerQuestionnaire('${esc(q.id)}')`);
     const photoCount=Array.isArray(q.photoIds)?q.photoIds.length:0;
     const photoLabel=q.answered?(photoCount===6?'6 fotos':photoCount?photoCount+' fotos':'histórico sem fotos'):'6 fotos obrigatórias';
@@ -4563,10 +4737,9 @@ async function viewQuestionnaire(qid,fromTrainer){
   const q=cache.find(x=>x.id===qid);if(!q||!q.answered)return;
   const photoIds=Array.isArray(q.photoIds)?q.photoIds.slice(0,6):[];
   const photoBlock=photoIds.length?`<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid">Carregando as ${photoIds.length} fotos...</div>`:'<div class="no-data-inline">Relatório histórico anterior à obrigatoriedade de seis fotos.</div>';
-  document.getElementById('quest-view-body').innerHTML=photoBlock+q.questions.map((qt,i)=>{
-    const heading=q.sectionAt&&q.sectionAt[i]?`<div class="quest-section-title">${esc(q.sectionAt[i])}</div>`:'';
-    return`${heading}<div class="quest-view-qa"><div class="q">${i+1}. ${esc(qt)}</div><div class="a">${esc(q.answers?.[i]||'(sem resposta)')}</div></div>`;
-  }).join('');
+  const body=document.getElementById('quest-view-body');
+  body.innerHTML=photoBlock+reportAnswerRows(q);
+  attachReportDetailDates(body,q,'questionnaire',fromTrainer);
   openModal('modal-view-quest');
   if(!photoIds.length)return;
   const photos=await Promise.all(photoIds.map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
@@ -4853,7 +5026,8 @@ function closeModal(id){
   if(id==='modal-catalog-video'){const body=document.getElementById('catalog-video-body');if(body)body.innerHTML='';}
   if(id==='modal-session'&&!REST_GUIDE_KEY)resetRestTimer();
   if(id==='modal-compare-photos'){PHOTO_COMPARE_REQUEST++;document.getElementById('compare-result').style.display='none';for(const name of ['compare-img-a','compare-img-b'])document.getElementById(name)?.removeAttribute('src');}
-  if(id==='modal-photo-view'){PHOTO_VIEW_REQUEST++;CUR_PHOTO_ID=null;const img=document.getElementById('photo-view-img');if(img)img.removeAttribute('src');}
+  if(id==='modal-photo-view'){PHOTO_VIEW_REQUEST++;CUR_PHOTO_ID=null;PHOTO_VIEW_REPORT_RECORD=null;document.getElementById('photo-view-img')?.removeAttribute('src');const download=document.getElementById('btn-download-photo');if(download)download.onclick=null;}
+  if(id==='modal-weekly-checkin-view'||id==='modal-view-quest')clearSecureImages(modal.querySelector('.checkin-view-photo-grid'));
   modal.classList.remove('open');
 }
 
@@ -6749,6 +6923,60 @@ const ensureGlobalCatalogsV101=ensureGlobalCatalogs;
 ensureGlobalCatalogs=function(){return Promise.all([ensureGlobalCatalogsV101(),loadGeneralInstructions(),loadTechniqueCatalog()]);};
 
 function activeScreenId(){return document.querySelector('.screen.active')?.id||'screen-home';}
+async function refreshStudentScreen(){
+  const uid=CURRENT_USER?.uid,screen=activeScreenId(),navigation=NAVIGATION_SEQ;
+  if(!uid||CURRENT_USER.role!=='student')return false;
+  const current=()=>CURRENT_USER?.uid===uid&&CURRENT_USER.role==='student'
+    &&NAVIGATION_SEQ===navigation&&activeScreenId()===screen
+    &&!document.querySelector('.modal-backdrop.open');
+
+  if(navigator.onLine!==false&&ACCESS_MODE==='offline-registered'&&auth?.currentUser?.uid===uid){
+    await handleAuthStateUser(auth.currentUser,{preserveStudentScreen:true});
+  }
+  if(!current())return false;
+  const online=MODE==='cloud'&&navigator.onLine!==false;
+  if(online){
+    window.TeamBullsReportOutbox?.wake?.();
+    void Promise.resolve().then(()=>window.TeamBulls107?.flushPendingMutationSync?.())
+      .catch(error=>console.warn('[Team Bulls] Sincronização pendente.',error));
+  }
+
+  if(screen==='screen-my-quest'&&online){await openMyQuestionnaires();return true;}
+  if(screen==='screen-photos'&&online){
+    await loadPhotos(uid);
+    if(current())renderPhotosGallery('photos-grid-el','photos-empty-el',false);
+    return true;
+  }
+  if(screen==='screen-meals'||screen==='screen-diet-detail'){
+    if(!online){if(screen==='screen-diet-detail')renderMealsList();return false;}
+    const diet=await loadDietDocument(uid);
+    if(!current())return false;
+    if(screen==='screen-meals'){
+      DIET_CONTEXT={targetUid:uid,trainer:false,local:false};DIET_DOCUMENT=diet;
+      renderDietList('meals-list','meals-empty',false);
+    }else{
+      const plan=diet.plans.find(item=>item.id===CURRENT_DIET_ID);
+      if(!plan)return false;
+      const completions=await fetchCompletionsToday(uid);
+      if(!current()||plan.id!==CURRENT_DIET_ID)return false;
+      DIET_CONTEXT={targetUid:uid,trainer:false,local:false};DIET_DOCUMENT=diet;
+      MEAL_CTX={...MEAL_CTX,targetUid:uid,canEditContent:false,canToggleDone:true};
+      MEAL_COMPLETIONS_TODAY=completions;
+      renderDietVariantTabs(false);v104ActivateVariantMeals(false);
+      renderDietSupportTables('diet-support-tables',plan,false);
+      renderDietEnergySummary('diet-energy-summary',plan,false);
+    }
+    return true;
+  }
+  const redraw={
+    'screen-home':renderHome,'screen-workout':renderWorkout,'screen-day':renderDay,
+    'screen-exercise':renderExercise,'screen-calendar':renderCalendar
+  }[screen];
+  if(!redraw)return false;
+  const updated=online?await loadCloudHome():false;
+  if(current()&&(screen!=='screen-home'||!online))redraw();
+  return updated;
+}
 const INITIAL_INSTRUCTIONS_ACK=new Map();
 function instructionAckKey(){return'team_bulls_instruction_ack_'+String(CURRENT_USER?.uid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER);}
 function canPromptInitialInstructions(){return CURRENT_USER?.role==='student'&&MODE==='cloud'&&ACCESS_MODE==='cloud-active';}
@@ -7504,14 +7732,26 @@ function buildWeeklyCheckinQuestions(){
   result.questions.forEach((question,index)=>{if(/envie fotos/i.test(question))return;if(result.sectionAt[index])sectionAt[filtered.length]=result.sectionAt[index];filtered.push(question);});
   return{questions:filtered,sectionAt};
 }
+function weeklyCheckinQuestionFieldsHtml(questions,sectionAt){
+  const weightIndex=questions.findIndex(question=>/^peso atual\b/i.test(question));
+  return questions.map((question,index)=>{
+    const isWeight=index===weightIndex;
+    const attributes=`class="form-input" data-weekly-question="${index}" required aria-required="true"`;
+    const field=isWeight
+      ?`<input ${attributes} id="weekly-checkin-weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="Ex.: 82,5"/>`
+      :`<textarea ${attributes} aria-label="${esc(question)}" maxlength="5000" rows="2"></textarea>`;
+    const label=isWeight?question.replace(/:\s*$/,'')+' (kg):':question;
+    const section=sectionAt[index]?`<div class="quest-section-title">${esc(sectionAt[index])}</div>`:'';
+    return `${section}<div class="quest-answer-item"><label${isWeight?' for="weekly-checkin-weight"':''}>${index+1}. ${esc(label)}</label>${field}</div>`;
+  }).join('');
+}
 function openWeeklyCheckinModal(){
   if(!window.TeamBullsWeeklyReportIntegrity?.canOpenForm?.()){showToast('O relatório ainda está carregando. Aguarde e tente novamente.',true);return;}
   if(MODE!=='cloud'||CURRENT_USER?.role!=='student'){alert('O relatório semanal exige login ativo.');return;}
   if(!WEEKLY_CHECKIN_REQUEST){loadWeeklyCheckinState(true).then(request=>{if(request)openWeeklyCheckinModal();else alert('Seu treinador ainda não programou o relatório semanal.');});return;}
   const request=WEEKLY_CHECKIN_REQUEST,{questions,sectionAt}=buildWeeklyCheckinQuestions();
   document.getElementById('weekly-checkin-modal-due').textContent=(request.kind==='manual'?'Solicitação extra':'Entrega programada')+' · '+fmt(request.dueDate)+' · exatamente 6 fotos';
-  document.getElementById('weekly-checkin-weight').value='';
-  document.getElementById('weekly-checkin-questions').innerHTML=questions.map((question,index)=>`${sectionAt[index]?`<div class="quest-section-title">${esc(sectionAt[index])}</div>`:''}<div class="quest-answer-item"><label>${index+1}. ${esc(question)}</label><textarea class="form-input" data-weekly-question="${index}" required aria-required="true" maxlength="5000" rows="2"></textarea></div>`).join('');
+  document.getElementById('weekly-checkin-questions').innerHTML=weeklyCheckinQuestionFieldsHtml(questions,sectionAt);
   clearWeeklyCheckinPreviews();WEEKLY_CHECKIN_FILES=Array(6).fill(null);for(let i=0;i<6;i++){const input=document.getElementById('weekly-photo-'+i),preview=document.getElementById('weekly-photo-preview-'+i);if(input)input.value='';if(preview){preview.removeAttribute('src');preview.classList.remove('active');}}
   const submit=document.getElementById('weekly-checkin-submit-button');
   if(submit)submit.textContent='ENVIAR RELATÓRIO + 6 FOTOS';
@@ -7585,15 +7825,19 @@ async function requestExtraWeeklyCheckin(){
 }
 function renderWeeklyCheckinHistory(items,listId){
   const list=document.getElementById(listId);if(!list)return;if(!items.length){list.innerHTML='<div class="no-data-inline">Nenhum relatório semanal enviado.</div>';return;}
-  list.innerHTML=items.map(item=>{const count=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(fmt(item.submittedDate||item.dueDate))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
+  list.innerHTML=items.map(item=>{const count=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
 }
 const V102_OPEN_TS_QUEST=openTsQuestionnaires;
 openTsQuestionnaires=async function(){await V102_OPEN_TS_QUEST();if(VIEW_STUDENT){const checkins=await fetchWeeklyCheckins(VIEW_STUDENT.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'ts-weekly-checkin-list');}};
 const V102_OPEN_MY_QUEST=openMyQuestionnaires;
 openMyQuestionnaires=async function(){await V102_OPEN_MY_QUEST();if(CURRENT_USER?.uid){const checkins=await fetchWeeklyCheckins(CURRENT_USER.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'my-weekly-checkin-list');}};
 async function viewWeeklyCheckin(id){
-  const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;document.getElementById('weekly-checkin-view-title').textContent=(checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal')+' // '+fmt(checkin.submittedDate||checkin.dueDate);
-  const photoCount=Array.isArray(checkin.photoIds)?checkin.photoIds.length:6,host=document.getElementById('weekly-checkin-view-body');host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid">Carregando ${photoCount===1?'a foto':`as ${photoCount} fotos`}...</div>`+(checkin.questions||[]).map((question,index)=>`${checkin.sectionAt&&checkin.sectionAt[index]?`<div class="quest-section-title">${esc(checkin.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(question)}</div><div class="a">${esc(checkin.answers?.[index]||'(sem resposta)')}</div></div>`).join('');openModal('modal-weekly-checkin-view');
+  const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;
+  document.getElementById('weekly-checkin-view-title').textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';
+  const photoCount=Array.isArray(checkin.photoIds)?checkin.photoIds.length:6,host=document.getElementById('weekly-checkin-view-body');
+  host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid">Carregando ${photoCount===1?'a foto':`as ${photoCount} fotos`}...</div>`+reportAnswerRows(checkin);
+  attachReportDetailDates(host,checkin,'weekly',CURRENT_USER?.role==='trainer');
+  openModal('modal-weekly-checkin-view');
   const photos=await Promise.all((checkin.photoIds||[]).slice(0,6).map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
   const grid=document.getElementById('checkin-view-photo-grid');if(!grid)return;grid.innerHTML=photos.filter(Boolean).map((photo,index)=>`<figure><img src="${esc(photo.src)}" alt="${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}"><figcaption>${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}</figcaption></figure>`).join('')||'<div class="no-data-inline">As fotos não estão disponíveis neste momento.</div>';
 }
@@ -9408,13 +9652,14 @@ sendQuestionnaire=async function(){
 
 renderQuestList=function(cache,listId,emptyId,fromTrainer){
   const list=document.getElementById(listId),empty=document.getElementById(emptyId);if(!list||!empty)return;
-  const visible=(cache||[]).filter(report=>!report.cancelledAt);
+  const visible=(cache||[]).filter(report=>!report.cancelledAt)
+    .sort((a,b)=>reportTimelineDate(b,'questionnaire').localeCompare(reportTimelineDate(a,'questionnaire')));
   if(!visible.length){list.innerHTML='';empty.style.display='block';return;}empty.style.display='none';
   list.innerHTML=visible.map(report=>{
     const mode=v109ReportMode(report),monthly=report.reportType==='monthly';
     const state=report.answered?'answered':monthly?(window.TeamBullsMonthlyReports?.status(report)||'loading'):'pending';
     const label=state==='answered'?'Respondido':state==='scheduled'?'Agendado':state==='superseded'?'Ciclo anterior':state==='loading'?'Atualizando':'Aguardando';
-    const date=report.answered&&report.answeredAt?.seconds?new Date(report.answeredAt.seconds*1000).toLocaleDateString('pt-BR'):monthly?fmt(report.dueDate):report.createdAt?.seconds?new Date(report.createdAt.seconds*1000).toLocaleDateString('pt-BR'):'—';
+    const date=reportDateCaption(report,'questionnaire');
     const tap=report.answered?`viewQuestionnaire(${jsArg(report.id)},${fromTrainer})`:(fromTrainer||state!=='pending'?'':`openAnswerQuestionnaire(${jsArg(report.id)})`),photoCount=Array.isArray(report.photoIds)?report.photoIds.length:0;
     const details=[];if(v109ModeRequiresAnswers(mode))details.push(`${report.questions?.length||0} perguntas obrigatórias`);if(v109ModeRequiresPhotos(mode))details.push(report.answered?`${photoCount||0} fotos`:'6 fotos obrigatórias');
     const cancel=fromTrainer&&!report.answered?`<button type="button" class="btn-ghost" style="margin-top:8px" onclick="event.stopPropagation();cancelQuestionnaireRequest(${jsArg(report.id)})">CANCELAR SOLICITAÇÃO</button>`:'';

@@ -10,11 +10,26 @@ const names=['v1010FeedbackType','v1010FeedbackFields','v1010FeedbackDataType','
 const markup=fs.readFileSync('index.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
 const muscleSource=core.slice(core.indexOf('const WORKOUT_MUSCLE_GROUPS='),core.indexOf('function safeWorkoutGuidance('));
 const focusWrappers=core.slice(core.indexOf('const V106_MODAL_RETURN_FOCUS='),core.indexOf("document.addEventListener('keydown',event=>",core.indexOf('const V106_MODAL_RETURN_FOCUS=')));
+const reportDetailsSource=core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function renderQuestList('));
 assert(focusWrappers.includes("V106_MODAL_RETURN_FOCUS.set"));
 const setup=`<script>
 window.errors=[];window.addEventListener('error',e=>errors.push(e.message));window.alerts=[];window.alert=e=>alerts.push(String(e));
 let CURRENT_USER={uid:'coach',role:'trainer'},VIEW_STUDENT={uid:'student',name:'Aluno teste'},MODE='cloud',NAVIGATION_SEQ=1,PHOTOS_CACHE_UID='student',CUR_PHOTO_ID=null,PHOTO_VIEW_REQUEST=0,PHOTO_COMPARE_REQUEST=0,TRAINING_RECOMMENDATIONS_CONTEXT=null,MODAL_TARGET='student';
+const auth={currentUser:{uid:'coach'}};
+window.__TEAM_BULLS_INTERACTION_V10101__=window.innerWidth<900;
+let refreshes=0;
+function refreshStudentScreen(){refreshes++;return Promise.resolve(true);}
 let PHOTOS_CACHE=[{id:'a',userId:'student',date:'2026-11-02',weight:80,dataUrl:'/download-a.png'},{id:'b',userId:'student',date:'2026-10-01',weight:85,dataUrl:'/download-b.png'}];
+let PHOTOS_LOAD_SEQ=0,PHOTO_VIEW_REPORT_RECORD=null;
+const PROGRESS_PHOTO_QUERY_SIZE=12,PROGRESS_PHOTO_PAGE_SIZE=12,photoObservers=new WeakMap();
+const FREE_MEAL_LOGS=[],legacyPayload='data:image/jpeg;base64,'+'A'.repeat(800000);
+const photoHistory=Array.from({length:27},(_,i)=>({id:String(i+1).padStart(2,'0'),userId:'student',date:'2026-10-'+String(i+1).padStart(2,'0'),dataUrl:legacyPayload}));
+const photoQuerySizes=[];
+function progressPhotoCollection(collection){
+  return {collection,where(field,operator,value){return {...this,[field]:value};},
+    orderBy(){return this;},limit(size){return {...this,limitCount:size};},
+    startAfter(after){return {...this,after};},doc(id){return {...this,id};}};
+}
 let GENERAL_INSTRUCTIONS={revision:1,folders:[{id:'f1',name:'Original',active:true,items:[{id:'i1',title:'Orientação',text:'Texto',active:true}]}]},TECHNIQUE_CATALOG={revision:1,items:[{id:'t1',code:'T',name:'Original',description:'Descrição'}]},EDIT_INSTRUCTION_FOLDER_ID='f1',EDIT_INSTRUCTION_ITEM_ID='i1',EDIT_TECHNIQUE_ID='t1',INSTRUCTIONS_FORCED=false;
 const CATALOG_EDITOR_CONTEXTS={};const GENERAL_INSTRUCTIONS_CACHE_KEY='fixture-instructions',TECHNIQUE_CATALOG_CACHE_KEY='fixture-techniques',ACTION_LOCKS=new Set();
 let fixtureIds=0;
@@ -29,6 +44,7 @@ window.feedbackWrites=[];window.feedbackDraft=0;
 const idempotentDraftId=()=> 'feedback-fixture-'+feedbackDraft,clearIdempotentDraft=()=>{feedbackDraft++;},cloudWriteError=error=>error.message;
 const V109_PROTOCOL_REVIEW_SCHEDULE={startDate:'2026-11-01',intervalWeeks:4},v109ProtocolState=()=>({pendingCycle:2});
 function fixtureCollection(collection){
+  if(collection==='progressPhotos')return progressPhotoCollection(collection);
   const reference={collection,where:()=>reference,limit:()=>reference,get:()=>cloudGet(reference),doc:id=>({collection,set:async data=>{
     if(failWrites)throw new Error('Sem conexão (simulada)');
     if(CURRENT_USER?.role!=='trainer'||data.studentId!==VIEW_STUDENT.uid||data.trainerId!==CURRENT_USER.uid)throw new Error('permission-denied');
@@ -36,7 +52,7 @@ function fixtureCollection(collection){
     feedbackWrites.push({id,...structuredClone(data)});
   }})};return reference;
 }
-window.failWrites=false;window.writes=0;let remoteLibraries={};const firebase={firestore:{FieldValue:{serverTimestamp:()=>123}}},cloudWrite=async p=>p,db={collection:fixtureCollection,runTransaction:async task=>{let staged;await task({get:async ref=>({exists:true,data:()=>remoteLibraries[ref.collection]||structuredClone(ref.collection==='trainingInstructions'?GENERAL_INSTRUCTIONS:TECHNIQUE_CATALOG)}),set:(ref,payload)=>{staged={ref,payload};}});if(staged){if(failWrites)throw new Error('Sem conexão (simulada)');remoteLibraries[staged.ref.collection]=structuredClone(staged.payload);delete remoteLibraries[staged.ref.collection].updatedAt;writes++;}}};
+window.failWrites=false;window.writes=0;let remoteLibraries={};const firebase={firestore:{FieldPath:{documentId:()=> '__name__'},FieldValue:{serverTimestamp:()=>123}}},cloudWrite=async p=>p,db={collection:fixtureCollection,runTransaction:async task=>{let staged;await task({get:async ref=>({exists:true,data:()=>remoteLibraries[ref.collection]||structuredClone(ref.collection==='trainingInstructions'?GENERAL_INSTRUCTIONS:TECHNIQUE_CATALOG)}),set:(ref,payload)=>{staged={ref,payload};}});if(staged){if(failWrites)throw new Error('Sem conexão (simulada)');remoteLibraries[staged.ref.collection]=structuredClone(staged.payload);delete remoteLibraries[staged.ref.collection].updatedAt;writes++;}}};
 
 
 let VIEW_STUDENT_WORKOUT={id:'current-w',name:'Treino atual',startDate:'2026-11-16',exercises:[]};
@@ -68,7 +84,8 @@ async function persistNormalizedDietDocument(data,context){
 function openEditDietVariantModal(id){document.getElementById('input-diet-variant-name').value=currentDiet().variants.find(v=>v.id===id).name;openModal('modal-diet-variant');}
 
 ${muscleSource}
-${names.map(fn).join('\n')}
+${names.concat(['clearSecureImages','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto','parseCivilDate']).map(fn).join('\n')}
+${reportDetailsSource}
 ${feedbackSender}
 ${feedbackBanner}
 ${focusWrappers}
@@ -77,10 +94,19 @@ function openFeedbackModal(){}
 
 function viewWeeklyCheckin(){}
 function viewQuestionnaire(){}
-const CHECKIN_POSES=['Frente','Costas'];let WEEKLY_CHECKINS=[{id:'weekly',studentId:'student',weight:80,submittedDate:'2026-11-17',photoIds:['a','b'],questions:['Como foi?'],answers:['Bem']}];
+const CHECKIN_POSES=['Frente','Costas'];let WEEKLY_CHECKINS=[{id:'weekly',studentId:'student',weight:80,submittedDate:'2026-11-17',createdAt:'2026-11-18T01:30:00Z',photoIds:['a','b'],questions:['Como foi?','Data do relatório:'],answers:['Bem','10/11/2026']}];
 let TS_QUEST_CACHE=[{id:'quest',studentId:'student',answered:true,photoIds:['a','b'],questions:['Como foi?'],answers:['Bem']}];
 const fetchWeeklyCheckins=async()=>WEEKLY_CHECKINS;
 function cloudGet(reference){
+  if(reference.collection==='progressPhotos'){
+    const records=reference.limitCount?photoHistory:PHOTOS_CACHE;
+    const makeDoc=record=>({id:record.id,exists:true,data:()=>({...record})});
+    if(reference.id){const record=[...photoHistory,...PHOTOS_CACHE].find(record=>record.id===reference.id);return Promise.resolve(record?makeDoc(record):{exists:false});}
+    const matches=records.filter(record=>record.userId===reference.userId&&record.id>(reference.after||''));
+    const page=reference.limitCount?matches.slice(0,reference.limitCount):matches.filter(record=>reference.__name__.includes(record.id));
+    if(reference.limitCount)photoQuerySizes.push(page.length);
+    return Promise.resolve({docs:page.map(makeDoc)});
+  }
   if(reference.collection==='users')return Promise.resolve({docs:[{id:VIEW_STUDENT.uid,data:()=>({...VIEW_STUDENT,role:'student',status:'active',trainerId:CURRENT_USER.uid})}]});
   if(reference.collection==='feedback')return Promise.resolve({docs:feedbackWrites.map(item=>({id:item.id,data:()=>item}))});
   return Promise.resolve(reference.collection==='questionnaires'?{docs:TS_QUEST_CACHE.map(item=>({id:item.id,data:()=>item}))}:{exists:true,data:()=>({studentNotes:{student:{text:'Rascunho salvo'}}})});
@@ -173,6 +199,18 @@ try {
     for(let i=0;i<60;i++){if(await evaluate('document.readyState === "complete" && !!window.TeamBullsReportPhotoUX && !!window.TeamBullsNavigation'))break;await sleep(50);}
     assert.deepEqual(exceptions,[]);assert.deepEqual(await evaluate('window.errors'),[]);
     if(width===390){
+      await evaluate(`(()=>{
+        CURRENT_USER.role='student';
+        const app=document.getElementById('app');
+        app.scrollTop=0;
+        const touch=clientY=>new Touch({identifier:1,target:app,clientX:120,clientY});
+        app.dispatchEvent(new TouchEvent('touchstart',{touches:[touch(100)],bubbles:true,cancelable:true}));
+        app.dispatchEvent(new TouchEvent('touchmove',{touches:[touch(260)],bubbles:true,cancelable:true}));
+        app.dispatchEvent(new TouchEvent('touchend',{changedTouches:[touch(260)],bubbles:true}));
+      })()`);
+      await waitForUi("refreshes===1&&!document.getElementById('pull-refresh-indicator').classList.contains('refreshing')",'Mobile gesture should finish soft refresh even while the old gesture is blocked');
+      assert(await evaluate("CURRENT_USER.uid==='coach'&&document.getElementById('screen-photos').classList.contains('active')&&!document.documentElement.classList.contains('pull-refresh-running')"));
+      await evaluate("CURRENT_USER.role='trainer'");
       await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
       const bounds=await evaluate(`(()=>{
         const screen=document.querySelector('.screen.active'),board=document.createElement('div');
@@ -209,6 +247,25 @@ try {
       await waitForUi("document.getElementById('nested-scroll-probe').scrollTop>80",'Mouse wheel should continue scrolling the enclosing panel after the inner list reaches its end');
       assert.equal(await evaluate("document.getElementById('app').scrollTop"),0,'Nested wheels must not scroll the main tab in the background');
       await evaluate("document.getElementById('nested-scroll-probe').remove();document.getElementById('scroll-probe-spacer').remove()");
+      const gallery=await evaluate(`(async()=>{
+        const previous=PHOTOS_CACHE;
+        await loadPhotos('student');
+        const grid=document.getElementById('photos-grid-el');
+        renderPhotosGallery(grid.id,'photos-empty-el',true);
+        const count=grid.querySelectorAll('img').length,first=grid.querySelector('img')?.dataset.photoId;
+        grid.querySelector('button[data-photo-page="1"]').click();
+        const next=grid.querySelector('img')?.dataset.photoId;
+        const legacy=(await readLegacyProgressPhoto(PHOTOS_CACHE[0]))===legacyPayload;
+        const result={sizes:photoQuerySizes,count,first,next,legacy,total:PHOTOS_CACHE.length,
+          mediaRetained:PHOTOS_CACHE.some(record=>'dataUrl' in record)};
+        clearSecureImages(grid);PHOTOS_CACHE=previous;
+        return result;
+      })()`);
+      assert.deepEqual(gallery,{sizes:[12,12,3],count:12,first:'27',next:'15',legacy:true,total:27,mediaRetained:false});
+      assert.deepEqual(await evaluate(`(() => {
+        const report={...WEEKLY_CHECKINS[0],writtenReportDate:'2026-11-13'};
+        return [reportTimelineDate(report,'weekly'),reportWrittenDateValue(report)];
+      })()`),['2026-11-17','2026-11-13']);
     }
     await evaluate('void openPhotoView("a",true);void openPhotoView("b",true)');await sleep(40);
     await evaluate('release("b")');await sleep(30);assert((await evaluate('document.getElementById("photo-view-img").getAttribute("src")')).endsWith('full-b.png'));

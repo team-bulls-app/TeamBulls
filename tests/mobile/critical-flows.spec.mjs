@@ -64,14 +64,38 @@ test('enlarged type and reduced visible viewport keep the set form and save cont
 });
 
 test('six report photos and answers recover after reload and remain isolated from another account',async({page})=>{
-  await page.goto('/');await page.evaluate(()=>openWeeklyCheckinModal());await page.locator('#weekly-checkin-weight').fill('73.5');await page.locator('[data-weekly-question]').fill('Minha semana de teste');
+  await page.goto('/');await page.evaluate(()=>openWeeklyCheckinModal());
+  const weight=page.locator('#weekly-checkin-weight[data-weekly-question="1"]');
+  const answer=page.locator('[data-weekly-question="0"]');
+  await expect(page.locator('#weekly-checkin-weight')).toHaveCount(1);
+  await expect(page.getByLabel(/Peso atual/)).toHaveCount(1);
+  await weight.fill('73.5');await answer.fill('Minha semana de teste');
   const image=await page.evaluate(()=>testImage());const buffer=Buffer.from(image.split(',')[1],'base64');
   for(let i=0;i<6;i++)await page.locator('#weekly-photo-'+i).setInputFiles({name:'foto-'+i+'.jpg',mimeType:'image/jpeg',buffer});
   await expect.poll(()=>page.evaluate(async()=>((await TeamBullsWorkflowStorage.list('draft')).find(r=>r.route?.modal==='modal-weekly-checkin')?.files||[]).length)).toBe(6);
   await page.reload();await page.evaluate(()=>openWeeklyCheckinModal());await page.getByRole('button',{name:'RECUPERAR',exact:true}).click();
-  await expect(page.locator('#weekly-checkin-weight')).toHaveValue('73.5');await expect(page.locator('[data-weekly-question]')).toHaveValue('Minha semana de teste');expect(await page.evaluate(()=>WEEKLY_CHECKIN_FILES.filter(Boolean).length)).toBe(6);
+  await expect(weight).toHaveValue('73.5');await expect(answer).toHaveValue('Minha semana de teste');expect(await page.evaluate(()=>WEEKLY_CHECKIN_FILES.filter(Boolean).length)).toBe(6);
   await page.evaluate(()=>{CURRENT_USER={uid:'other-student',role:'student'};closeModal('modal-weekly-checkin');openWeeklyCheckinModal();});await expect(page.getByRole('button',{name:'RECUPERAR',exact:true})).toBeHidden();expect(await page.evaluate(async()=> (await TeamBullsWorkflowStorage.list()).length)).toBe(0);
   expect(await page.evaluate(()=>errors)).toEqual([]);
+});
+
+test('weekly drafts with two weight fields recover the written weight or the older numeric value',async({page})=>{
+  await page.goto('/');
+  for(const [written,expected] of [['','73.5'],['74,2 kg','74.2']]){
+    const saved=await page.evaluate(written=>TeamBullsWorkflowStorage.put({
+      owner:'student-test',subject:'student-test',kind:'draft',id:'modal-weekly-checkin|scheduled:2026-11-18'
+    },{fields:[
+      {key:'id:weekly-checkin-weight|weekly:null',type:'number',label:'Peso atual (kg)',value:'73.5'},
+      {key:'id:|weekly:0',type:'textarea',label:'1. Como foi a semana?',value:'Resposta preservada'},
+      {key:'id:|weekly:1',type:'textarea',label:'2. Peso atual em jejum, ao acordar:',value:written}
+    ],files:[]}),written);
+    expect(saved.ok).toBe(true);
+    await page.reload();await page.evaluate(()=>openWeeklyCheckinModal());
+    await page.getByRole('button',{name:'RECUPERAR',exact:true}).click();
+    await expect(page.locator('#weekly-checkin-weight')).toHaveValue(expected);
+    await expect(page.locator('[data-weekly-question="0"]')).toHaveValue('Resposta preservada');
+    expect(await page.evaluate(()=>errors)).toEqual([]);
+  }
 });
 
 test('annotated copy attaches to feedback without changing the original photo',async({page})=>{

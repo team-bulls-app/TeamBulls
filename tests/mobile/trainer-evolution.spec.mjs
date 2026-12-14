@@ -5,6 +5,8 @@ const core=fs.readFileSync(new URL('../../app_v10_10_9_core.js',import.meta.url)
 const styles=fs.readFileSync(new URL('../../styles_v10_10_9.css',import.meta.url),'utf8');
 const evolution=fs.readFileSync(new URL('../../modules/trainer-evolution-v10_10_75.js',import.meta.url),'utf8');
 const history=core.slice(core.indexOf('function trainerProgressRows('),core.indexOf('function trainerProgressAllowed('));
+const reportCalendar=core.slice(core.indexOf('function parseCivilDate('),core.indexOf('function checkinRequestKey('))+
+  core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function reportTimelineDate('));
 
 function bootstrap(){
   let CURRENT_USER={uid:'coach',role:'trainer'},MODE='cloud',auth={currentUser:{uid:'coach'}},VIEW_STUDENT={uid:'a'};
@@ -77,7 +79,7 @@ function bootstrap(){
 }
 const setup=bootstrap.toString();
 const synthetic='<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><div id="app"><div id="screen-trainer" class="screen active"><main class="trainer-central-content"><nav id="tb-trainer-home-tabs"><button type="button">Alunos</button><button type="button">Relatórios e atualizações</button><button type="button">Pagamentos</button></nav></main></div><div id="screen-trainer-student" class="screen"><button type="button" onclick="openTrainerProgress(\'all\')">Evolução do aluno</button></div></div><script>'+
-  setup.slice(setup.indexOf('{')+1,setup.lastIndexOf('}'))+'\n'+history+'</script><script src="/modules/trainer-evolution-v10_10_75.js"></script></body></html>';
+  setup.slice(setup.indexOf('{')+1,setup.lastIndexOf('}'))+'\n'+history+'\n'+reportCalendar+'</script><script src="/modules/trainer-evolution-v10_10_75.js"></script></body></html>';
 
 async function open(page){
   await page.route('https://**',route=>route.abort());

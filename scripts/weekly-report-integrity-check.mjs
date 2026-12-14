@@ -26,9 +26,10 @@ const submit=read(submitPath);
 const history=read(historyPath);
 const core=read(corePath);
 
-has(integrity,"const VERSION='10.10.58-weeklyintegrity14'",'Guarda semanal está na revisão errada.');
+has(integrity,"const VERSION='10.10.58-weeklyintegrity15'",'Guarda semanal está na revisão errada.');
 has(integrity,'function effectiveSubmittedDate(row)','Recuperação da data real de envio não está explícita.');
-has(integrity,'localStampDate(row?.createdAt)||isoDate(row?.submittedDate)||isoDate(row?.dueDate)','Data exibida não prioriza o timestamp de criação confirmado pelo servidor.');
+has(integrity,"reportDeliveryDate(row,'weekly')",'Histórico semanal não usa o calendário de relatórios.');
+has(core,'reportDateFromTimestamp(weekly?report.createdAt:report.answeredAt)','A entrega precisa usar o timestamp confirmado pelo servidor.');
 has(integrity,'_weeklyDateRecovered:true','Histórico não sinaliza recuperação de submittedDate legado.');
 has(integrity,'function logicalKey(row)','Deduplicação semanal não possui identidade lógica explícita.');
 has(integrity,"const requestKey=String(row?.requestKey||'').trim()",'Deduplicação não usa requestKey canônico.');
@@ -61,7 +62,7 @@ lacks(integrity,').set(','Guarda de integridade não pode gravar documentos Fire
 lacks(integrity,'.update(','Guarda de integridade não pode alterar histórico.');
 lacks(integrity,'.delete(','Guarda de integridade não pode apagar duplicatas históricas.');
 
-has(central,"const VERSION='10.10.58-canonicalinbox7'",'Central do treinador não usa a revisão deduplicada.');
+has(central,"const VERSION='10.10.58-canonicalinbox8'",'Central do treinador não usa a revisão deduplicada.');
 has(central,"_weeklyRequestKey:String(data.requestKey||'')",'Central não carrega requestKey do semanal canônico.');
 has(central,'function weeklyLogicalKey(row)','Central não deduplica pela identidade semanal canônica.');
 has(central,'suppressedIds.add','Central não oculta o índice secundário correspondente à duplicata.');
@@ -69,16 +70,16 @@ has(central,"if(!key){selected.push(row);continue;}",'Central está inferindo du
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).set",'Central não pode regravar semanal para reparar duplicata visual.');
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).delete",'Central não pode apagar semanal histórico.');
 
-has(loader,"const VERSION='10.10.58-intelsuite24'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
-has(loader,"weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity14",'Suíte não entrega a guarda semanal com recuperação de data.');
-has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox7",'Suíte não entrega a Central semanal deduplicada.');
-const trainerIntegrity=loader.indexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity14");
+has(loader,"const VERSION='10.10.58-intelsuite25'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
+has(loader,"weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity15",'Suíte não entrega a guarda semanal com recuperação de data.');
+has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8",'Suíte não entrega a Central semanal deduplicada.');
+const trainerIntegrity=loader.indexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity15");
 const trainerHistory=loader.indexOf('trainer-student-report-history-v10_10_55.js');
 const trainerCentral=loader.indexOf('trainer-canonical-inbox-v10_10_58.js');
 assert(trainerIntegrity>=0&&trainerHistory>trainerIntegrity,'Treinador precisa instalar recuperação/deduplicação antes de carregar o histórico individual.');
 assert(trainerCentral>trainerHistory,'Central do treinador deve carregar depois do histórico individual.');
 const studentSubmit=loader.indexOf('student-report-submit-reconciliation-v10_10_57.js');
-const studentIntegrity=loader.lastIndexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity14");
+const studentIntegrity=loader.lastIndexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity15");
 assert(studentSubmit>=0&&studentIntegrity>studentSubmit,'Aluno precisa instalar a guarda depois do submit REST canônico.');
 
 has(history,'fetchWeeklyCheckins(studentUid)','Histórico do treinador deixou de passar pelo leitor semanal corrigido.');

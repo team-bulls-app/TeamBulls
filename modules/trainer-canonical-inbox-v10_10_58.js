@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__)return;
   window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__=true;
 
-  const VERSION='10.10.58-canonicalinbox7';
+  const VERSION='10.10.58-canonicalinbox8';
   const MAX_ITEMS=500;
   const CONCURRENCY=6;
   const REPAIR_CONCURRENCY=4;
@@ -31,8 +31,6 @@
   const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const js=value=>h(JSON.stringify(String(value??'')));
   const stampMs=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.toDate)return value.toDate().getTime();if(value?.seconds)return Number(value.seconds)*1000;const parsed=new Date(value||0).getTime();return Number.isFinite(parsed)?parsed:0;}catch(error){return 0;}};
-  const dateIso=value=>{try{const date=value?.toDate?.();return date instanceof Date&&!Number.isNaN(date.getTime())?date.toISOString().slice(0,10):'';}catch(error){return'';}};
-  const todayIso=()=>{try{return typeof today==='function'?today():new Date().toISOString().slice(0,10);}catch(error){return new Date().toISOString().slice(0,10);}};
   const nowStamp=()=>firebase.firestore.FieldValue.serverTimestamp();
   const timeout=(task,ms=9000,label='carregar central')=>typeof withTimeout==='function'?withTimeout(task,ms,label):Promise.race([Promise.resolve(task),new Promise((_,reject)=>setTimeout(()=>reject(Object.assign(new Error('Tempo esgotado: '+label),{code:'team-bulls/canonical-inbox-timeout'})),ms))]);
   const fmtDate=value=>{try{return typeof fmt==='function'?fmt(value):String(value||'');}catch(error){return String(value||'');}};
@@ -44,16 +42,16 @@
     return mode==='photos'?'Atualização de fotos':mode==='written'?'Relatório escrito':'Relatório completo';
   }
   function submittedDate(type,data){
-    if(type==='questionnaire')return iso(data?.submittedDate)||dateIso(data?.answeredAt)||iso(data?.dueDate)||dateIso(data?.createdAt)||todayIso();
-    return window.TeamBullsWeeklyReportIntegrity?.effectiveSubmittedDate(data)||iso(data?.submittedDate)||iso(data?.dueDate)||'';
+    if(type==='questionnaire')return reportDeliveryDate({...data,answered:true},'questionnaire');
+    return reportDeliveryDate(data,'weekly');
   }
   function sourceCreatedAt(type,data){
-    if(type==='questionnaire'&&data?.answeredAt?.toDate)return data.answeredAt;
-    if(data?.createdAt?.toDate)return data.createdAt;
+    const stamp=type==='questionnaire'?data?.answeredAt:data?.createdAt;
+    if(stamp?.toDate)return stamp;
     const value=submittedDate(type,data);
-    try{return firebase.firestore.Timestamp.fromDate(new Date(value+'T12:00:00Z'));}catch(error){return nowStamp();}
+    try{return value?firebase.firestore.Timestamp.fromDate(new Date(value+'T12:00:00Z')):null;}catch(error){return null;}
   }
-  function sourceMs(type,data){return type==='questionnaire'?(stampMs(data?.answeredAt)||stampMs(data?.createdAt)):(stampMs(data?.createdAt)||stampMs(data?.answeredAt));}
+  function sourceMs(type,data){return stampMs(type==='questionnaire'?data?.answeredAt:data?.createdAt);}
   function questionnaireComplete(data){
     if(data?.answered===true)return true;
     if(!stampMs(data?.answeredAt))return false;
@@ -137,7 +135,11 @@
     const indexBySource=new Map();
     (indexRows||[]).forEach(row=>{const key=row.type+'\u0000'+row.sourceId,current=indexBySource.get(key);if(!current||row.read===true)indexBySource.set(key,row);});
     selected.forEach(row=>{const indexed=indexBySource.get(row.type+'\u0000'+row.sourceId);map.set(row.id,{...indexed,...row,read:indexed?.read===true,readAt:indexed?.readAt||null,_createdMs:row._createdMs||indexed?._createdMs||0,canonical:true});});
-    return[...map.values()].sort((a,b)=>(b._createdMs||0)-(a._createdMs||0)||String(b.submittedDate||'').localeCompare(String(a.submittedDate||''))).slice(0,MAX_ITEMS);
+    return[...map.values()].sort((a,b)=>String(b.submittedDate||'').localeCompare(String(a.submittedDate||''))||(b._createdMs||0)-(a._createdMs||0)).slice(0,MAX_ITEMS);
+  }
+  function activityDates(uid){
+    if(!uid||activeUid!==uid||trainerUid()!==uid)return new Map();
+    return new Map(items.filter(row=>row.canonical===true).map(row=>[row.type+'\u0000'+row.sourceId,row.submittedDate]));
   }
   function studentName(studentId){const row=rosterMap.get(String(studentId||''));return String(row?.name||row?.email||'Aluno');}
   function currentFilter(){return String(document.querySelector('#tb-inbox-toolbar [data-inbox-filter].active')?.dataset?.inboxFilter||'all');}
@@ -149,10 +151,10 @@
     let section=reportSection();if(!section){section=document.createElement('section');section.className='tb-inbox-section';body.appendChild(section);}
     section.innerHTML=`<div class="tb-inbox-section-title"><span>RELATÓRIOS E ATUALIZAÇÕES RECEBIDOS</span><span>${visible.length}</span></div>${visible.length?visible.map(row=>`<button class="tb-activity-card ${row.read===true?'':'unread'}" onclick="TeamBullsCanonicalTrainerInbox.open(${js(row.id)})"><span class="tb-activity-icon">${row.type==='weekly_checkin'?'▤':'◉'}</span><span class="tb-activity-main"><strong>${h(studentName(row.studentId))}${row.read===true?'':'<i class="tb-unread-dot"></i>'}</strong><span>${h(row.title||'Relatório recebido')}</span></span><span class="tb-activity-meta"><b>${h(fmtDate(row.submittedDate||''))}</b><small>${row.type==='weekly_checkin'?'SEMANAL':'SOLICITADO'}</small></span></button>`).join(''):'<div class="tb-empty">Nenhum item neste filtro.</div>'}`;return true;
   }
-  function fullPayload(uid,row){return{trainerId:uid,studentId:String(row.studentId||''),type:row.type,sourceId:String(row.sourceId||'').slice(0,190),submittedDate:iso(row.submittedDate)||todayIso(),title:String(row.title||'Relatório recebido').slice(0,160),read:false,createdAt:row.createdAt?.toDate?row.createdAt:nowStamp()};}
+  function fullPayload(uid,row){return{trainerId:uid,studentId:String(row.studentId||''),type:row.type,sourceId:String(row.sourceId||'').slice(0,190),submittedDate:iso(row.submittedDate),title:String(row.title||'Relatório recebido').slice(0,160),read:false,createdAt:row.createdAt?.toDate?row.createdAt:nowStamp()};}
   async function ensureIndex(row){
     const uid=trainerUid();if(!uid||!row)return false;const ref=eventCollection(uid).doc(row.id),payload=fullPayload(uid,row);
-    try{return await timeout(db.runTransaction(async transaction=>{const doc=await transaction.get(ref);if(doc.exists)return true;transaction.set(ref,payload);return true;}),9000,'indexar relatório visível');}
+    try{return await timeout(db.runTransaction(async transaction=>{const doc=await transaction.get(ref);if(doc.exists)return true;if(!payload.submittedDate)return false;transaction.set(ref,payload);return true;}),9000,'indexar relatório visível');}
     catch(error){console.warn('[Team Bulls] Relatório visível, mas índice secundário não pôde ser criado:',row.id,error?.code||error?.message||error);return false;}
   }
   async function markRead(row){if(!row||row.read===true)return true;row.read=true;render();const ok=await ensureIndex(row);if(!ok)return false;try{await timeout(eventCollection(trainerUid()).doc(row.id).set({read:true,readAt:nowStamp()},{merge:true}),7000,'marcar relatório lido');return true;}catch(error){row.read=false;render();return false;}}
@@ -208,5 +210,5 @@
   window.addEventListener('pageshow',()=>{install();if(document.getElementById('screen-trainer-inbox')?.classList.contains('active'))refresh(true).catch(()=>{});},{passive:true});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&document.getElementById('screen-trainer-inbox')?.classList.contains('active'))refresh(false).catch(()=>{});},{passive:true});
 
-  window.TeamBullsCanonicalTrainerInbox=Object.freeze({version:VERSION,refresh,render,open,markAllRead,state:()=>({uid:activeUid,count:items.length,lastLoadAt,loading:!!loading,legacyTrainerMismatchCount,legacyAnsweredCount,ownerRecoveredCount,weeklyDuplicateCount,rosterCount:rosterMap.size})});
+  window.TeamBullsCanonicalTrainerInbox=Object.freeze({version:VERSION,refresh,render,open,markAllRead,activityDates,state:()=>({uid:activeUid,count:items.length,lastLoadAt,loading:!!loading,legacyTrainerMismatchCount,legacyAnsweredCount,ownerRecoveredCount,weeklyDuplicateCount,rosterCount:rosterMap.size})});
 })();

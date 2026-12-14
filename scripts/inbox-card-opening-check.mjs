@@ -15,14 +15,15 @@ const handlers=html=>[...html.matchAll(/\bonclick="([^"]*)"/g)].map(match=>decod
 const quiet={warn(){},error(){}};
 function fixture(source,isCanonical){
   const nodes=new Map(),opened=[],reads=[],marked=[],errors=[];
-  const node=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:''});return nodes.get(id);};
+  const element=()=>({innerHTML:'',textContent:'',append(){},prepend(){}});
+  const node=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
   const rows=[
     {id:'w-weekly-1',sourceId:'weekly-1',studentId:'student-selected',type:'weekly_checkin',submittedDate:'2026-09-20',read:false},
     {id:'q-full-1',sourceId:'full-1',studentId:'student-selected',type:'questionnaire',submittedDate:'2026-09-23',read:false}
   ];
   const docs=new Map(rows.map(row=>[row.sourceId,{id:row.sourceId,studentId:row.studentId,answered:true,requestMode:'full',photoIds:[],questions:['Como foi a semana?'],answers:['Resposta de teste'],submittedDate:row.submittedDate}]));
   const context=vm.createContext({console:quiet,CURRENT_USER:{uid:'trainer-a',role:'trainer'},MODE:'cloud',VIEW_STUDENT:{uid:'student-previous'},
-    document:{getElementById:node,querySelector:()=>({id:'screen-trainer-inbox'}),querySelectorAll:()=>[]},
+    document:{getElementById:node,createElement:element,querySelector:()=>({id:'screen-trainer-inbox'}),querySelectorAll:()=>[]},
     items:rows,activityEvents:rows,protocolDue:[],inboxFilter:'all',WEEKLY_CHECKINS:[],TS_QUEST_CACHE:[],MY_QUEST_CACHE:[],
     db:{collection:collection=>({doc:id=>({get:async()=>{reads.push([collection,id]);return {id,exists:docs.has(id),data:()=>docs.get(id)};}})})},
     trainer:()=>true,markRead:async row=>marked.push(row.id),markEventRead:async id=>marked.push(id),
@@ -32,12 +33,14 @@ function fixture(source,isCanonical){
     openModal:id=>opened.push(id),showToast:message=>errors.push(message),toast:message=>errors.push(message),
     fetchWeeklyCheckins:async uid=>{reads.push(['profile-weekly',uid]);return[];},
     v109ReportMode:report=>report.requestMode,v109ModeRequiresPhotos:()=>true,v109ModeRequiresAnswers:()=>true,v109ReportModeLabel:()=> 'Relatório completo',
-    setTimeout(){},addEventListener(){},esc:value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});
+    setTimeout(){},addEventListener(){},normalizedName:value=>String(value||'').trim().toLowerCase(),esc:value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))});
   context.window=context;
   const helpers=source.split('\n').filter(line=>/^  const (h|js)=/.test(line)).join('\n');
   const render=isCanonical?between(source,'  function render(){','  function fullPayload('):between(source,'  function renderInbox(){','  async function refreshInbox(');
   const open=isCanonical?between(source,'  async function open(rowId){','  async function repairMissing('):between(source,'  async function openActivity(id){','  async function openProtocolStudent(');
   vm.runInContext(helpers+render+open,context);
+  vm.runInContext(between(core,'function parseCivilDate(','async function fetchWeeklyCheckins(')+
+    between(core,'let reportDayFormatter;','function renderQuestList('),context);
   vm.runInContext(between(core,'async function viewWeeklyCheckin(id){','\n// Tabela de alimentos')+between(core,'viewQuestionnaire=async function(qid,fromTrainer){','\nasync function loadReportSettings('),context);
   vm.runInContext(guard,context);
   if(isCanonical)context.TeamBullsCanonicalTrainerInbox={open:context.open};

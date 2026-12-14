@@ -32,8 +32,9 @@ has(workflow,'techniqueLockConflict','Super set pode alterar parceiro protegido 
 
 has(workflow,'function nextScheduledDueFromSubmission(schedule,checkins)','Cálculo do próximo relatório a partir do envio ausente.');
 has(workflow,".filter(item=>String(item?.requestKind||'scheduled')!=='manual'",'Relatório extra pode reiniciar a agenda semanal.');
-has(workflow,'return addDaysIso(last.submittedDate,interval);','Próxima entrega não é calculada a partir da data real de envio.');
-has(workflow,'7 dias após o último envio','Interface não explica a nova regra de 7 dias após envio.');
+has(workflow,"date:reportDeliveryDate(item,'weekly')",'Agenda semanal deve ler a data de entrega do servidor.');
+has(workflow,'return addDaysIso(last.date,interval);','Próxima entrega deve usar a data real de envio.');
+has(workflow,'Próxima entrega: ${fmt(WEEKLY_CHECKIN_REQUEST.dueDate)}','Interface deve exibir o prazo calculado para a entrega.');
 lacks(workflow,"db.collection('checkinSchedules').doc(studentUid).update",'Aluno ganhou gravação direta indevida na agenda semanal.');
 lacks(workflow,"db.collection('checkinSchedules').doc(studentUid).set",'Módulo novo não deve ampliar escrita do aluno em checkinSchedules.');
 
@@ -45,11 +46,11 @@ has(workflow,'openFeedbackForWeeklyReport','Relatório semanal não possui açã
 has(workflow,'sourceType','Feedback contextual não registra a origem do relatório/atualização.');
 has(workflow,"message.length>30000",'Limite de 30.000 caracteres do feedback extenso não foi preservado.');
 
-has(config,'workflow-controls-v10_10_10.js?v=10.10.10-workflow3','Loader não entrega workflow-controls com cache-bust próprio.');
+has(config,'workflow-controls-v10_10_10.js?v=10.10.10-workflow4','Loader não entrega workflow-controls com cache-bust próprio.');
 assert(config.indexOf('prescription-propagation-v10_10_9.js')<config.indexOf('workflow-controls-v10_10_10.js'),'Workflow controls precisa executar depois das camadas de propagação.');
 assert(config.indexOf('workflow-controls-v10_10_10.js')<config.indexOf('modal-stack-stability-v10_10_9.js'),'Workflow controls precisa executar antes da estabilidade final de modais.');
 for(const [name,text] of [['sw.js',sw],['sw_47.js',legacySw]]){
-  has(text,'workflow-controls-v10_10_10.js?v=10.10.10-workflow3',`${name} não prepara workflow-controls offline.`);
+  has(text,'workflow-controls-v10_10_10.js?v=10.10.10-workflow4',`${name} não prepara workflow-controls offline.`);
   has(text,'security-hardening-v10_10_9.js?v=10.10.10-security10',`${name} não prepara o hardening security8.`);
   has(text,'legacy-student-link-repair-v10_10_10.js?v=10.10.10-legacy-links6',`${name} não prepara o reconciliador legacy-links6 offline.`);
   assert(/const CACHE_HOTFIX='[^']+'/.test(text),`${name} não possui uma revisão de cache explícita.`);

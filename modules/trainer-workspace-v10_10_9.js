@@ -272,10 +272,10 @@
     syncReportViewerCaches(weekly,questionnaires);
     const parts=[];
     parts.push('<div class="tb-workspace-section">RELATÓRIOS SEMANAIS</div>');
-    if(weekly.length)parts.push(...weekly.slice(0,12).map(item=>{const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button type="button" class="tb-workspace-report" data-tb-weekly="${safe(item.id)}"><span><strong>${safe(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')}</strong><small>${safe(dateLabel(item.submittedDate||item.dueDate))} · ${Number(item.weight||0)>0?safe(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${photos} foto(s)</small></span><span class="tb-workspace-status">ABRIR ›</span></button>`;}));
+    if(weekly.length)parts.push(...weekly.slice(0,12).map(item=>{const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button type="button" class="tb-workspace-report" data-tb-weekly="${safe(item.id)}"><span><strong>${safe(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')}</strong><small>${safe(reportDateCaption(item,'weekly'))} · ${Number(item.weight||0)>0?safe(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${photos} foto(s)</small></span><span class="tb-workspace-status">ABRIR ›</span></button>`;}));
     else parts.push('<div class="tb-workspace-empty">Nenhum relatório semanal enviado por este aluno.</div>');
     parts.push('<div class="tb-workspace-section">RELATÓRIOS SOLICITADOS</div>');
-    if(questionnaires.length)parts.push(...questionnaires.slice(0,12).map(q=>{const answered=!!q.answered,photos=Array.isArray(q.photoIds)?q.photoIds.length:0;return`<button type="button" class="tb-workspace-report" data-tb-questionnaire="${safe(q.id)}" ${answered?'':'disabled'}><span><strong>${safe(questionnaireLabel(q))}</strong><small>${safe(dateLabel(q.answeredAt||q.createdAt))}${answered?` · ${photos} foto(s)`:' · aguardando aluno'}</small></span><span class="tb-workspace-status">${answered?'ABRIR ›':'PENDENTE'}</span></button>`;}));
+    if(questionnaires.length)parts.push(...questionnaires.slice(0,12).map(q=>{const answered=!!q.answered,photos=Array.isArray(q.photoIds)?q.photoIds.length:0;return`<button type="button" class="tb-workspace-report" data-tb-questionnaire="${safe(q.id)}" ${answered?'':'disabled'}><span><strong>${safe(questionnaireLabel(q))}</strong><small>${safe(reportDateCaption(q,'questionnaire'))}${answered?` · ${photos} foto(s)`:' · aguardando aluno'}</small></span><span class="tb-workspace-status">${answered?'ABRIR ›':'PENDENTE'}</span></button>`;}));
     else parts.push('<div class="tb-workspace-empty">Nenhuma solicitação de relatório encontrada.</div>');
     host.innerHTML=parts.join('');
     host.querySelectorAll('[data-tb-weekly]').forEach(button=>button.addEventListener('click',()=>{const id=button.dataset.tbWeekly;if(typeof viewWeeklyCheckin==='function')openExistingReport(()=>viewWeeklyCheckin(id),'modal-weekly-checkin-view');}));
@@ -300,8 +300,9 @@
       const weeklyPromise=typeof fetchWeeklyCheckins==='function'?fetchWeeklyCheckins(student.uid):cloudGet(db.collection('weeklyCheckins').where('studentId','==',student.uid),'relatórios semanais rápidos').then(s=>s.docs.map(d=>({...d.data(),id:d.id})));
       const questionnairePromise=cloudGet(db.collection('questionnaires').where('studentId','==',student.uid),'relatórios rápidos').then(s=>s.docs.map(d=>({...d.data(),id:d.id})));
       const [weeklyRaw,questionnairesRaw]=await Promise.all([weeklyPromise,questionnairePromise]);if(token!==reportLoadToken||trainerStudent()?.uid!==student.uid)return;
-      const weekly=(Array.isArray(weeklyRaw)?weeklyRaw:[]).sort((a,b)=>String(b.submittedDate||b.dueDate||'').localeCompare(String(a.submittedDate||a.dueDate||'')));
-      const questionnaires=(Array.isArray(questionnairesRaw)?questionnairesRaw:[]).sort((a,b)=>(b.answeredAt?.seconds||b.createdAt?.seconds||0)-(a.answeredAt?.seconds||a.createdAt?.seconds||0));
+      const weekly=(Array.isArray(weeklyRaw)?weeklyRaw:[]).sort((a,b)=>reportTimelineDate(b,'weekly').localeCompare(reportTimelineDate(a,'weekly')));
+      const questionnaires=(Array.isArray(questionnairesRaw)?questionnairesRaw:[]).sort((a,b)=>reportTimelineDate(b,'questionnaire').localeCompare(reportTimelineDate(a,'questionnaire'))||
+        (b.answeredAt?.seconds||b.createdAt?.seconds||0)-(a.answeredAt?.seconds||a.createdAt?.seconds||0));
       storeReports(student.uid,weekly,questionnaires);
       renderQuickReports(weekly,questionnaires);
     }catch(error){if(token!==reportLoadToken)return;host.innerHTML='<div class="tb-workspace-empty">Não foi possível carregar os relatórios agora. Verifique a conexão e tente novamente.</div>';}
@@ -422,6 +423,6 @@
     const additionsObserver=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{if(node instanceof HTMLElement)bindModalObservers(node);}))); 
     additionsObserver.observe(document.body,{subtree:true,childList:true});
   }
-  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace7',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
+  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace8',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();

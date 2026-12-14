@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121204,
-  "revision": "recover-scheduled-report-1",
-  "publishedAt": "2026-12-13T01:27:48Z",
+  "build": 2026121401,
+  "revision": "screen-refresh-report-dates-1",
+  "publishedAt": "2026-12-14T19:02:44Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Retoma o envio de relatórios semanais guardados, preservando as respostas, as fotos e o período original."
+  "message": "Atualiza a tela sem sair da sessão, organiza as datas dos relatórios, remove a repetição do peso e reduz o uso de memória nas fotos."
 }

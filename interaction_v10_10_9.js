@@ -1,7 +1,9 @@
 /* Team Bulls v10.10.9 — interação unificada: rolagem, retrato e puxar para atualizar. */
 'use strict';
 (()=>{
-  if(window.__TEAM_BULLS_INTERACTION_V10101__)return;
+  if(window.__TEAM_BULLS_SCREEN_REFRESH_V1__)return;
+  window.__TEAM_BULLS_SCREEN_REFRESH_V1__=true;
+  const legacyInteractionBlocked=window.__TEAM_BULLS_INTERACTION_V10101__;
   window.__TEAM_BULLS_INTERACTION_V10101__=true;
 
   const APP_SELECTOR='#app';
@@ -96,60 +98,29 @@
     },{passive:false});
   }
 
-  function waitForWorkerState(worker,state,timeout=3500){
-    if(!worker||worker.state===state)return Promise.resolve(true);
-    return new Promise(resolve=>{
-      let settled=false;
-      const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);worker.removeEventListener('statechange',change);resolve(value);};
-      const change=()=>{if(worker.state===state)finish(true);else if(worker.state==='redundant')finish(false);};
-      const timer=setTimeout(()=>finish(false),timeout);
-      worker.addEventListener('statechange',change);
-    });
-  }
-  function waitForControllerChange(timeout=1800){
-    return new Promise(resolve=>{
-      let settled=false;
-      const finish=()=>{if(settled)return;settled=true;clearTimeout(timer);navigator.serviceWorker?.removeEventListener('controllerchange',finish);resolve();};
-      const timer=setTimeout(finish,timeout);
-      navigator.serviceWorker?.addEventListener('controllerchange',finish,{once:true});
-    });
-  }
-  async function updateServiceWorker(){
-    if(!('serviceWorker' in navigator))return;
-    try{
-      if(window.TeamBullsUpdater?.prepareLatest){
-        await window.TeamBullsUpdater.prepareLatest({forceCheck:true});
-        return;
-      }
-      const registration=await navigator.serviceWorker.getRegistration();
-      if(!registration)return;
-      await registration.update().catch(()=>{});
-      if(registration.installing)await waitForWorkerState(registration.installing,'installed');
-      const waiting=registration.waiting;
-      if(waiting){const changed=waitForControllerChange();waiting.postMessage({type:'SKIP_WAITING'});await changed;}
-      navigator.serviceWorker.controller?.postMessage?.({type:'REFRESH_APP_SHELL'});
-    }catch(error){console.warn('Atualização do Service Worker não concluída:',error);}
-  }
-
+  let refreshFlight=null;
   async function refreshPage(){
-    if(window.__TEAM_BULLS_REFRESHING__)return;
+    if(refreshFlight||typeof refreshStudentScreen!=='function'||topModal()||CURRENT_USER?.role!=='student')return false;
+    window.TeamBullsRuntimeStabilityBoot?.release?.();
     window.__TEAM_BULLS_REFRESHING__=true;
     const indicator=document.getElementById('pull-refresh-indicator');
     const label=document.getElementById('pull-refresh-label');
     indicator?.classList.add('refreshing','visible');
     if(label)label.textContent='Atualizando…';
-    document.documentElement.classList.add('pull-refresh-running');
+    let timer;
+    refreshFlight=Promise.resolve().then(()=>refreshStudentScreen()).finally(()=>{refreshFlight=null;});
     try{
-      window.dispatchEvent(new CustomEvent('team-bulls:before-refresh'));
-      const TB=window.TeamBulls107;
-      await Promise.allSettled([
-        Promise.resolve(TB?.flushDrafts?.()),
-        Promise.race([Promise.resolve(TB?.flushPendingMutationSync?.()),new Promise(resolve=>setTimeout(resolve,2400))])
-      ]);
-      await updateServiceWorker();
-      await new Promise(resolve=>setTimeout(resolve,220));
+      return await Promise.race([refreshFlight,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
+    }catch(error){
+      console.warn('[Team Bulls] Não foi possível atualizar a tela.',error);
+      return false;
     }finally{
-      location.reload();
+      clearTimeout(timer);
+      window.__TEAM_BULLS_REFRESHING__=false;
+      indicator?.classList.remove('refreshing','visible','armed');
+      indicator?.style.removeProperty('--pull-distance');
+      indicator?.style.removeProperty('--pull-progress');
+      if(label)label.textContent='Puxe para atualizar';
     }
   }
   window.TeamBullsRefresh=Object.freeze({refresh:refreshPage});
@@ -160,7 +131,7 @@
     let tracking=false,pulling=false,startX=0,startY=0,distance=0;
 
     const eligibleTarget=target=>{
-      if(!isMobileLike()||window.__TEAM_BULLS_REFRESHING__)return false;
+      if(!isMobileLike()||refreshFlight||typeof refreshStudentScreen!=='function')return false;
       const user=typeof CURRENT_USER!=='undefined'?CURRENT_USER:null;
       if(user?.role!=='student')return false;
       if(document.documentElement.classList.contains('mobile-landscape-blocked'))return false;
@@ -200,7 +171,7 @@
     scroller.addEventListener('touchend',()=>{
       if(!tracking)return;
       const shouldRefresh=pulling&&distance>=PULL_THRESHOLD;
-      if(shouldRefresh){indicator.classList.add('refreshing');refreshPage();}
+      if(shouldRefresh)void refreshPage();
       else reset();
       tracking=false;pulling=false;
     },{passive:true});
@@ -209,8 +180,9 @@
   }
 
   function boot(){
-    bindDesktopWheel();
     bindPullToRefresh();
+    if(legacyInteractionBlocked)return;
+    bindDesktopWheel();
     syncOrientationState();
     requestPortraitLock(false);
     window.addEventListener('resize',()=>{scheduleOrientationSync();requestPortraitLock(false);},{passive:true});

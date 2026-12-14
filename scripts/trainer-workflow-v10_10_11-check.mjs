@@ -21,7 +21,8 @@ has(training,"'v104CopyPrescriptionToAll'",'Repasse de séries não está guarda
 has(training,"'confirmPropagateWeekTechniques'",'Repasse de técnicas não está guardado pela trava total.');
 has(training,'event.stopImmediatePropagation()','Cliques residuais podem furar a trava total.');
 has(workflow,'function nextScheduledDueFromSubmission(schedule,checkins)','Agenda semanal pós-envio foi perdida.');
-has(workflow,'return addDaysIso(last.submittedDate,interval);','Agenda semanal não usa o último envio real.');
+has(workflow,"date:reportDeliveryDate(item,'weekly')",'Agenda semanal deve ler a data de entrega do servidor.');
+has(workflow,'return addDaysIso(last.date,interval);','Agenda semanal deve usar o último envio real.');
 has(schedule,'v109ProtocolState(schedule)?.nextDueDate','Agenda mensal não usa a data calculada a partir do treino ativo.');
 lacks(schedule,'__tbCompletionAnchored','A agenda não deve deslocar os prazos com a data real de conclusão.');
 has(schedule,'markProtocolReviewCompleted()','Comentário de segurança não referencia o fluxo oficial de conclusão mensal.');

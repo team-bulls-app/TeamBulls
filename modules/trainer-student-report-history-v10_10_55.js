@@ -4,10 +4,9 @@
   if(window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__)return;
   window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__=true;
 
-  const VERSION='10.10.55-studentreports4';
+  const VERSION='10.10.55-studentreports5';
   const MAX_REPORTS=500;
   const READ_TIMEOUT=6000;
-  let baseRenderQuestList=null;
   let installed=false;
   let questionnaireHistoryStudent='';
   let weeklyHistoryStudent='';
@@ -17,35 +16,11 @@
   const activeStudent=studentUid=>trainer()&&String(VIEW_STUDENT?.uid||'')===String(studentUid||'');
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?String(value):'';
   const fmtDate=value=>{const date=iso(value);if(!date)return'—';try{return typeof fmt==='function'?fmt(date):date;}catch(error){return date;}};
-  const dateFromTimestamp=value=>{const ms=stampMs(value);if(!ms)return'';const date=new Date(ms),pad=n=>String(n).padStart(2,'0');return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate());};
   const readWithTimeout=(reference,label)=>{
     const task=reference.get();
     if(typeof withTimeout==='function')return withTimeout(task,READ_TIMEOUT,label);
     return Promise.race([Promise.resolve(task),new Promise((_,reject)=>setTimeout(()=>reject(Object.assign(new Error('Tempo esgotado: '+label),{code:'team-bulls/timeout'})),READ_TIMEOUT))]);
   };
-
-  function unwrapRenderQuestList(){
-    let current=renderQuestList;
-    while(current?.__tbBase&&(current.__tbTrainerAnsweredDate101053||current.__tbTrainerAnsweredDate101054))current=current.__tbBase;
-    return current;
-  }
-  function patchReportDates(){
-    if(typeof renderQuestList!=='function')return false;
-    if(renderQuestList.__tbTrainerAnsweredDate101055)return true;
-    baseRenderQuestList=unwrapRenderQuestList();
-    if(typeof baseRenderQuestList!=='function')return false;
-    const wrapped=function(cache,listId,emptyId,fromTrainer){
-      if(fromTrainer){
-        const visible=(Array.isArray(cache)?cache:[]).map(report=>report?.answeredAt?{...report,createdAt:report.answeredAt}:report);
-        return baseRenderQuestList(visible,listId,emptyId,fromTrainer);
-      }
-      return baseRenderQuestList(cache,listId,emptyId,fromTrainer);
-    };
-    wrapped.__tbTrainerAnsweredDate101055=true;
-    wrapped.__tbBase=baseRenderQuestList;
-    renderQuestList=wrapped;
-    return true;
-  }
 
   function injectHistoryStyles(){
     if(document.getElementById('tb-update-history-style'))return;
@@ -63,27 +38,27 @@
   }
 
   function weeklyCard(item){
-    const date=iso(item.submittedDate)||iso(item.dueDate),period=iso(item.dueDate);
+    const date=reportDateCaption(item,'weekly'),period=iso(item.dueDate);
     const title=item.requestKind==='manual'?'RELATÓRIO EXTRA':'RELATÓRIO SEMANAL';
     const weight=Number(item.weight)>0?Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kg · ':'';
     const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;
-    const details=[weight+photos+' fotos',period?'Período: '+fmtDate(period):''].filter(Boolean).join(' · ');
+    const details=[weight+photos+' fotos',period?'Vencimento '+fmtDate(period):''].filter(Boolean).join(' · ');
     const feedback=typeof openFeedbackForWeeklyReport==='function'?'<button type="button" class="btn-add-set" onclick="event.stopPropagation();openFeedbackForWeeklyReport('+jsArg(item.id)+')">FEEDBACK EXTENSO</button>':'';
-    return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card" onclick="viewWeeklyCheckin('+jsArg(item.id)+')"><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+fmtDate(date)+'</span><span class="tb-update-history-type">'+title+'</span></span><span class="tb-update-history-detail">'+details+'</span></span><span aria-hidden="true">›</span></button>'+(feedback?'<div class="tb-update-history-actions">'+feedback+'</div>':'')+'</div>';
+    return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card" onclick="viewWeeklyCheckin('+jsArg(item.id)+')"><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+date+'</span><span class="tb-update-history-type">'+title+'</span></span><span class="tb-update-history-detail">'+details+'</span></span><span aria-hidden="true">›</span></button>'+(feedback?'<div class="tb-update-history-actions">'+feedback+'</div>':'')+'</div>';
   }
 
   function monthlyCard(report){
     const state=monthlyStatus(report),answered=report?.answered===true;
-    const date=answered?(dateFromTimestamp(report.answeredAt)||iso(report.dueDate)):iso(report.dueDate);
+    const date=reportDateCaption(report,'questionnaire');
     const statusLabel=state==='answered'?'ENVIADO':state==='scheduled'?'AGENDADO':state==='superseded'?'CICLO ANTERIOR':state==='loading'?'ATUALIZANDO':'AGUARDANDO ALUNO';
     const photos=Array.isArray(report.photoIds)?report.photoIds.length:0;
     const questions=Array.isArray(report.questions)?report.questions.length:0;
-    const detail=answered?questions+' perguntas · '+photos+' fotos · vencimento '+fmtDate(report.dueDate):questions+' perguntas · 6 fotos obrigatórias · vencimento '+fmtDate(report.dueDate);
+    const detail=answered?questions+' perguntas · '+photos+' fotos'+(iso(report.dueDate)?' · vencimento '+fmtDate(report.dueDate):''):questions+' perguntas · 6 fotos obrigatórias';
     const action=answered&&typeof openFeedbackForQuestionnaireReport==='function'
       ?'<button type="button" class="btn-add-set" onclick="event.stopPropagation();openFeedbackForQuestionnaireReport('+jsArg(report.id)+')">FEEDBACK EXTENSO</button>'
       :!answered?'<button type="button" class="btn-ghost" onclick="event.stopPropagation();cancelQuestionnaireRequest('+jsArg(report.id)+')">CANCELAR</button>':'';
     const open=answered?' onclick="viewQuestionnaire('+jsArg(report.id)+',true)"':' disabled';
-    return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card"'+open+'><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+fmtDate(date)+'</span><span class="tb-update-history-type monthly">ATUALIZAÇÃO MENSAL COMPLETA</span><span class="tb-update-history-status">'+statusLabel+'</span></span><span class="tb-update-history-detail">'+detail+'</span></span>'+(answered?'<span aria-hidden="true">›</span>':'')+'</button>'+(action?'<div class="tb-update-history-actions">'+action+'</div>':'')+'</div>';
+    return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card"'+open+'><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+date+'</span><span class="tb-update-history-type monthly">ATUALIZAÇÃO MENSAL COMPLETA</span><span class="tb-update-history-status">'+statusLabel+'</span></span><span class="tb-update-history-detail">'+detail+'</span></span>'+(answered?'<span aria-hidden="true">›</span>':'')+'</button>'+(action?'<div class="tb-update-history-actions">'+action+'</div>':'')+'</div>';
   }
 
   function renderCombinedHistory(studentUid,weeklyLoaded,questionnairesLoaded){
@@ -94,9 +69,9 @@
     const weekly=weeklyLoaded?(Array.isArray(WEEKLY_CHECKINS)?WEEKLY_CHECKINS:[]):[];
     const monthly=questionnairesLoaded?(Array.isArray(TS_QUEST_CACHE)?TS_QUEST_CACHE.filter(report=>report?.reportType==='monthly'&&!report.cancelledAt):[]):[];
     const entries=[
-      ...weekly.map(report=>({kind:'weekly',report,date:iso(report.submittedDate)||iso(report.dueDate),time:stampMs(report.createdAt)})),
-      ...monthly.map(report=>({kind:'monthly',report,date:report.answered?(dateFromTimestamp(report.answeredAt)||iso(report.dueDate)):iso(report.dueDate),time:stampMs(report.answeredAt)||stampMs(report.createdAt)}))
-    ].filter(entry=>entry.date).sort((a,b)=>b.date.localeCompare(a.date)||(a.kind==='monthly'?0:1)-(b.kind==='monthly'?0:1)||b.time-a.time);
+      ...weekly.map(report=>({kind:'weekly',report,date:reportTimelineDate(report,'weekly'),time:stampMs(report.createdAt)})),
+      ...monthly.map(report=>({kind:'monthly',report,date:reportTimelineDate(report,'questionnaire'),time:stampMs(report.answeredAt)||stampMs(report.createdAt)}))
+    ].sort((a,b)=>b.date.localeCompare(a.date)||(a.kind==='monthly'?0:1)-(b.kind==='monthly'?0:1)||b.time-a.time);
     const cards=entries.map(entry=>entry.kind==='monthly'?monthlyCard(entry.report):weeklyCard(entry.report));
     if(!entries.length)cards.push('<div class="no-data-inline">Nenhuma atualização semanal ou mensal enviada.</div>');
     if(!weeklyLoaded)cards.push('<div class="tb-update-history-error">Não foi possível carregar os relatórios semanais agora.</div>');
@@ -143,7 +118,8 @@
     const rows=Object.create(null);
     if(ownedResult.status==='fulfilled')for(const doc of ownedResult.value.docs||[]){const data={...doc.data(),id:doc.id};if(String(data.studentId||'')===String(studentUid))rows[doc.id]=data;}
     if(studentResult.status==='fulfilled')for(const doc of studentResult.value.docs||[]){const data={...doc.data(),id:doc.id},owner=String(data.trainerId||'');if(String(data.studentId||'')===String(studentUid)&&(!owner||owner===trainerUid))rows[doc.id]=data;}
-    return Object.values(rows).sort((a,b)=>(stampMs(b.answeredAt)||stampMs(b.createdAt))-(stampMs(a.answeredAt)||stampMs(a.createdAt))||String(b.id).localeCompare(String(a.id)));
+    return Object.values(rows).sort((a,b)=>reportTimelineDate(b,'questionnaire').localeCompare(reportTimelineDate(a,'questionnaire'))||
+      (stampMs(b.answeredAt)||stampMs(b.createdAt))-(stampMs(a.answeredAt)||stampMs(a.createdAt))||String(b.id).localeCompare(String(a.id)));
   }
 
   async function refreshQuestionnaires(studentUid){
@@ -152,7 +128,6 @@
       if(!activeStudent(studentUid))return false;
       TS_QUEST_CACHE=questionnaires;
       questionnaireHistoryStudent=studentUid;
-      patchReportDates();
       if(typeof renderQuestList==='function')renderQuestList(TS_QUEST_CACHE.filter(report=>report?.reportType!=='monthly'),'ts-quest-list','ts-quest-empty',true);
       else sectionError('ts-quest-list','Não foi possível montar os relatórios personalizados.');
       return true;
@@ -218,7 +193,7 @@
 
   function install(){
     if(!trainer())return false;
-    patchReportDates();patchQuestionnaireViewer();patchOpen();installed=true;return true;
+    patchQuestionnaireViewer();patchOpen();installed=true;return true;
   }
 
   install();

@@ -41,7 +41,7 @@ has(sw,"'/viewport_v10_10_9.js'",'Viewport/cold-start não está em arquivo mut�
 has(sw,"'/modules/trainer-runtime-reliability-v10_10_46.js'",'Runtime do treinador precisa ser network-first para não ficar preso em revisão antiga.');
 
 has(runtime,"const VERSION='10.10.53-trainer5'",'Ponte do treinador está na revisão errada.');
-has(runtime,"const REPORTS_SRC='./modules/trainer-sent-reports-v10_10_52.js?v=10.10.52-sentreports5'",'Ponte não cache-busta o arquivo de Relatórios enviados por propriedade.');
+has(runtime,"const REPORTS_SRC='./modules/trainer-sent-reports-v10_10_52.js?v=10.10.52-sentreports6'",'Ponte não cache-busta o arquivo de Relatórios enviados por propriedade.');
 has(runtime,"const FEEDBACK_SRC='./modules/trainer-feedback-archive-v10_10_46.js?v=10.10.46-feedback5'",'Ponte não preserva Feedbacks enviados.');
 const immediate=runtime.indexOf("showScreen('screen-trainer-student',navigation)");
 const network=runtime.indexOf('await renderTrainerStudent(VIEW_STUDENT)');
