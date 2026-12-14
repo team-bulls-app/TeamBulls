@@ -32,7 +32,8 @@ const db={collection(name){return {where(...args){filters.push(args);return this
   return {docs:docs.map(data=>({data:()=>data}))};
 }};}};
 const cloudGet=ref=>ref.get();
-`+section('function isNavigationCurrent(','function goHome()')+section('function dietCanEdit(','function cacheOwnDietDocument(')+
+`+section('const photoObservers=','function hydrateSecureImages(')+
+section('function isNavigationCurrent(','function goHome()')+section('function dietCanEdit(','function cacheOwnDietDocument(')+
 section('function normalizeDietFreeMealPolicy(','const V10513_BASE_NORMALIZE_DIET_PLAN=')+
 section('function dietFreeMealPolicyText(','function dietFreeMealWorkoutChoices(')+
 section('function updateDietFreeMealDayRule(','function populateDietFreeMealWorkoutChoices(')+
