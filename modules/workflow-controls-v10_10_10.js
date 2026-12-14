@@ -391,7 +391,7 @@
     const base=renderWeeklyCheckinCard;
     renderWeeklyCheckinCard=function(loadError=false){
       const result=base.apply(this,arguments),meta=document.getElementById('weekly-checkin-meta');
-      if(!loadError&&meta&&WEEKLY_CHECKIN_REQUEST?.kind==='scheduled'&&latestScheduledCheckin(WEEKLY_CHECKINS))meta.textContent=`Próxima entrega: ${fmt(WEEKLY_CHECKIN_REQUEST.dueDate)} · 7 dias após o último envio.`;
+      if(!loadError&&meta&&WEEKLY_CHECKIN_REQUEST?.kind==='scheduled'&&latestScheduledCheckin(WEEKLY_CHECKINS))meta.textContent=`Próxima entrega: ${fmt(WEEKLY_CHECKIN_REQUEST.dueDate)}`;
       return result;
     };
   }

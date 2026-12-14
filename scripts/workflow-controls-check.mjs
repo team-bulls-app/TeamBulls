@@ -32,8 +32,9 @@ has(workflow,'techniqueLockConflict','Super set pode alterar parceiro protegido 
 
 has(workflow,'function nextScheduledDueFromSubmission(schedule,checkins)','Cálculo do próximo relatório a partir do envio ausente.');
 has(workflow,".filter(item=>String(item?.requestKind||'scheduled')!=='manual'",'Relatório extra pode reiniciar a agenda semanal.');
-has(workflow,'return addDaysIso(last.submittedDate,interval);','Próxima entrega não é calculada a partir da data real de envio.');
-has(workflow,'7 dias após o último envio','Interface não explica a nova regra de 7 dias após envio.');
+has(workflow,"date:reportDeliveryDate(item,'weekly')",'Agenda semanal deve ler a data de entrega do servidor.');
+has(workflow,'return addDaysIso(last.date,interval);','Próxima entrega deve usar a data real de envio.');
+has(workflow,'Próxima entrega: ${fmt(WEEKLY_CHECKIN_REQUEST.dueDate)}','Interface deve exibir o prazo calculado para a entrega.');
 lacks(workflow,"db.collection('checkinSchedules').doc(studentUid).update",'Aluno ganhou gravação direta indevida na agenda semanal.');
 lacks(workflow,"db.collection('checkinSchedules').doc(studentUid).set",'Módulo novo não deve ampliar escrita do aluno em checkinSchedules.');
 
