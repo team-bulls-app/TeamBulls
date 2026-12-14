@@ -84,7 +84,7 @@ has(history,"sectionError('ts-quest-list','Não foi possível carregar os relat�
 has(history,"sectionError('ts-weekly-checkin-list','Não foi possível carregar os relatórios semanais agora.')",'Falha de semanais pode permanecer em loading infinito.');
 has(history,'TENTAR NOVAMENTE','Tela individual sem retry explícito após falha.');
 has(history,"showScreen('screen-ts-quest',navigation)",'A aba Relatórios do aluno não abre imediatamente antes da consulta de rede.');
-has(history,'report?.answeredAt?{...report,createdAt:report.answeredAt}:report','Card do treinador continua exibindo a data errada da resposta.');
+has(history,"reportDateCaption(report,'questionnaire')",'Card do treinador deve exibir o prazo ou a data de entrega do relatório.');
 has(history,'TS_QUEST_CACHE=questionnaires','Tela individual não substitui o cache antigo pelo histórico canônico atualizado.');
 has(history,"renderQuestList(TS_QUEST_CACHE.filter(report=>report?.reportType!=='monthly'),'ts-quest-list','ts-quest-empty',true)",'Relatórios mensais devem aparecer apenas no histórico combinado, sem duplicação na lista personalizada.');
 has(history,'renderCombinedHistory(studentUid,wOk&&weeklyHistoryStudent===studentUid,qOk&&questionnaireHistoryStudent===studentUid)','Tela individual não monta o histórico semanal e mensal com as seções recuperadas.');

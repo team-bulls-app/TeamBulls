@@ -28,7 +28,8 @@ const core=read(corePath);
 
 has(integrity,"const VERSION='10.10.58-weeklyintegrity15'",'Guarda semanal está na revisão errada.');
 has(integrity,'function effectiveSubmittedDate(row)','Recuperação da data real de envio não está explícita.');
-has(integrity,'localStampDate(row?.createdAt)||isoDate(row?.submittedDate)||isoDate(row?.dueDate)','Data exibida não prioriza o timestamp de criação confirmado pelo servidor.');
+has(integrity,"reportDeliveryDate(row,'weekly')",'Histórico semanal não usa o calendário de relatórios.');
+has(core,'reportDateFromTimestamp(weekly?report.createdAt:report.answeredAt)','A entrega precisa usar o timestamp confirmado pelo servidor.');
 has(integrity,'_weeklyDateRecovered:true','Histórico não sinaliza recuperação de submittedDate legado.');
 has(integrity,'function logicalKey(row)','Deduplicação semanal não possui identidade lógica explícita.');
 has(integrity,"const requestKey=String(row?.requestKey||'').trim()",'Deduplicação não usa requestKey canônico.');
