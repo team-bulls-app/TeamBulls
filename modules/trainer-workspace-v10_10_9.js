@@ -423,6 +423,6 @@
     const additionsObserver=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{if(node instanceof HTMLElement)bindModalObservers(node);}))); 
     additionsObserver.observe(document.body,{subtree:true,childList:true});
   }
-  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace7',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
+  function install(){ensureStyles();ensureDock();ensureReportsModal();ensureNoteModal();['showScreen','openModal','closeModal'].forEach(wrapUiFunction);watchModalState();bindReportDragging();syncDock();window.addEventListener('pageshow',scheduleDockSync,{passive:true});window.addEventListener('resize',scheduleDockSync,{passive:true});window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace8',sync:syncDock,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();

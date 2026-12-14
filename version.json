@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121205,
-  "revision": "bounded-photo-memory-1",
-  "publishedAt": "2026-12-13T02:05:37Z",
+  "build": 2026121401,
+  "revision": "screen-refresh-report-dates-1",
+  "publishedAt": "2026-12-14T19:02:44Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Reduz o uso de memória ao abrir fotos, consultar relatórios e guardar envios pendentes."
+  "message": "Atualiza a tela sem sair da sessão, organiza as datas dos relatórios, remove a repetição do peso e reduz o uso de memória nas fotos."
 }

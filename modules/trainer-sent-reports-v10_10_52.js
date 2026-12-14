@@ -6,7 +6,7 @@
   window.__TEAM_BULLS_TRAINER_SENT_REPORTS_101046__=true;
   window.__TEAM_BULLS_TRAINER_SENT_REPORTS_101033__=true;
 
-  const VERSION='10.10.52-sentreports5';
+  const VERSION='10.10.52-sentreports6';
   const SCREEN_ID='screen-trainer-sent-reports';
   const ENTRY_ID='tb-trainer-sent-reports-entry';
   const STYLE_ID='tb-trainer-sent-reports-style-v3';

@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__)return;
   window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__=true;
 
-  const VERSION='10.10.10-workflow3';
+  const VERSION='10.10.10-workflow4';
   const LOCK_FIELD='weeklyEditLocks';
   const WEEK_KEYS=Array.from({length:8},(_,i)=>'w'+(i+1));
   let feedbackContext=null,feedbackTarget=null;

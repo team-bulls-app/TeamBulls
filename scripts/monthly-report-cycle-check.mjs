@@ -244,7 +244,7 @@ assert.equal(context.WEEKLY_CHECKIN_REQUEST.dueDate,'2026-10-01');
 
 
 const loader=read('modules/intelligence-suite-loader-v10_10_42.js');
-assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly3/g)||[]).length,2,'both roles receive the monthly module');
+assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly4/g)||[]).length,2,'both roles receive the monthly module');
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.assertAvailable(report)'));
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.ensureForStudent(studentUid)'));
 assert.ok(!source.includes('setInterval('));assert.ok(!source.includes('.delete('));

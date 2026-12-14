@@ -10,10 +10,12 @@ const names=['v1010FeedbackType','v1010FeedbackFields','v1010FeedbackDataType','
 const markup=fs.readFileSync('index.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
 const muscleSource=core.slice(core.indexOf('const WORKOUT_MUSCLE_GROUPS='),core.indexOf('function safeWorkoutGuidance('));
 const focusWrappers=core.slice(core.indexOf('const V106_MODAL_RETURN_FOCUS='),core.indexOf("document.addEventListener('keydown',event=>",core.indexOf('const V106_MODAL_RETURN_FOCUS=')));
+const reportDetailsSource=core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function renderQuestList('));
 assert(focusWrappers.includes("V106_MODAL_RETURN_FOCUS.set"));
 const setup=`<script>
 window.errors=[];window.addEventListener('error',e=>errors.push(e.message));window.alerts=[];window.alert=e=>alerts.push(String(e));
 let CURRENT_USER={uid:'coach',role:'trainer'},VIEW_STUDENT={uid:'student',name:'Aluno teste'},MODE='cloud',NAVIGATION_SEQ=1,PHOTOS_CACHE_UID='student',CUR_PHOTO_ID=null,PHOTO_VIEW_REQUEST=0,PHOTO_COMPARE_REQUEST=0,TRAINING_RECOMMENDATIONS_CONTEXT=null,MODAL_TARGET='student';
+const auth={currentUser:{uid:'coach'}};
 window.__TEAM_BULLS_INTERACTION_V10101__=window.innerWidth<900;
 let refreshes=0;
 function refreshStudentScreen(){refreshes++;return Promise.resolve(true);}
@@ -82,7 +84,8 @@ async function persistNormalizedDietDocument(data,context){
 function openEditDietVariantModal(id){document.getElementById('input-diet-variant-name').value=currentDiet().variants.find(v=>v.id===id).name;openModal('modal-diet-variant');}
 
 ${muscleSource}
-${names.concat(['clearSecureImages','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto']).map(fn).join('\n')}
+${names.concat(['clearSecureImages','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto','parseCivilDate']).map(fn).join('\n')}
+${reportDetailsSource}
 ${feedbackSender}
 ${feedbackBanner}
 ${focusWrappers}
@@ -91,7 +94,7 @@ function openFeedbackModal(){}
 
 function viewWeeklyCheckin(){}
 function viewQuestionnaire(){}
-const CHECKIN_POSES=['Frente','Costas'];let WEEKLY_CHECKINS=[{id:'weekly',studentId:'student',weight:80,submittedDate:'2026-11-17',photoIds:['a','b'],questions:['Como foi?'],answers:['Bem']}];
+const CHECKIN_POSES=['Frente','Costas'];let WEEKLY_CHECKINS=[{id:'weekly',studentId:'student',weight:80,submittedDate:'2026-11-17',createdAt:'2026-11-18T01:30:00Z',photoIds:['a','b'],questions:['Como foi?','Data do relatório:'],answers:['Bem','10/11/2026']}];
 let TS_QUEST_CACHE=[{id:'quest',studentId:'student',answered:true,photoIds:['a','b'],questions:['Como foi?'],answers:['Bem']}];
 const fetchWeeklyCheckins=async()=>WEEKLY_CHECKINS;
 function cloudGet(reference){
@@ -259,6 +262,10 @@ try {
         return result;
       })()`);
       assert.deepEqual(gallery,{sizes:[12,12,3],count:12,first:'27',next:'15',legacy:true,total:27,mediaRetained:false});
+      assert.deepEqual(await evaluate(`(() => {
+        const report={...WEEKLY_CHECKINS[0],writtenReportDate:'2026-11-13'};
+        return [reportTimelineDate(report,'weekly'),reportWrittenDateValue(report)];
+      })()`),['2026-11-17','2026-11-13']);
     }
     await evaluate('void openPhotoView("a",true);void openPhotoView("b",true)');await sleep(40);
     await evaluate('release("b")');await sleep(30);assert((await evaluate('document.getElementById("photo-view-img").getAttribute("src")')).endsWith('full-b.png'));

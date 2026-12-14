@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__)return;
   window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__=true;
 
-  const VERSION='10.10.58-canonicalinbox7';
+  const VERSION='10.10.58-canonicalinbox8';
   const MAX_ITEMS=500;
   const CONCURRENCY=6;
   const REPAIR_CONCURRENCY=4;

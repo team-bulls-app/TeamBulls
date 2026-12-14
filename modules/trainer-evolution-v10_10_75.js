@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerEvolution)return;
-  const VERSION='10.10.75-evolution1',SCREEN='screen-trainer-evolution';
+  const VERSION='10.10.75-evolution2',SCREEN='screen-trainer-evolution';
   const POSES=['Frente','Costas','Lado direito','Lado esquerdo','Frente contraída','Costas contraída'];
   const number=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
   const safeId=/^[A-Za-z0-9_-]{1,190}$/;

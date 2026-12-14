@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__)return;
   window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__=true;
 
-  const VERSION='10.10.55-studentreports4';
+  const VERSION='10.10.55-studentreports5';
   const MAX_REPORTS=500;
   const READ_TIMEOUT=6000;
   let installed=false;

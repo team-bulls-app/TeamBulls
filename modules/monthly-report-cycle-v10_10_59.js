@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsMonthlyReports)return;
-  const VERSION='10.10.59-monthly3';
+  const VERSION='10.10.59-monthly4';
   const schedules=new Map();
   let syncPromise=null,syncTrainer='',syncedTrainer='',syncedAt=0;
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
