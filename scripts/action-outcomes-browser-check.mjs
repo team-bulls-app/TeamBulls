@@ -14,6 +14,9 @@ assert(focusWrappers.includes("V106_MODAL_RETURN_FOCUS.set"));
 const setup=`<script>
 window.errors=[];window.addEventListener('error',e=>errors.push(e.message));window.alerts=[];window.alert=e=>alerts.push(String(e));
 let CURRENT_USER={uid:'coach',role:'trainer'},VIEW_STUDENT={uid:'student',name:'Aluno teste'},MODE='cloud',NAVIGATION_SEQ=1,PHOTOS_CACHE_UID='student',CUR_PHOTO_ID=null,PHOTO_VIEW_REQUEST=0,PHOTO_COMPARE_REQUEST=0,TRAINING_RECOMMENDATIONS_CONTEXT=null,MODAL_TARGET='student';
+window.__TEAM_BULLS_INTERACTION_V10101__=window.innerWidth<900;
+let refreshes=0;
+function refreshStudentScreen(){refreshes++;return Promise.resolve(true);}
 let PHOTOS_CACHE=[{id:'a',userId:'student',date:'2026-11-02',weight:80,dataUrl:'/download-a.png'},{id:'b',userId:'student',date:'2026-10-01',weight:85,dataUrl:'/download-b.png'}];
 let PHOTOS_LOAD_SEQ=0,PHOTO_VIEW_REPORT_RECORD=null;
 const PROGRESS_PHOTO_QUERY_SIZE=12,PROGRESS_PHOTO_PAGE_SIZE=12,photoObservers=new WeakMap();
@@ -193,6 +196,18 @@ try {
     for(let i=0;i<60;i++){if(await evaluate('document.readyState === "complete" && !!window.TeamBullsReportPhotoUX && !!window.TeamBullsNavigation'))break;await sleep(50);}
     assert.deepEqual(exceptions,[]);assert.deepEqual(await evaluate('window.errors'),[]);
     if(width===390){
+      await evaluate(`(()=>{
+        CURRENT_USER.role='student';
+        const app=document.getElementById('app');
+        app.scrollTop=0;
+        const touch=clientY=>new Touch({identifier:1,target:app,clientX:120,clientY});
+        app.dispatchEvent(new TouchEvent('touchstart',{touches:[touch(100)],bubbles:true,cancelable:true}));
+        app.dispatchEvent(new TouchEvent('touchmove',{touches:[touch(260)],bubbles:true,cancelable:true}));
+        app.dispatchEvent(new TouchEvent('touchend',{changedTouches:[touch(260)],bubbles:true}));
+      })()`);
+      await waitForUi("refreshes===1&&!document.getElementById('pull-refresh-indicator').classList.contains('refreshing')",'Mobile gesture should finish soft refresh even while the old gesture is blocked');
+      assert(await evaluate("CURRENT_USER.uid==='coach'&&document.getElementById('screen-photos').classList.contains('active')&&!document.documentElement.classList.contains('pull-refresh-running')"));
+      await evaluate("CURRENT_USER.role='trainer'");
       await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
       const bounds=await evaluate(`(()=>{
         const screen=document.querySelector('.screen.active'),board=document.createElement('div');

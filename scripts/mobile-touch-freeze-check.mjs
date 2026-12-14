@@ -24,10 +24,9 @@ const bootIndex=index.indexOf('boot_v10.js');
 const interactionIndex=index.indexOf('interaction_v10_10_9.js');
 assert(bootIndex>=0&&interactionIndex>bootIndex,'boot precisa executar antes do script legado de interação');
 
-// Documenta a regressão que motivou o hotfix: o legado ainda contém a trava,
-// portanto a proteção de boot não pode ser removida sem antes refatorar esse fluxo.
-assert(interaction.includes("classList.add('pull-refresh-running')"),'teste espera o fluxo legado conhecido para garantir que o guard continue necessário');
-assert(styles.includes('html.pull-refresh-running #app{pointer-events:none;}'),'teste espera a regra legada conhecida para garantir que o guard continue necessário');
+assert(interaction.includes('refreshStudentScreen()'),'O gesto deve recuperar o conteúdo da tela atual.');
+assert(interaction.includes('bindPullToRefresh();\r\n    if(legacyInteractionBlocked)return;')||interaction.includes('bindPullToRefresh();\n    if(legacyInteractionBlocked)return;'),'O gesto novo precisa funcionar com o bloqueio da interação antiga.');
+assert(!/location\.reload|prepareLatest|classList\.add\('pull-refresh-running'/.test(interaction),'Atualizar a tela não deve recarregar o app, trocar a versão nem travar toques.');
 
 if(!process.exitCode)console.log('✅ Mobile touch freeze guard validado');
 

@@ -28,7 +28,7 @@ has(source,"kind==='progressPhotos'?pendingOriginals.get(dataUrl):null",'Origina
 has(source,"contentDisposition:`attachment; filename=",'Original não preserva nome para download.');
 has(source,"button.textContent='↓ BAIXAR FOTO ORIGINAL'",'Botão de download do treinador ausente.');
 has(source,"CURRENT_USER?.role==='trainer'",'Download não está restrito à interface do treinador.');
-has(source,'safePhotoDataUrl(record?.dataUrl)','Compatibilidade de download com fotos antigas em Firestore ausente.');
+has(source,'record.hasLegacyProgressImage?await readLegacyProgressPhoto(record):safePhotoDataUrl(record.dataUrl)','Compatibilidade de download com fotos antigas em Firestore ausente.');
 has(source,'service.ref(original).delete()','Exclusão não remove o original associado.');
 has(source,"if(raw==='image/jpg'||raw==='image/pjpeg')return'image/jpeg'",'MIME JPEG móvel alternativo não é normalizado.');
 has(source,"createImageBitmap(file,{imageOrientation:'from-image'})",'Primeira tentativa de decode móvel com orientação está ausente.');

@@ -1638,7 +1638,7 @@ function resumeOfflineProfile(state){
   if(PROFILE_GUARD_STATE!==state||!user||user.uid!==state.uid||CURRENT_USER?.uid!==state.uid||ACCESS_MODE!=='offline-registered'||AUTH_PROCESSING_UID)return;
   void handleAuthStateUser(user);
 }
-async function handleAuthStateUser(user){
+async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
   AUTH_CALLBACK_SEEN=true;
   if(!user){
     AUTH_STATE_REVISION++;
@@ -1662,7 +1662,9 @@ async function handleAuthStateUser(user){
   // liberados depois que o perfil remoto é validado.
   let cachedShellOpened=false;
   try{
-    cachedShellOpened=restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
+    const keepScreen=preserveStudentScreen&&ACCESS_MODE==='offline-registered'
+      &&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===user.uid;
+    cachedShellOpened=keepScreen||restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
     if(navigator.onLine===false){
       if(!cachedShellOpened)bootToAuth('Sem conexão. Entre com uma conta validada neste aparelho para acessar os dados salvos.');
       return;
@@ -1712,7 +1714,7 @@ async function handleAuthStateUser(user){
     const chip=document.getElementById('user-chip-name');if(chip)chip.textContent=CURRENT_USER.name||'aluno';
 
     const cached=loadCloudBackup(user.uid);
-    CLOUD_WORKOUTS=cached;populateHistoryFromWorkouts(cached);renderHome();showScreen('screen-home');startProfileGuard(user.uid);
+    CLOUD_WORKOUTS=cached;populateHistoryFromWorkouts(cached);renderHome();if(!keepScreen)showScreen('screen-home');startProfileGuard(user.uid);
 
     const hasOffline=hasStoredLocal();
     const hasPending=storageGet('teamms_migration_pending')==='1'&&(!pendingOwner||pendingOwner===user.uid);
@@ -6801,6 +6803,60 @@ const ensureGlobalCatalogsV101=ensureGlobalCatalogs;
 ensureGlobalCatalogs=function(){return Promise.all([ensureGlobalCatalogsV101(),loadGeneralInstructions(),loadTechniqueCatalog()]);};
 
 function activeScreenId(){return document.querySelector('.screen.active')?.id||'screen-home';}
+async function refreshStudentScreen(){
+  const uid=CURRENT_USER?.uid,screen=activeScreenId(),navigation=NAVIGATION_SEQ;
+  if(!uid||CURRENT_USER.role!=='student')return false;
+  const current=()=>CURRENT_USER?.uid===uid&&CURRENT_USER.role==='student'
+    &&NAVIGATION_SEQ===navigation&&activeScreenId()===screen
+    &&!document.querySelector('.modal-backdrop.open');
+
+  if(navigator.onLine!==false&&ACCESS_MODE==='offline-registered'&&auth?.currentUser?.uid===uid){
+    await handleAuthStateUser(auth.currentUser,{preserveStudentScreen:true});
+  }
+  if(!current())return false;
+  const online=MODE==='cloud'&&navigator.onLine!==false;
+  if(online){
+    window.TeamBullsReportOutbox?.wake?.();
+    void Promise.resolve().then(()=>window.TeamBulls107?.flushPendingMutationSync?.())
+      .catch(error=>console.warn('[Team Bulls] Sincronização pendente.',error));
+  }
+
+  if(screen==='screen-my-quest'&&online){await openMyQuestionnaires();return true;}
+  if(screen==='screen-photos'&&online){
+    await loadPhotos(uid);
+    if(current())renderPhotosGallery('photos-grid-el','photos-empty-el',false);
+    return true;
+  }
+  if(screen==='screen-meals'||screen==='screen-diet-detail'){
+    if(!online){if(screen==='screen-diet-detail')renderMealsList();return false;}
+    const diet=await loadDietDocument(uid);
+    if(!current())return false;
+    if(screen==='screen-meals'){
+      DIET_CONTEXT={targetUid:uid,trainer:false,local:false};DIET_DOCUMENT=diet;
+      renderDietList('meals-list','meals-empty',false);
+    }else{
+      const plan=diet.plans.find(item=>item.id===CURRENT_DIET_ID);
+      if(!plan)return false;
+      const completions=await fetchCompletionsToday(uid);
+      if(!current()||plan.id!==CURRENT_DIET_ID)return false;
+      DIET_CONTEXT={targetUid:uid,trainer:false,local:false};DIET_DOCUMENT=diet;
+      MEAL_CTX={...MEAL_CTX,targetUid:uid,canEditContent:false,canToggleDone:true};
+      MEAL_COMPLETIONS_TODAY=completions;
+      renderDietVariantTabs(false);v104ActivateVariantMeals(false);
+      renderDietSupportTables('diet-support-tables',plan,false);
+      renderDietEnergySummary('diet-energy-summary',plan,false);
+    }
+    return true;
+  }
+  const redraw={
+    'screen-home':renderHome,'screen-workout':renderWorkout,'screen-day':renderDay,
+    'screen-exercise':renderExercise,'screen-calendar':renderCalendar
+  }[screen];
+  if(!redraw)return false;
+  const updated=online?await loadCloudHome():false;
+  if(current()&&(screen!=='screen-home'||!online))redraw();
+  return updated;
+}
 const INITIAL_INSTRUCTIONS_ACK=new Map();
 function instructionAckKey(){return'team_bulls_instruction_ack_'+String(CURRENT_USER?.uid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER);}
 function canPromptInitialInstructions(){return CURRENT_USER?.role==='student'&&MODE==='cloud'&&ACCESS_MODE==='cloud-active';}
