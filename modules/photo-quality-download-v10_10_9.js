@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_PHOTO_QUALITY_V10109__)return;
   window.__TEAM_BULLS_PHOTO_QUALITY_V10109__=true;
 
-  const VERSION='10.10.9-photoquality3';
+  const VERSION='10.10.9-photoquality4';
   const ORIGINAL_KIND='progressPhotoOriginals';
   const MAX_ORIGINAL_BYTES=25*1024*1024;
   const WEB_IMAGE_TYPES=new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif']);
@@ -265,8 +265,8 @@
       }
       name=name||`team-bulls-${String(record?.date||'foto')}-${safeToken(record?.id)||'foto'}.jpg`;
     }
-    if(!url&&typeof safePhotoDataUrl==='function'){
-      const direct=safePhotoDataUrl(record?.dataUrl);
+    if(!url){
+      const direct=record.hasLegacyProgressImage?await readLegacyProgressPhoto(record):safePhotoDataUrl(record.dataUrl);
       if(direct){url=direct;name=name||`team-bulls-${String(record?.date||'foto')}-${safeToken(record?.id)||'foto'}.jpg`;}
     }
     if(!photoReadContextCurrent(context))return;
@@ -299,9 +299,9 @@
   }
 
   if(typeof openPhotoView==='function'&&!openPhotoView.__tbOriginalArchive){
-    const wrapped=async function(pid,readonly){
-      const p=typeof PHOTOS_CACHE!=='undefined'?PHOTOS_CACHE.find(item=>String(item.id)===String(pid)):null;if(!p)return;
-      const context=beginPhotoViewRequest(p,pid);
+    const wrapped=async function(pid,readonly,reportRecord){
+      const p=reportRecord||PHOTOS_CACHE.find(item=>String(item.id)===String(pid));if(!p)return;
+      const context=beginPhotoViewRequest(p,pid,!!reportRecord);
       const title=document.getElementById('photo-view-title');if(title)title.textContent='Evidência // '+fmt(p.date);
       const img=document.getElementById('photo-view-img');if(!img)return;img.removeAttribute('src');
       const src=await resolvePhotoSource(p,{full:true});

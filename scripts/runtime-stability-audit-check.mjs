@@ -67,7 +67,7 @@ assert(src.worker===src.workerLegacy,'PWA: sw.js e sw_47.js precisam permanecer 
 const published=JSON.parse(src.version);
 assert(src.worker.includes(`const BUILD_REVISION=${Number(published.build)};`),'PWA: correção não pode quebrar a coerência com o build publicado.');
 const cacheHotfix=src.worker.match(/const CACHE_HOTFIX='([^']+)'/)?.[1]||'';
-const intentionalHeicRecovery=cacheHotfix==='heic-recovery1';
+const intentionalHeicRecovery=cacheHotfix==='heic-recovery1-photo-memory1';
 assert(cacheHotfix==='update-unblock1'||intentionalHeicRecovery,'PWA: correção pontual não pode reativar navegação forçada de cache sem um resgate explicitamente auditado.');
 if(intentionalHeicRecovery){
   assert(src.worker.includes("'/modules/heic-report-conversion-v10_10_12.js'"),'PWA: resgate HEIC só pode invalidar cache se o conversor ficar network-first.');

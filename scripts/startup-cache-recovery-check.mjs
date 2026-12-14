@@ -30,7 +30,7 @@ assert(update.includes('const CHECK_INTERVAL_MS=2*60*1000;'),'Atualizador voltou
 assert(update.includes("const STUDENT_DIET_COMPACT_MODULE='./modules/student-diet-compact-live-v10_10_23.js?v=10.10.23-dietcompact3';"),'Atualizador não aquece a revisão compacta da dieta do aluno.');
 assert(sw.includes("./modules/student-diet-compact-live-v10_10_23.js?v=10.10.23-dietcompact3"),'Shell offline não inclui a revisão compacta da dieta do aluno.');
 const cacheHotfix=sw.match(/const CACHE_HOTFIX='([^']+)'/)?.[1]||'';
-const heicRecovery=cacheHotfix==='heic-recovery1';
+const heicRecovery=cacheHotfix==='heic-recovery1-photo-memory1';
 assert(cacheHotfix==='update-unblock1'||heicRecovery,'Build atual rotacionou o cache de resgate sem uma recuperação explicitamente auditada.');
 if(heicRecovery){
   assert(sw.includes("'/modules/heic-report-conversion-v10_10_12.js'"),'Resgate HEIC exige conversor network-first.');
