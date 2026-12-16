@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__)return;
   window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__=true;
 
-  const VERSION='10.10.63-sessionperf10';
+  const VERSION='10.10.63-sessionperf11';
   const QUEUE_PREFIX='team_bulls_pending_sessions_v1_';
   const SYNC_DIAGNOSTIC_PREFIX='team_bulls_session_sync_diag_v1_';
   const SESSION_SNAPSHOT_VERSION=3;
@@ -421,11 +421,18 @@
       if(!uidValue||!registeredStudent())return 0;
       const deleted=new Set(readDeletions(uidValue).entries.map(item=>item.id));
       const queue=readQueue(uidValue);let inserted=0,removed=0,visible=false;
-      try{for(const workout of getWorkouts())for(const exercise of(workout.exercises||[])){
+      try{if(deleted.size)for(const workout of getWorkouts())for(const exercise of(workout.exercises||[])){
         const previous=exercise.sessions||[],next=previous.filter(item=>!deleted.has(String(item.id)));
         if(next.length!==previous.length){removed+=previous.length-next.length;exercise.sessions=next;if(CUR_WORKOUT===workout.id&&CUR_EX===exercise.id)visible=true;}
       }}catch(error){}
       for(const entry of queue){
+        if(deleted.has(String(entry.id)))continue;
+        const projected=getE(entry.workoutId,entry.exerciseId)?.sessions?.find(s=>s.id===entry.id);
+        if(projected?.pendingSync&&projected.date===entry.date&&projected.week===entry.week&&
+          projected.note===entry.note&&projected.variantId===(entry.variantId||'')&&
+          projected.performedTechniqueMode===(entry.performedTechniqueMode||'')&&
+          projected.performedExerciseItemId===(entry.performedExerciseItemId||'')&&
+          projected.exerciseName===entry.exerciseName&&JSON.stringify(projected.sets)===JSON.stringify(entry.sets))continue;
         if(ensureLocalSession(entry,null,true))inserted++;
         try{if(CUR_WORKOUT===entry.workoutId&&CUR_EX===entry.exerciseId)visible=true;}catch(error){}
       }
@@ -581,11 +588,14 @@
         if(!queued){const queueError=new Error('Não foi possível guardar o registro neste aparelho. Os campos foram mantidos.');recordLocalSaveFailure(ownerUid,queueError);throw queueError;}
         recordLocalSaveSuccess(ownerUid);
         if(CURRENT_USER?.uid!==ownerUid||!registeredStudent())return true;
-        SESSION_CREATE_ID=null;
-        await window.TeamBullsWorkflowDrafts?.confirmed?.('modal-session');
-        try{closeModal('modal-session');}catch(error){}
-        try{resetRestTimer();}catch(error){}
-        try{showToast('✓ Registro guardado no aparelho. Aguardando sincronização.');}catch(error){}
+        if(SESSION_CREATE_ID===sessionId&&(SESSION_WID||CUR_WORKOUT)===wid&&(SESSION_EID||CUR_EX)===eid){
+          SESSION_CREATE_ID=null;
+          // The queue is durable. Draft cleanup can finish after the modal closes.
+          void window.TeamBullsWorkflowDrafts?.confirmed?.('modal-session')?.catch?.(()=>{});
+          try{closeModal('modal-session');}catch(error){}
+          try{resetRestTimer();}catch(error){}
+          try{showToast('✓ Registro guardado no aparelho. Aguardando sincronização.');}catch(error){}
+        }
         scheduleLocalProjection(entry,exercise,wid,eid);
         scheduleFlush(40);
         return true;

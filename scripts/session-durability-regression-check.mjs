@@ -177,6 +177,42 @@ async function exerciseContextRegressions(){
 await exerciseContextRegressions();
 
 const tests=[];
+await check('a limpeza de rascunho travada não bloqueia o botão após a gravação durável',async()=>{
+  const a=app({online:false});await a.ready();
+  const gate=deferred();a.context.TeamBullsWorkflowDrafts={confirmed:()=>gate.promise};
+  const saving=a.save();await settle();
+  assert.equal(a.modal.open,false);assert.equal(a.button.disabled,false);assert.equal(a.api.pending(),1);
+  gate.resolve();assert.equal((await saving).result,true);
+});
+await check('o término de um salvamento lento não fecha o formulário seguinte',async()=>{
+  const gate=deferred(),a=app({online:false,failLocal:true,indexedGate:gate});await a.ready();
+  const saving=a.save();await settle();a.context.openLogSessionModal();const next=a.context.SESSION_CREATE_ID;
+  gate.resolve();await saving;a.frames();
+  assert.equal(a.modal.open,true);assert.equal(a.context.SESSION_CREATE_ID,next);assert.equal(a.api.pending(),1);
+  assert.equal(await a.context.saveSession(),true);assert.equal(a.api.pending(),2);
+});
+
+await check('editar a data de um pendente não troca o peso de outro registro ao reordenar',async()=>{
+  const a=app({online:false});await a.ready();
+  a.values.set('input-session-date','2026-12-14');const first=await a.save();a.frames();
+  a.values.set('input-session-date','2026-12-15');const second=await a.save();a.frames();
+  a.values.set('input-session-date','2026-12-16');const third=await a.save();a.frames();
+  a.context.EDIT_SESSION_ID=third.id;a.editModal.open=true;
+  a.values.set('edit-session-date','2026-12-13');await a.context.saveEditSession();
+  const rows=a.tree[0].exercises[0].sessions;
+  assert.deepEqual(rows.map(s=>[s.id,s.date,s.sets[0].weight]),[[third.id,'2026-12-13',95],[first.id,'2026-12-14',82.5],[second.id,'2026-12-15',82.5]]);
+  a.context.navigator.onLine=true;await a.api.flush();
+  assert.equal(a.remote.size,3);assert.equal(a.remote.get(third.id).date,'2026-12-13');
+});
+
+await check('carga decimal com vírgula em registro retroativo e rejeição de formato inválido',async()=>{
+  const a=app({online:false});await a.ready();
+  a.values.set('input-session-date','2026-12-14');
+  let load='32,5';a.rows[0].querySelector=selector=>({value:selector.includes('"w"')?load:'10'});
+  const first=await a.save();assert.equal(first.result,true);a.frames();
+  assert.equal(a.api.getPending(first.id).sets[0].weight,32.5);
+  load='1,2,3';assert.notEqual((await a.save()).result,true);assert.equal(a.modal.open,true);assert.equal(a.api.pending(),1);
+});
 async function check(name,test){await test();tests.push(name);}
 
 await check('quota cheia usa IndexedDB e sobrevive ao fechamento completo',async()=>{

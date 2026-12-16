@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts4',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts5',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -97,7 +97,8 @@
         const saved=state.id==='modal-weekly-checkin'?weeklyDraftFields(stored,elements):stored;
         for(const field of saved){
           const el=elements.find((item,index)=>identity(item,index)===field.key);
-          if(!el||controlLabel(el)!==field.label||field.type!==(el.type||el.tagName)){skipped++;continue;}
+          const legacyLoad=field.type==='number'&&el?.matches?.('input[data-f="w"][inputmode="decimal"]');
+          if(!el||controlLabel(el)!==field.label||(!legacyLoad&&field.type!==(el.type||el.tagName))){skipped++;continue;}
           if(['checkbox','radio'].includes(el.type))el.checked=!!field.value;else el.value=field.value;
           el.dispatchEvent(new Event('input',{bubbles:true}));
           el.dispatchEvent(new Event('change',{bubbles:true}));
