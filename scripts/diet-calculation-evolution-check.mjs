@@ -39,7 +39,7 @@ assert.match(ui,/fetchWeeklyCheckins/,'evolução deve reaproveitar relatórios 
 assert.match(ui,/não cria uma segunda base de dados/,'UI deve explicar a fonte única do gráfico');
 assert.match(ui,/profileCache\.clear\(\)/,'cache privado deve ser limpo ao sair da conta');
 assert.match(config,/diet-calculation-math-v10_10_9\.js\?v=10\.10\.10-dietmath1/,'módulo matemático não está carregado');
-assert.match(config,/diet-calculation-evolution-v10_10_9\.js\?v=10\.10\.10-dietcalc2/,'módulo visual não está carregado');
+assert.match(config,/diet-calculation-evolution-v10_10_9\.js\?v=10\.10\.10-dietcalc3/,'módulo visual não está carregado');
 assert.equal(activeRules,'firebase/firestore_28_compacto.rules','release atual deve validar dietCalculations sob Rules 28');
 assert.match(rules,/match \/dietCalculations\/\{uid\}/,'regras privadas de dietCalculations ausentes');
 assert.match(rules,/match \/dietCalculations\/\{uid\} \{\s*allow read: if trainerOwns\(uid\);/,'primeira leitura do cálculo deve depender apenas do vínculo do treinador, inclusive quando o documento ainda não existe');

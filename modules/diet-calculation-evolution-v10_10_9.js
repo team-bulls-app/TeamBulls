@@ -1,18 +1,18 @@
 (()=>{
   'use strict';
 
-  const VERSION='10.10.10-dietcalc2';
+  const VERSION='10.10.10-dietcalc3';
   const STORAGE_COLLECTION='dietCalculations';
   const MAX_EVOLUTION_POINTS=12;
   const profileCache=new Map();
-  let activeCalculatorUid='';
+  let calculatorScope='';
 
   function math(){return window.TeamBullsDietMath;}
   function trainer(){return typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.role==='trainer';}
   function student(){return typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.role==='student';}
   function selectedStudentUid(){return String(typeof DIET_CONTEXT!=='undefined'&&DIET_CONTEXT?.targetUid||typeof VIEW_STUDENT!=='undefined'&&VIEW_STUDENT?.uid||'');}
   function h(value){return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));}
-  function number(value,fallback=0){const parsed=Number(String(value??'').replace(',','.'));return Number.isFinite(parsed)?parsed:fallback;}
+  function number(value,fallback=0){if(value==null||value==='')return fallback;const parsed=Number(String(value).replace(',','.'));return Number.isFinite(parsed)?parsed:fallback;}
   function fmtNumber(value,digits=0){return Number(value||0).toLocaleString('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits});}
   function fmtDate(value){try{return typeof fmt==='function'?fmt(value):String(value||'');}catch(error){return String(value||'');}}
   function toast(message,error=false){if(typeof showToast==='function')showToast(message,error);}
@@ -35,12 +35,19 @@
     `;document.head.appendChild(style);
   }
 
+  function privateScope(uid){
+    if(!uid||!trainer()||!CURRENT_USER.uid||!dietCanEdit()||VIEW_STUDENT?.uid!==uid||
+       MEAL_CTX?.targetUid!==uid||!MEAL_CTX.canEditContent||auth?.currentUser?.uid!==CURRENT_USER.uid)return '';
+    return JSON.stringify([CURRENT_USER.uid,AUTH_STATE_REVISION,uid]);
+  }
+
   function calculatorShell(uid){
-    const anchor=document.getElementById('ts-diet-energy-summary');if(!anchor||!trainer()||!uid)return null;
+    const scope=privateScope(uid),anchor=document.getElementById('ts-diet-energy-summary');if(!anchor||!scope)return null;
     let shell=document.getElementById('tb-diet-calculator');
     if(!shell){shell=document.createElement('section');shell.id='tb-diet-calculator';shell.className='tb-diet-calc-shell';anchor.parentNode.insertBefore(shell,anchor);}
-    if(shell.dataset.studentUid!==uid){
-      shell.dataset.studentUid=uid;activeCalculatorUid='';
+    if(shell.dataset.studentUid!==uid||calculatorScope!==scope){
+      shell.dataset.studentUid=uid;calculatorScope=scope;
+      profileCache.clear();
       shell.innerHTML=`<div class="tb-diet-calc-head"><div><span>FERRAMENTA INTERNA DO TREINADOR</span><strong>Cálculo metabólico e da dieta</strong><small>TMB, GCD, peso de cálculo e macronutrientes com as fórmulas da planilha-base.</small></div><button class="tb-diet-calc-toggle" type="button" onclick="TeamBullsDietCalculator.toggle()">ABRIR CÁLCULO</button></div><div class="tb-diet-calc-body" id="tb-diet-calc-body" hidden></div>`;
     }
     return shell;
@@ -49,22 +56,83 @@
   async function readLatestWeight(uid){
     try{
       const items=typeof fetchWeeklyCheckins==='function'?await fetchWeeklyCheckins(uid):[];
-      const latest=(items||[]).find(item=>number(item?.weight)>0);
+      const latest=(items||[]).find(item=>item?.studentId===uid&&number(item.weight)>0);
       return latest?number(latest.weight):0;
     }catch(error){return 0;}
   }
 
-  async function loadProfile(uid,force=false){
-    if(!trainer()||!uid||typeof db==='undefined'||!db)return null;
-    if(!force&&profileCache.has(uid))return profileCache.get(uid);
-    try{
-      const ref=db.collection(STORAGE_COLLECTION).doc(uid);
-      const doc=typeof cloudGet==='function'?await cloudGet(ref,'cálculo privado da dieta'):await ref.get();
-      const data=doc.exists?{...doc.data(),_exists:true}:{studentId:uid,trainerId:CURRENT_USER.uid,_exists:false};
-      profileCache.set(uid,data);return data;
-    }catch(error){
-      console.error('Team Bulls diet calculation profile',error);toast('Não foi possível carregar o cálculo privado agora.',true);return null;
+  function refreshEditor(){
+    if(document.getElementById('modal-meal')?.classList.contains('open')){
+      window.TeamBullsTrainerDietWorkspace?.refreshSummary?.();
     }
+  }
+
+  // Uma leitura por vez. Uma resposta antiga nunca pode substituir outro aluno
+  // ou um cálculo que o treinador acabou de salvar.
+  function loadProfile(uid,refresh=false){
+    const scope=privateScope(uid);
+    if(!scope||scope!==calculatorScope||!db)return null;
+    const last=profileCache.get(scope);
+    if(last?.pending)return last.pending;
+    if(!refresh&&last?.profile&&!last.failed&&!last.fromCache)return last.profile;
+    const entry={profile:last?.profile};
+    profileCache.set(scope,entry);
+    const current=()=>profileCache.get(scope)===entry&&scope===privateScope(uid);
+    entry.pending=(async()=>{
+      try{
+        const ref=db.collection(STORAGE_COLLECTION).doc(uid);
+        const doc=await cloudGet(ref,'cálculo privado da dieta');
+        if(!current())return null;
+        const data=doc.exists?doc.data():null;
+        if(data&&(data.studentId!==uid||data.trainerId!==CURRENT_USER.uid)){
+          entry.profile=null;entry.failed=true;return null;
+        }
+        entry.fromCache=doc.metadata?.fromCache===true;
+        entry.profile=data||{_exists:false};
+        return entry.profile;
+      }catch(error){
+        if(!current())return null;
+        entry.failed=true;
+        if(error?.code==='permission-denied'||!isNetworkLikeError(error))entry.profile=null;
+        return entry.profile||null;
+      }finally{
+        entry.pending=null;
+        if(current()){
+          const body=document.getElementById('tb-diet-calc-body');
+          // Ao reabrir a dieta o cálculo pode ter mudado em outro aparelho.
+          // Preserve uma edição local em curso, exceto se o acesso foi negado.
+          if(body?.dataset.ready==='1'&&(!entry.profile||body.dataset.edited!=='1')){
+            if(!entry.profile||entry.profile._exists===false){
+              body.replaceChildren();body.hidden=true;body.dataset.ready='0';delete body.dataset.edited;
+              document.querySelector('#tb-diet-calculator .tb-diet-calc-toggle').textContent='ABRIR CÁLCULO';
+            }else{
+              fillCalculator(body,profileDefaults(entry.profile));
+              window.TeamBullsDietCalculator?.refreshResults?.();
+            }
+          }
+          refreshEditor();
+        }
+      }
+    })();
+    return entry.pending;
+  }
+
+  function ensureEnergy(){
+    const uid=selectedStudentUid();
+    if(calculatorShell(uid))loadProfile(uid);
+  }
+  function editorEnergy(){
+    const scope=privateScope(selectedStudentUid());
+    if(!scope||scope!==calculatorScope)return null;
+    const entry=profileCache.get(scope),body=document.getElementById('tb-diet-calc-body');
+    // Só usar a prévia quando houve edição. Os valores de exemplo do
+    // formulário vazio nunca representam o gasto real de um aluno.
+    const preview=entry?.profile&&body?.dataset.ready==='1'&&body.dataset.edited==='1';
+    const values=preview?valuesFromBody(body):entry?.profile;
+    const state=entry?.failed?'failed':entry?.pending?'loading':'empty';
+    if(!values||values._exists===false||validate(values)||!math())return {state};
+    const {actualWeightKg,finalGcdKcal}=math().calculate(values);
+    return {actualWeightKg,finalGcdKcal,state:'ready'};
   }
 
   function fieldValue(body,name){return body.querySelector(`[data-calc="${name}"]`)?.value??'';}
@@ -72,7 +140,7 @@
     const macros=profile?.macros&&typeof profile.macros==='object'?profile.macros:{};
     return{
       sex:profile?.sex==='female'?'female':'male',
-      actualWeightKg:number(profile?.actualWeightKg,latestWeight||70),heightCm:number(profile?.heightCm,170),ageYears:number(profile?.ageYears,30),activityFactor:number(profile?.activityFactor,1.5),
+      actualWeightKg:number(profile?.actualWeightKg)||latestWeight||'',heightCm:number(profile?.heightCm)||'',ageYears:number(profile?.ageYears)||'',activityFactor:number(profile?.activityFactor,1.5),
       referenceMode:['real','ideal','manual'].includes(profile?.referenceMode)?profile.referenceMode:'real',manualReferenceWeightKg:number(profile?.manualReferenceWeightKg,0),manualAdjustmentKcal:number(profile?.manualAdjustmentKcal,0),
       macros:{animalProtein:number(macros.animalProtein),plantProtein:number(macros.plantProtein),carbs:number(macros.carbs),fat:number(macros.fat)}
     };
@@ -111,11 +179,11 @@
   }
 
   function validate(values){
-    if(values.actualWeightKg<20||values.actualWeightKg>500)return'Informe peso entre 20 e 500 kg.';
-    if(values.heightCm<100||values.heightCm>250)return'Informe altura entre 100 e 250 cm.';
-    if(values.ageYears<10||values.ageYears>100)return'Informe idade entre 10 e 100 anos.';
-    if(values.activityFactor<1||values.activityFactor>2.5)return'Informe FA entre 1,0 e 2,5.';
-    if(values.referenceMode==='manual'&&(values.manualReferenceWeightKg<20||values.manualReferenceWeightKg>500))return'Informe um peso manual válido.';
+    if(!(values.actualWeightKg>=20&&values.actualWeightKg<=500))return'Informe peso entre 20 e 500 kg.';
+    if(!(values.heightCm>=100&&values.heightCm<=250))return'Informe altura entre 100 e 250 cm.';
+    if(!(values.ageYears>=10&&values.ageYears<=100))return'Informe idade entre 10 e 100 anos.';
+    if(!(values.activityFactor>=1&&values.activityFactor<=2.5))return'Informe FA entre 1,0 e 2,5.';
+    if(values.referenceMode==='manual'&&!(values.manualReferenceWeightKg>=20&&values.manualReferenceWeightKg<=500))return'Informe um peso manual válido.';
     return'';
   }
 
@@ -131,18 +199,29 @@
   function macroRow(label,row){return`<tr><td>${h(label)}</td><td>${fmtNumber(row.grams,1)}</td><td>${fmtNumber(row.kcal)}</td><td>${fmtNumber(row.percent,1)}%</td><td>${fmtNumber(row.gramsPerKg,2)}</td></tr>`;}
 
   function bindCalculatorInputs(body){
-    body.querySelectorAll('[data-calc]').forEach(input=>input.addEventListener('input',renderResults));
-    body.querySelectorAll('select[data-calc]').forEach(input=>input.addEventListener('change',renderResults));
+    const preview=()=>{body.dataset.edited='1';renderResults();refreshEditor();};
+    body.querySelectorAll('[data-calc]').forEach(input=>input.addEventListener('input',preview));
+    body.querySelectorAll('select[data-calc]').forEach(input=>input.addEventListener('change',preview));
+  }
+
+  function fillCalculator(body,values){
+    body.innerHTML=calculatorFormHtml(values);body.dataset.ready='1';
+    bindCalculatorInputs(body);renderResults();
   }
 
   async function openCalculator(uid){
     if(!trainer()||!uid)return;
     const shell=calculatorShell(uid),body=document.getElementById('tb-diet-calc-body');if(!shell||!body)return;
     body.hidden=false;shell.querySelector('.tb-diet-calc-toggle').textContent='FECHAR CÁLCULO';
-    if(activeCalculatorUid===uid&&body.dataset.ready==='1')return;
+    if(body.dataset.ready==='1')return;
     body.dataset.ready='0';body.innerHTML='<div class="tb-evolution-empty">Carregando dados privados do cálculo...</div>';
-    const [profile,latestWeight]=await Promise.all([loadProfile(uid),readLatestWeight(uid)]);if(shell.dataset.studentUid!==uid||selectedStudentUid()!==uid)return;
-    const values=profileDefaults(profile,latestWeight);body.innerHTML=calculatorFormHtml(values);body.dataset.ready='1';activeCalculatorUid=uid;bindCalculatorInputs(body);renderResults();
+    const scope=privateScope(uid),profile=await loadProfile(uid);
+    const current=()=>scope===privateScope(uid)&&body.isConnected&&body.dataset.ready!=='1';
+    if(!current())return;
+    if(!profile){body.textContent='Não foi possível carregar o cálculo privado. Feche e abra o cálculo para tentar novamente.';return;}
+    const latestWeight=profile._exists===false?await readLatestWeight(uid):0;
+    if(!current())return;
+    fillCalculator(body,profileDefaults(profile,latestWeight));
   }
 
   async function toggleCalculator(){
@@ -156,6 +235,7 @@
     if(!trainer()||!uid||!body||!math()||shell?.dataset.studentUid!==uid)return false;
     const actor=CURRENT_USER.uid,revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
     const current=()=>trainer()&&CURRENT_USER.uid===actor&&selectedStudentUid()===uid&&shell.isConnected&&shell.dataset.studentUid===uid&&
+      document.getElementById('tb-diet-calc-body')===body&&
       (revision===null||revision===AUTH_STATE_REVISION);
     const values=valuesFromBody(body),validation=validate(values);
     if(validation){toast(validation,true);return false;}
@@ -188,8 +268,10 @@
         }
       });
       if(typeof cloudWrite==='function')await cloudWrite(task,'salvar cálculo privado da dieta');else await task;
-      profileCache.delete(uid);
       if(!current())return true;
+      profileCache.set(calculatorScope,{profile:{studentId:uid,trainerId:actor,...changes}});
+      if(body.dataset&&JSON.stringify(values)===JSON.stringify(valuesFromBody(body)))delete body.dataset.edited;
+      refreshEditor();
       if(status)status.textContent='✓ Cálculo privado salvo para este aluno.';
       toast('✓ Cálculo da dieta salvo');
       return true;
@@ -207,7 +289,8 @@
   }
 
   function prefillDietField(kind){
-    if(!trainer())return;const body=document.getElementById('tb-diet-calc-body');if(!body)return;const result=renderResults();if(!result)return;
+    const scope=privateScope(selectedStudentUid());
+    if(!scope||scope!==calculatorScope)return;const body=document.getElementById('tb-diet-calc-body');if(!body)return;const result=renderResults();if(!result)return;
     const value=kind==='training'?result.macros.totalKcal:result.finalGcdKcal;if(!value){toast('Preencha os macronutrientes antes de usar o VET do treino.',true);return;}
     let variantId='';
     if(kind==='training'){
@@ -216,7 +299,11 @@
       if(!variantId){toast('Selecione uma divisão de treino antes de preencher o VET com as kcal dos macros.',true);return;}
     }
     if(typeof openEditDietModal!=='function'){toast('Editor da dieta indisponível.',true);return;}openEditDietModal(typeof CURRENT_DIET_ID!=='undefined'?CURRENT_DIET_ID:'');
-    requestAnimationFrame(()=>setTimeout(()=>{const field=kind==='training'?[...document.querySelectorAll('[data-diet-variant-energy]')].find(item=>item.dataset.dietVariantEnergy===variantId):document.getElementById('input-diet-total-expenditure');if(field){field.value=String(Math.round(value));field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();toast(kind==='training'?'Kcal dos macros preenchidas no VET da divisão de treino. Revise e salve a dieta.':'GET preenchido na tabela da dieta. Revise e salve a dieta.');}},40));
+    requestAnimationFrame(()=>setTimeout(()=>{
+      if(scope!==privateScope(selectedStudentUid())||!body.isConnected)return;
+      const field=kind==='training'?[...document.querySelectorAll('[data-diet-variant-energy]')].find(item=>item.dataset.dietVariantEnergy===variantId):document.getElementById('input-diet-total-expenditure');
+      if(field){field.value=String(Math.round(value));field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();toast(kind==='training'?'Kcal dos macros preenchidas no VET da divisão de treino. Revise e salve a dieta.':'GET preenchido na tabela da dieta. Revise e salve a dieta.');}
+    },40));
   }
 
   function evolutionData(items,uid){
@@ -255,7 +342,11 @@
   function installHooks(){
     if(window.__TB_DIET_CALC_EVOLUTION_HOOKED)return;window.__TB_DIET_CALC_EVOLUTION_HOOKED=true;
     if(typeof openDietDetail==='function'){
-      const base=openDietDetail;openDietDetail=async function(id,trainerMode=false){const result=await base.apply(this,arguments);if(trainerMode&&trainer()){const uid=selectedStudentUid();calculatorShell(uid);}return result;};
+      const base=openDietDetail;openDietDetail=async function(id,trainerMode=false){
+        const uid=selectedStudentUid(),result=await base.apply(this,arguments);
+        if(trainerMode&&trainer()&&calculatorShell(uid))loadProfile(uid,true);
+        return result;
+      };
     }
     if(typeof openTsQuestionnaires==='function'){
       const base=openTsQuestionnaires;openTsQuestionnaires=async function(){const uid=String(typeof VIEW_STUDENT!=='undefined'&&VIEW_STUDENT?.uid||'');const result=await base.apply(this,arguments);if(uid&&trainer())await refreshEvolution(uid,true);return result;};
@@ -264,12 +355,12 @@
       const base=openMyQuestionnaires;openMyQuestionnaires=async function(){const uid=String(typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.uid||'');const result=await base.apply(this,arguments);if(uid&&student())await refreshEvolution(uid,false);return result;};
     }
     if(typeof confirmLogout==='function'){
-      const base=confirmLogout;confirmLogout=function(){profileCache.clear();activeCalculatorUid='';document.getElementById('tb-diet-calculator')?.remove();document.getElementById('tb-trainer-evolution')?.remove();document.getElementById('tb-student-evolution')?.remove();return base.apply(this,arguments);};
+      const base=confirmLogout;confirmLogout=function(){profileCache.clear();calculatorScope='';document.getElementById('tb-diet-calculator')?.remove();document.getElementById('tb-trainer-evolution')?.remove();document.getElementById('tb-student-evolution')?.remove();return base.apply(this,arguments);};
     }
   }
 
   window.TeamBullsDietCalculator=Object.freeze({
-    version:VERSION,toggle:toggleCalculator,save:saveCalculator,prefillGet:()=>prefillDietField('get'),prefillTrainingVet:()=>prefillDietField('training'),openEvolution,refreshResults:renderResults
+    version:VERSION,toggle:toggleCalculator,save:saveCalculator,prefillGet:()=>prefillDietField('get'),prefillTrainingVet:()=>prefillDietField('training'),openEvolution,refreshResults:renderResults,ensureEnergy,editorEnergy
   });
   injectStyles();installHooks();
 })();

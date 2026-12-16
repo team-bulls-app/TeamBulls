@@ -3,7 +3,7 @@
   if(window.__TEAM_BULLS_DIET_LIVE_CALORIES_101011__)return;
   window.__TEAM_BULLS_DIET_LIVE_CALORIES_101011__=true;
 
-  const VERSION='10.10.11-dietcalories2';
+  const VERSION='10.10.11-dietcalories3';
   const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const n=value=>{const parsed=Number(String(value??'').replace(',','.'));return Number.isFinite(parsed)?parsed:0;};
   const br=(value,digits=1)=>n(value).toLocaleString('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:digits});
@@ -218,6 +218,7 @@
     const base=window.TeamBullsDietCalculator;if(!base||base.__tbAutoDietMacros)return false;
     calculatorBase=base;
     const wrapped={
+      ...base,
       version:VERSION,
       __tbAutoDietMacros:true,
       toggle:async function(){const value=await base.toggle.apply(base,arguments);requestAnimationFrame(()=>requestAnimationFrame(()=>{bindCalculatorBody();refreshCalculatorFromDiet({callBase:true});}));return value;},
@@ -244,7 +245,7 @@
       const base=renderMealsList;renderMealsList=function(){const result=base.apply(this,arguments);refreshSavedTotals();return result;};
     }
     if(typeof confirmLogout==='function'){
-      const base=confirmLogout;confirmLogout=function(){document.getElementById('tb-live-meal-energy')?.remove();document.getElementById('tb-calc-auto-macros')?.remove();removeDivisionSummary();calculatorBase=null;return base.apply(this,arguments);};
+      const base=confirmLogout;confirmLogout=function(){document.getElementById('tb-live-meal-energy')?.remove();document.getElementById('tb-calc-auto-macros')?.remove();removeDivisionSummary();return base.apply(this,arguments);};
     }
   }
 

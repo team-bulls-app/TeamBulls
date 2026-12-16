@@ -22,7 +22,7 @@
     const target=event.target;
     if(!(target instanceof Element))return false;
     if(target===backdrop)return true;
-    return !target.closest('.modal-sheet');
+    return !target.closest('.modal-sheet,.tb-report-resize');
   }
 
   function guardBackdropEvent(event){
@@ -45,7 +45,7 @@
   }
 
   function topModal(){
-    const modals=[...document.querySelectorAll('.modal-backdrop.open')];
+    const modals=[...document.querySelectorAll('.modal-backdrop.open:not(.tb-workspace-minimized)')];
     if(document.body.classList.contains('tb-workspace-wide')&&!document.body.classList.contains('tb-workspace-blocked')){
       const focused=document.activeElement?.closest?.('.modal-backdrop.open');
       if(focused)return focused;
@@ -55,7 +55,10 @@
 
   function closeTopModalWithEscape(event){
     if(event.key!=='Escape'||event.repeat)return;
-    const modal=topModal();if(!modal)return;
+    const modal=topModal();if(!modal){
+      if(document.querySelector('.modal-backdrop.open.tb-workspace-minimized')){event.preventDefault();event.stopImmediatePropagation();}
+      return;
+    }
     try{
       if(typeof ACTION_LOCKS!=='undefined'&&ACTION_LOCKS?.size){
         event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();

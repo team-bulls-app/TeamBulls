@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_WEEKLY_REPORT_ENTRY_101035__)return;
   window.__TEAM_BULLS_STUDENT_WEEKLY_REPORT_ENTRY_101035__=true;
 
-  const VERSION='10.10.35-weeklyentry2';
+  const VERSION='10.10.35-weeklyentry3';
   const HOST_ID='tb-weekly-report-current';
   const STYLE_ID='tb-weekly-report-current-style';
   let loading=false;
@@ -54,9 +54,38 @@
     if(!studentCloud())return;
     try{if(typeof openWeeklyCheckinModal==='function')openWeeklyCheckinModal();}catch(error){console.warn('[Team Bulls] relatório semanal não abriu',error);}
   }
+  function renderMonthly(){
+    const guide=document.getElementById('student-global-report-guide-panel');
+    if(!guide?.insertAdjacentElement)return;
+    let panel=document.getElementById('tb-monthly-report-current');
+    const uid=studentCloud()?CURRENT_USER.uid:'',cycle=uid&&window.TeamBullsMonthlyReports?.studentCycle?.(uid);
+    if(!cycle){panel?.remove();return;}
+    if(!panel){
+      panel=document.createElement('section');panel.id='tb-monthly-report-current';
+      panel.className='global-report-guide-panel';guide.insertAdjacentElement('afterend',panel);
+    }
+    const weekly=requestState(),resume=weekly?.resumeDate;
+    const state=[uid,cycle.id,cycle.pending,cycle.prepared,resume].join('|');
+    if(panel.dataset.state===state)return;
+    panel.dataset.state=state;
+    const title=document.createElement('strong'),text=document.createElement('p');
+    title.textContent=(cycle.pending?'Relatório mensal de ':'Próximo relatório mensal em ')+formatDate(cycle.dueDate);
+    text.textContent=cycle.pending
+      ?(cycle.prepared?'Responda ao mensal e envie as seis fotos.':'Aguardando a liberação do relatório pelo treinador.')+
+        (scheduleState()?.enabled!==false&&scheduleState()?' O próximo prazo semanal será contado a partir da entrega.':'')
+      :resume?'Próximo relatório semanal em '+formatDate(resume)+'.':'O formulário será liberado na data programada.';
+    panel.replaceChildren(title,text);
+    if(cycle.pending&&cycle.prepared){
+      const button=document.createElement('button');button.type='button';button.className='btn-primary';
+      button.textContent='RESPONDER RELATÓRIO MENSAL';
+      button.onclick=()=>{if(studentCloud()&&CURRENT_USER.uid===uid)openAnswerQuestionnaire(cycle.id);};
+      panel.appendChild(button);
+    }
+  }
 
   function renderCurrent(){
     const host=ensureHost();if(!host)return false;
+    renderMonthly();
     if(!studentCloud()||!enabledForStudent()||requestState()?.suppressedByMonthly){host.hidden=true;host.innerHTML='';return true;}
     host.hidden=false;
     if(loading){host.dataset.state='loading';host.innerHTML='<div class="tb-weekly-current-loading">Carregando relatório semanal...</div>';return true;}

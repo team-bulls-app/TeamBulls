@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_USABILITY_AUDIT_V101010__)return;
   window.__TEAM_BULLS_USABILITY_AUDIT_V101010__=true;
 
-  const VERSION='10.10.10-audit1';
+  const VERSION='10.10.10-audit2';
   let feedbackSending=false;
 
   const weekNumber=()=>Math.max(1,Math.min(8,Number(document.getElementById('input-prescription-week')?.value)||1));
@@ -94,6 +94,7 @@
     const wrapped=function(){
       const modal=document.getElementById('modal-feedback'),message=document.getElementById('input-feedback');
       if(modal?.classList.contains('open')&&String(message?.value||'').trim()){
+        window.TeamBullsTrainerWorkspace?.restore?.(modal.id);
         modal.classList.remove('tb-feedback-minimized');ensureFeedbackAuditUi();message?.focus?.({preventScroll:true});showToast?.('Você já tem um feedback em edição. Envie ou feche esse rascunho antes de iniciar outro.',true);return false;
       }
       const result=base.apply(this,arguments);queueMicrotask(ensureFeedbackAuditUi);return result;
@@ -126,7 +127,7 @@
   function modalOpenSequence(modal){return Number(modal?.dataset?.tbModalOpenSeq)||0;}
   function escapeTopModal(event){
     if(event.key!=='Escape'||event.repeat)return;
-    const open=[...document.querySelectorAll('.modal-backdrop.open')];if(!open.length)return;
+    const open=[...document.querySelectorAll('.modal-backdrop.open:not(.tb-workspace-minimized)')];if(!open.length)return;
     const blocking=open.filter(modal=>modal.dataset.tbNonblockingModal!=='1');
     const pool=blocking.length?blocking:open;
     const top=pool.slice().sort((a,b)=>modalOpenSequence(a)-modalOpenSequence(b)||Number.parseInt(getComputedStyle(a).zIndex||'0',10)-Number.parseInt(getComputedStyle(b).zIndex||'0',10)).at(-1);if(!top)return;

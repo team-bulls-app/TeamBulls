@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__)return;
   window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__=true;
 
-  const VERSION='10.10.66-inteldata5';
+  const VERSION='10.10.66-inteldata6';
   const TTL_MS=120000;
   const CONCURRENCY=5;
   let rosterCache={uid:'',at:0,items:[]};
@@ -99,7 +99,7 @@
     return{intervalWeeks,intervalDays,elapsedCycle,lastCompletedCycle,pendingCycle,pending:pendingCycle>0,nextCycle,nextDueDate,daysUntil,weekNumber};
   }
 
-  async function loadShallow(studentId,force=false){
+  async function loadShallow(studentId,force=false,weeklyRows){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
     const cached=shallowCache.get(key);if(!force&&cached?.trainerUid===uid&&fresh(cached))return clone(cached.value);
     const [checkinDoc,protocolDoc]=await Promise.all([
@@ -107,6 +107,13 @@
       getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(()=>null)
     ]);
     const value={studentId:key,checkinSchedule:checkinDoc?.exists?{...checkinDoc.data(),studentId:key}:null,protocolSchedule:protocolDoc?.exists?{...protocolDoc.data(),studentId:key}:null};
+    const reports=window.TeamBullsMonthlyReports;
+    if(reports?.trainerCalendar){
+      value.reportCalendar=checkinDoc&&protocolDoc
+        ?await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(()=>({unavailable:true}))
+        :{unavailable:true};
+    }
+    if(trainerUid()!==uid)return null;
     shallowCache.set(key,{trainerUid:uid,at:now(),value});
     return clone(value);
   }
@@ -120,8 +127,7 @@
   async function loadDeepStudent(studentId,force=false){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
     const cached=deepCache.get(key);if(!force&&cached?.trainerUid===uid&&fresh(cached))return clone(cached.value);
-    const [shallow,sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap]=await Promise.all([
-      loadShallow(key,force),
+    const [sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap]=await Promise.all([
       getRef(db.collection('sessions').where('userId','==',key),'histórico de treino para análise').catch(()=>null),
       getRef(db.collection('weeklyCheckins').where('studentId','==',key),'relatórios para análise').catch(()=>null),
       getRef(db.collection('feedback').where('studentId','==',key),'feedbacks para análise').catch(()=>null),
@@ -130,6 +136,9 @@
     ]);
     const sessions=(sessionsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
     const checkins=(checkinsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>weeklyDelivery(b).localeCompare(weeklyDelivery(a))||stamp(b.createdAt)-stamp(a.createdAt));
+    if(trainerUid()!==uid)return null;
+    const shallow=await loadShallow(key,force,checkinsSnap?checkins:undefined);
+    if(trainerUid()!==uid)return null;
     const feedbacks=(feedbackSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
     const activity=withSourceDates(uid,(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})),checkins);
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt)||String(b.validFrom||'').localeCompare(String(a.validFrom||'')));
@@ -149,12 +158,15 @@
 
   function analyze(row,global={activity:[],payments:[]},deep=null){
     const student=row?.student||{},sid=String(student.uid||row?.studentId||''),todayDate=todayIso();
-    const weekly=weeklyDue(row?.checkinSchedule,deep?.checkinsLoaded?deep.checkins:undefined),monthly=protocolState(row?.protocolSchedule);
+    const calendar=deep?.reportCalendar||row?.reportCalendar;
+    const weekly=calendar?iso(calendar.weekly?.resumeDate||calendar.weekly?.dueDate):weeklyDue(row?.checkinSchedule,deep?.checkinsLoaded?deep.checkins:undefined);
+    const monthly=calendar?(calendar.monthly?{...calendar.monthly,nextDueDate:calendar.monthly.dueDate}:null):protocolState(row?.protocolSchedule);
     const sourceActivity=deep?.activity||global.activity||[],sourcePayments=deep?.payments||global.payments||[];
     const lastActivity=latestActivityFor(sid,sourceActivity,'weekly_checkin'),payment=latestPaymentFor(sid,sourcePayments),pay=paymentState(payment),signals=[];
     const latestWeekly=deep?.checkins?.find(item=>weeklyDelivery(item));
-    const lastReport=latestWeekly?weeklyDelivery(latestWeekly):iso(lastActivity?.submittedDate);
-    const weeklyDays=weekly?dayDiff(weekly,todayDate):null,monthlyDays=monthly?.nextDueDate?dayDiff(monthly.nextDueDate,todayDate):null,reportAge=lastReport?dayDiff(lastReport,reportToday()):null;
+    const lastReport=[latestWeekly?weeklyDelivery(latestWeekly):iso(lastActivity?.submittedDate),calendar?.monthly?.delivered||''].sort().at(-1);
+    const reportDate=calendar?.date||todayDate;
+    const weeklyDays=weekly?dayDiff(weekly,reportDate):null,monthlyDays=monthly?.nextDueDate?dayDiff(monthly.nextDueDate,reportDate):null,reportAge=lastReport?dayDiff(lastReport,reportToday()):null;
     if(!row?.checkinSchedule)signals.push({key:'weekly_missing',points:12,label:'Sem programação semanal',action:'Configurar a agenda semanal'});
     else if(weeklyDays>0)signals.push({key:'weekly_overdue',points:35,label:`Atualização semanal atrasada ${weeklyDays}d`,action:'Revisar atualização semanal'});
     else if(weeklyDays!==null&&weeklyDays>=-2)signals.push({key:'weekly_soon',points:8,label:weeklyDays===0?'Atualização semanal hoje':'Atualização semanal próxima',action:'Preparar revisão semanal'});

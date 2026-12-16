@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_UPDATE_ORGANIZER_101041__)return;
   window.__TEAM_BULLS_TRAINER_UPDATE_ORGANIZER_101041__=true;
 
-  const VERSION='10.10.41-updateorganizer4';
+  const VERSION='10.10.41-updateorganizer5';
   const SCREEN_ID='screen-trainer-update-organizer';
   const ENTRY_ID='tb-trainer-update-organizer-entry';
   const STYLE_ID='tb-trainer-update-organizer-style';
@@ -26,7 +26,7 @@
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
   const h=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-  const todayIso=()=>{try{if(typeof today==='function')return today();}catch(error){}const d=new Date(),p=n=>String(n).padStart(2,'0');return`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;};
+  const todayIso=()=>typeof reportToday==='function'?reportToday():today();
   const addDays=(value,days)=>{try{if(typeof addDaysIso==='function')return addDaysIso(value,days);}catch(error){}const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));if(!match)return todayIso();const d=new Date(Number(match[1]),Number(match[2])-1,Number(match[3]),12);d.setDate(d.getDate()+Number(days||0));return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
   const fmtDate=value=>{if(!iso(value))return'—';try{if(typeof fmt==='function')return fmt(value);}catch(error){}const[y,m,d]=value.split('-');return`${d}/${m}/${y}`;};
   const timestampMs=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.seconds)return Number(value.seconds)*1000;const n=Number(value);return Number.isFinite(n)?n:0;}catch(error){return 0;}};
@@ -100,17 +100,19 @@
     return{id:`${type}:${student.uid}:${dueDate}:${extra.cycle||''}`,studentId:String(student.uid),studentName:String(student.name||'Aluno'),studentEmail:String(student.email||''),studentStatus:String(student.status||'active'),type,dueDate:String(dueDate||''),...extra};
   }
 
-  function buildItems(activeStudents){
+  function buildItems(activeStudents,calendars){
     currentItems=[];completedItems=[];missingItems=[];
     for(const student of activeStudents){
       const uid=String(student.uid),weekly=schedulesByStudent.get(uid),monthly=protocolByStudent.get(uid);
-      const weeklyDate=weeklyDue(weekly);
+      const calendar=calendars.get(uid),report=calendar?.monthly;
+      const proposed=calendar?.weekly?.resumeDate||calendar?.weekly?.dueDate;
+      const weeklyDate=calendar?proposed?weeklyDue({...weekly,nextDueDate:proposed}):'':weeklyDue(weekly);
       if(weeklyDate){currentItems.push(taskItem(student,'weekly',weeklyDate,{schedule:weekly,intervalDays:Math.max(1,Math.min(90,Math.trunc(Number(weekly.intervalDays)||7)))}));}
-      else missingItems.push({student,kind:'weekly'});
+      else if(!weekly||weekly.enabled!==false&&!iso(weekly.nextDueDate))missingItems.push({student,kind:'weekly'});
       if(weekly&&iso(weekly.organizerWeeklyCompletedThrough))completedItems.push(taskItem(student,'weekly',String(weekly.organizerWeeklyCompletedThrough),{completed:true,completedDate:actualDateFromTimestamp(weekly.organizerWeeklyCompletedAt)||String(weekly.organizerWeeklyCompletedThrough),schedule:weekly,intervalDays:Math.max(1,Math.min(90,Math.trunc(Number(weekly.intervalDays)||7)))}));
 
       const state=monthlyState(monthly);
-      if(state&&iso(state.nextDueDate)){currentItems.push(taskItem(student,'monthly',state.nextDueDate,{schedule:monthly,state,cycle:Number(state.pendingCycle||state.nextCycle||0),intervalWeeks:Number(state.intervalWeeks||monthly.intervalWeeks||4)}));}
+      if(state&&iso(state.nextDueDate)){currentItems.push(taskItem(student,'monthly',report?.dueDate||state.nextDueDate,{schedule:monthly,state,report,cycle:Number(state.pendingCycle||state.nextCycle||0),intervalWeeks:Number(state.intervalWeeks||monthly.intervalWeeks||4)}));}
       else missingItems.push({student,kind:'monthly'});
       if(monthly&&iso(monthly.lastCompletedDate)){
         const cycle=Math.max(0,Math.trunc(Number(monthly.lastCompletedCycle)||0)),intervalWeeks=Math.max(1,Math.min(52,Math.trunc(Number(monthly.intervalWeeks)||4))),scheduledDue=cycle&&iso(monthly.startDate)?addDays(monthly.startDate,cycle*intervalWeeks*7):monthly.lastCompletedDate;
@@ -144,11 +146,12 @@
 
   function description(item){
     if(item.type==='weekly')return`Atualização semanal · a cada ${item.intervalDays||7} dias${item.completed?` · concluída em ${fmtDate(item.completedDate||item.dueDate)}`:''}`;
+    if(item.report)return 'Relatório mensal do aluno · a cada '+item.intervalWeeks+' semanas · revisão pelo treinador em '+fmtDate(item.state.nextDueDate);
     return`Atualização completa mensal · ciclo ${item.cycle||'—'} · a cada ${item.intervalWeeks||4} semanas${item.completed?` · concluída em ${fmtDate(item.completedDate||item.dueDate)}`:''}`;
   }
 
   function cardHtml(item){
-    const status=statusFor(item),future=!item.completed&&item.dueDate>todayIso(),typeLabel=item.type==='weekly'?'SEMANAL':'MENSAL',check=item.completed?'☑':'☐',checkTitle=item.completed?'Atualização concluída':future?'Disponível para conclusão na data programada':'Marcar atualização como concluída';
+    const status=statusFor(item),future=!item.completed&&(item.state?.nextDueDate||item.dueDate)>todayIso(),typeLabel=item.type==='weekly'?'SEMANAL':'MENSAL',check=item.completed?'☑':'☐',checkTitle=item.completed?'Atualização concluída':future?'Disponível para conclusão na data programada':item.report?'Concluir revisão de treino e dieta':'Marcar atualização como concluída';
     return`<article class="tb-update-card is-${status.key}${item.completed?' is-completed':''}"><button type="button" class="tb-update-check" data-tb-complete-update="${h(item.id)}" ${item.completed||future?'disabled':''} title="${h(checkTitle)}" aria-label="${h(checkTitle+' de '+item.studentName)}">${check}</button><div class="tb-update-main"><div class="tb-update-kicker"><span>${h(fmtDate(item.dueDate))}</span><span class="tb-update-type ${item.type}">${typeLabel}</span><span class="tb-update-status ${status.key}">${status.label}</span></div><strong>${h(item.studentName)}</strong><p>${h(description(item))}</p></div><div class="tb-update-side"><button type="button" data-tb-update-open-student="${h(item.studentId)}">ABRIR ALUNO</button></div></article>`;
   }
 
@@ -181,7 +184,11 @@
           cloudGet(db.collection('checkinSchedules').doc(sid),'cronograma semanal de '+label).catch(error=>{console.warn('[Team Bulls] Cronograma semanal indisponível para',sid,error?.code||error?.message||error);return null;}),
           cloudGet(db.collection('protocolReviewSchedules').doc(sid),'cronograma mensal de '+label).catch(error=>{console.warn('[Team Bulls] Cronograma mensal indisponível para',sid,error?.code||error?.message||error);return null;})
         ]);
-        return{studentId:sid,weekly,protocol};
+        const reports=window.TeamBullsMonthlyReports;
+        const calendar=reports?.trainerCalendar&&weekly&&protocol?await reports.trainerCalendar(sid,
+          weekly.exists?{...weekly.data(),studentId:sid}:null,protocol.exists?{...protocol.data(),studentId:sid}:null
+        ).catch(()=>({unavailable:true})):null;
+        return{studentId:sid,weekly,protocol,calendar};
       });
       if(serial!==loadSerial||trainerUid()!==uid)return false;
       schedulesByStudent=new Map();protocolByStudent=new Map();
@@ -189,7 +196,9 @@
         if(row?.weekly?.exists)schedulesByStudent.set(row.studentId,{...row.weekly.data(),studentId:row.studentId,_exists:true});
         if(row?.protocol?.exists){const data=row.protocol.data();if(String(data?.trainerId||'')===uid)protocolByStudent.set(row.studentId,{...data,studentId:row.studentId,_exists:true});}
       });
-      buildItems(activeStudents);loadedTrainerUid=uid;return true;
+      buildItems(activeStudents,new Map(scheduleDocs.map(row=>[row.studentId,row.calendar])));
+      if(scheduleDocs.some(row=>row.calendar?.unavailable)&&typeof showToast==='function')showToast('Algumas agendas não puderam ser confirmadas. Atualize para tentar novamente.',true);
+      loadedTrainerUid=uid;return true;
     }catch(error){console.error('[Team Bulls] Agenda de atualizações indisponível.',error);if(typeof showToast==='function')showToast('Não foi possível carregar a agenda de atualizações.',true);return false;}
     finally{if(serial===loadSerial){loading=false;render();}}
   }
@@ -204,8 +213,9 @@
   }
 
   function completeById(id){
-    const item=currentItems.find(row=>row.id===id);if(!item||item.dueDate>todayIso())return;
-    if(item.type==='weekly')completeWeekly(item);else completeMonthly(item);
+    const item=currentItems.find(row=>row.id===id);if(!item)return;
+    if(item.type==='weekly'){if(item.dueDate>todayIso())return;completeWeekly(item);}
+    else completeMonthly({...item,dueDate:item.state.nextDueDate});
   }
 
   function completeWeekly(item){

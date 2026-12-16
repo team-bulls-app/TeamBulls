@@ -35,7 +35,7 @@ has(report,"resolvePhotoSource(p,{full:false})",'Visualizador não antecipa a mi
 has(report,"openModal('modal-photo-view')",'Visualizador de foto não abre imediatamente.');
 assert(!report.includes("Promise.all((checkin.photoIds||[]).slice(0,6).map")&&!report.includes("resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'})"),'Relatório voltou a carregar seis fotos originais simultaneamente.');
 
-has(submit,"const VERSION='10.10.57-submitstate17'",'Envio canônico não usa a revisão atual que corrige o permission-denied semanal.');
+has(submit,"const VERSION='10.10.57-submitstate18'",'Envio canônico não usa a revisão atual que corrige o permission-denied semanal.');
 has(submit,'async function preparePhoto(file,{userId,extra})','Envio canônico perdeu a preparação isolada de cada fotografia.');
 has(submit,'data.dataUrl=await compressImageFile(file,1280,.78,FIRESTORE_DATA_URL_MAX)','Foto do relatório deixou de usar o payload Firestore/dataURL canônico.');
 assert(!submit.includes("uploadCloudPhoto('progressPhotos'")&&!submit.includes("uploadCloudPhoto('progressPhotoThumbs'"),'Relatório voltou a depender de Firebase Storage antes do commit Firestore.');
@@ -69,18 +69,18 @@ has(gerBridge,'if(locked(exercise,current)){protectedWeeks++;continue;}','GER da
 has(gerBridge,"resolveWeekPrescription(snapshot,current)",'GER das semanas destrancadas não materializa corretamente prescrições herdadas ao redor de uma semana protegida.');
 has(gerBridge,"closest('#tb-save-series-only')",'Salvar somente séries pode sugerir gravação em semana trancada.');
 
-const workflowIndex=config.indexOf('workflow-controls-v10_10_10.js?v=10.10.10-workflow4');
+const workflowIndex=config.indexOf('workflow-controls-v10_10_10.js?v=10.10.10-workflow5');
 const lockIndex=config.indexOf('prescription-lock-bridge-v10_10_10.js?v=10.10.10-lockbridge1');
 const gerLockIndex=config.indexOf('ger-lock-bridge-v10_10_10.js?v=10.10.10-gerlock1');
 const reportIndex=config.indexOf('report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos3');
-const auditIndex=config.indexOf('usability-audit-v10_10_10.js?v=10.10.10-audit1');
-const modalIndex=config.indexOf('modal-stack-stability-v10_10_9.js?v=10.10.9-modal2&fix=freeze1&layers=independent1');
+const auditIndex=config.indexOf('usability-audit-v10_10_10.js?v=10.10.10-audit2');
+const modalIndex=config.indexOf('modal-stack-stability-v10_10_9.js?v=10.10.9-modal2&fix=freeze1&layers=independent2');
 assert(workflowIndex>=0&&lockIndex>workflowIndex&&gerLockIndex>lockIndex&&reportIndex>gerLockIndex&&auditIndex>reportIndex&&modalIndex>auditIndex,'Ordem dos hotfixes de tranca/relatório/auditoria está incorreta.');
 
 for(const [name,source] of [['sw.js',sw],['sw_47.js',sw47]]){
   assert(/const CACHE_HOTFIX='[^']+'/.test(source),`${name} não possui revisão explícita do shell.`);
   has(source,"./modules/report-photo-ux-v10_10_10.js?v=10.10.10-reportphotos3",`${name} não prepara fotos rápidas de relatório.`);
-  has(source,"./modules/usability-audit-v10_10_10.js?v=10.10.10-audit1",`${name} não prepara auditoria de usabilidade.`);
+  has(source,"./modules/usability-audit-v10_10_10.js?v=10.10.10-audit2",`${name} não prepara auditoria de usabilidade.`);
 }
 
 if(failures.length){

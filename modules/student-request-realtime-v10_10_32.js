@@ -2,7 +2,7 @@
   'use strict';
   if(window.__TEAM_BULLS_STUDENT_REQUEST_REALTIME_101032__)return;
   window.__TEAM_BULLS_STUDENT_REQUEST_REALTIME_101032__=true;
-  const VERSION='10.10.32-studentrealtime7';
+  const VERSION='10.10.32-studentrealtime8';
   const MAX_DUE_TIMER_MS=2000000000;
   let activeUid='';
   let unsubs=[];
@@ -24,7 +24,8 @@
   const createdMs=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.seconds)return Number(value.seconds)*1000;const n=Number(value);return Number.isFinite(n)?n:0;}catch(error){return 0;}};
   const formatDate=value=>{try{return typeof fmt==='function'?fmt(value):String(value||'');}catch(error){return String(value||'');}};
   const validIso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
-  const localMidnightMs=value=>{if(!validIso(value))return 0;const [y,m,d]=String(value).split('-').map(Number);const ms=new Date(y,m-1,d,0,0,0,0).getTime();return Number.isFinite(ms)?ms:0;};
+  const scheduleToday=()=>typeof reportToday==='function'?reportToday():today();
+  const localMidnightMs=value=>validIso(value)?Date.parse(value+'T00:00:00-03:00'):0;
 
   const listeners=[],RETRY_DELAYS=[5000,10000,20000];
   const fallbackAllowed=error=>/failed-precondition|unimplemented|invalid-argument/.test(String(error?.code||''));
@@ -82,7 +83,7 @@
   function scheduleDueBoundary(){
     clearTimeout(dueTimer);dueTimer=0;
     if(!activeUid||!isCurrent(activeUid))return;
-    const countBoundary=latestReport&&typeof addDaysIso==='function'?addDaysIso(today(),1):'';
+    const countBoundary=latestReport&&typeof addDaysIso==='function'?addDaysIso(scheduleToday(),1):'';
     const now=Date.now(),candidates=[weeklyFutureDue,protocolFutureDue,countBoundary].map(localMidnightMs).filter(ms=>ms>now+250);
     if(!candidates.length)return;
     const delay=Math.min(MAX_DUE_TIMER_MS,Math.max(500,Math.min(...candidates)-now+900));
@@ -181,8 +182,8 @@
       if(!isCurrent(uid))return;
       liveMonthlyReports=snapshot.docs.map(doc=>({...doc.data(),id:doc.id}));
       window.TeamBullsMonthlyReports?.rememberReports(uid,liveMonthlyReports);
-      applyWeekly(uid);
-      applyReportNotice(uid);
+      if(liveProtocolSchedule)renderProtocol(liveProtocolSchedule,uid);
+      else{applyWeekly(uid);applyReportNotice(uid);}
     });
     unsubs.push(release);
   }
@@ -199,7 +200,7 @@
       const state=typeof v109ProtocolState==='function'?v109ProtocolState(schedule):null;
       protocolFutureDue=state&&!state.pending&&validIso(state.nextDueDate)?String(state.nextDueDate):'';
       const monthlyDue=window.TeamBullsMonthlyReports?.cycle(schedule)?.dueDate;
-      if(validIso(monthlyDue)&&monthlyDue>today())protocolFutureDue=monthlyDue;
+      if(validIso(monthlyDue)&&monthlyDue>scheduleToday())protocolFutureDue=monthlyDue;
       const banner=document.getElementById('protocol-review-home-banner'),label=document.getElementById('protocol-review-home-label'),text=document.getElementById('protocol-review-home-text');
       if(!banner||!state){if(banner)banner.style.display='none';counts.protocol=0;updateBadge();scheduleDueBoundary();return;}
       banner.style.display='block';banner.classList.toggle('is-due',!!state.pending);

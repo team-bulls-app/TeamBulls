@@ -4,8 +4,8 @@
   if(window.__TEAM_BULLS_TRAINER_RUNTIME_RELIABILITY_101046__)return;
   window.__TEAM_BULLS_TRAINER_RUNTIME_RELIABILITY_101046__=true;
 
-  const VERSION='10.10.53-trainer5';
-  const REPORTS_SRC='./modules/trainer-sent-reports-v10_10_52.js?v=10.10.52-sentreports6';
+  const VERSION='10.10.53-trainer6';
+  const REPORTS_SRC='./modules/trainer-sent-reports-v10_10_52.js?v=10.10.52-sentreports7';
   const FEEDBACK_SRC='./modules/trainer-feedback-archive-v10_10_46.js?v=10.10.46-feedback5';
   const QUESTIONNAIRE_FEEDBACK_STYLE_ID='tb-trainer-questionnaire-feedback-shortcuts';
   const loads=new Map();

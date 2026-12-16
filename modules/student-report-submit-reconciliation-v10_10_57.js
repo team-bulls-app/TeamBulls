@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate17';
+  const VERSION='10.10.57-submitstate18';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -280,7 +280,7 @@
   }
 
   async function preparePhoto(file,{userId,extra}){
-    const data={userId,date:typeof today==='function'?today():new Date().toISOString().slice(0,10),pose:extra.pose,...extra};
+    const data={userId,date:typeof reportToday==='function'?reportToday():typeof today==='function'?today():new Date().toISOString().slice(0,10),pose:extra.pose,...extra};
     data.dataUrl=await compressImageFile(file,1280,.78,FIRESTORE_DATA_URL_MAX);
     return{data};
   }
@@ -565,7 +565,7 @@
     const requiresAnswers=typeof v109ModeRequiresAnswers==='function'?v109ModeRequiresAnswers(mode):mode!=='photos';
     const requiresPhotos=typeof v109ModeRequiresPhotos==='function'?v109ModeRequiresPhotos(mode):mode!=='written';
     const areas=[...document.querySelectorAll('#quest-answer-form textarea')];
-    const answers=requiresAnswers?areas.map(area=>area.value.normalize('NFKC').trim()):[];
+    const answers=requiresAnswers?areas.map(typeof studentReportAnswer==='function'?studentReportAnswer:area=>area.value.normalize('NFKC').trim()):[];
     if(requiresAnswers){const missing=answers.findIndex(answer=>!answer);if(missing>=0){alert('Responda todas as perguntas antes de enviar o relatório.');areas[missing]?.focus();return;}if(answers.length!==(report.questions||[]).length){alert('O relatório foi alterado. Feche e abra novamente antes de responder.');return;}}
     if(requiresPhotos&&(QUESTIONNAIRE_REPORT_FILES.length!==6||QUESTIONNAIRE_REPORT_FILES.some(file=>!(file instanceof File)))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
 
@@ -647,7 +647,7 @@
     if(captureUid()!==uid)return false;
     if(!request||request.studentId!==uid||!request.pending){reportStatus('w','Abra o relatório atualizado antes de enviar.','report-period',new Error('Período indisponível'));return false;}
     const weight=Number(String(document.getElementById('weekly-checkin-weight')?.value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
-    const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
+    const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(typeof studentReportAnswer==='function'?studentReportAnswer:area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
     const selectedFiles=WEEKLY_CHECKIN_FILES,files=selectedFiles.slice();
     if(files.length!==6||files.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
     const checkinId=weeklyCheckinDocId(uid,request.documentKey||request.requestKey);
@@ -680,7 +680,7 @@
         const photoId=(checkinId+'-p'+(index+1)).slice(0,190);photoIds.push(photoId);
         const prepared=await prepareReportPhoto(files[index],{userId:uid,extra:{weight:Math.round(weight*10)/10,checkinId,pose:CHECKIN_POSES[index]}},index);writes.push(createWrite('progressPhotos',photoId,prepared.data));
       }
-      const checkinData={studentId:uid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:typeof today==='function'?today():new Date().toISOString().slice(0,10),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds};
+      const checkinData={studentId:uid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:typeof reportToday==='function'?reportToday():typeof today==='function'?today():new Date().toISOString().slice(0,10),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds};
       if(answers.length!==questions.length)throw Object.assign(new Error('As perguntas mudaram. Abra o relatório novamente.'),{definite:true});
       if(!current())throw new Error('As fotos ou o relatório mudaram durante o preparo. Toque em Enviar novamente.');
       stage='report-period';

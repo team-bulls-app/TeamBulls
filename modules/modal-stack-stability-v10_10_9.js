@@ -16,7 +16,15 @@
   let openSequence=0;
   let healthTimer=0;
 
-  function openModals(){return[...document.querySelectorAll(MODAL_SELECTOR+'.open')];}
+  // Minimized work stays mounted, but cannot block another dialog or be
+  // mistaken for a broken (invisible) overlay by the recovery timer.
+  function openModals(){return[...document.querySelectorAll(MODAL_SELECTOR+'.open:not(.tb-workspace-minimized)')];}
+  function bringToFront(modal){
+    if(!modal?.matches?.(MODAL_SELECTOR+'.open:not(.tb-workspace-minimized)'))return;
+    const top=orderedOpenModals().at(-1);
+    if(top!==modal)modal.dataset.tbModalOpenSeq=String(++openSequence);
+    syncLayers();
+  }
   function panelCandidates(modal){
     if(!(modal instanceof HTMLElement))return[];
     const direct=[...modal.children].filter(child=>child instanceof HTMLElement&&child.matches?.(PANEL_SELECTOR));
@@ -123,6 +131,11 @@
   }
   function syncLayers(){
     const modals=orderedOpenModals();
+    // An editor opened after its reference panels occupies the screen behind
+    // those panels. A confirmation dialog keeps the regular modal order.
+    if(document.body.classList.contains('tb-workspace-has-reference')&&modals.every(m=>m.matches('.tb-workspace-editor,.tb-workspace-pane'))){
+      modals.sort((a,b)=>Number(a.classList.contains('tb-workspace-pane'))-Number(b.classList.contains('tb-workspace-pane')));
+    }
     modals.forEach((modal,index)=>{modal.style.zIndex=String(BASE_Z+index*4);modal.style.pointerEvents=index===modals.length-1?'auto':'none';});
     document.querySelectorAll(MODAL_SELECTOR+':not(.open)').forEach(modal=>{clearPanelRecovery(modal);modal.style.removeProperty('z-index');modal.style.removeProperty('pointer-events');delete modal.dataset.tbModalOpenSeq;delete modal.dataset.tbNestedConfirm;});
     scheduleHealthCheck();
@@ -169,7 +182,7 @@
     window.visualViewport?.addEventListener('resize',afterUiChange,{passive:true});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseHealthCheck();else settleOpenModalAnimations();},{passive:true});
     document.addEventListener('animationend',event=>{if(event.target instanceof Element&&event.target.closest(MODAL_SELECTOR+'.open'))afterUiChange();},true);
-    window.TeamBullsModalStackStability=Object.freeze({version:'10.10.9-modal2',patch:'freeze1',runtime:'health3',refresh:afterUiChange,recover:recoverOrphanedTop});
+    window.TeamBullsModalStackStability=Object.freeze({version:'10.10.9-modal2',patch:'freeze1',runtime:'health3',refresh:afterUiChange,bringToFront,recover:recoverOrphanedTop});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();

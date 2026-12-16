@@ -12,7 +12,7 @@ const core=read('app_v10_10_9_core.js');
 const syntax=spawnSync(process.execPath,['--check',moduleFile],{encoding:'utf8'});
 assert(syntax.status===0,`Módulo de status do treinador possui JavaScript inválido: ${String(syntax.stderr||'').trim()}`);
 
-const moduleName='trainer-overdue-report-status-v10_10_33.js?v=10.10.33-overduestatus3';
+const moduleName='trainer-overdue-report-status-v10_10_33.js?v=10.10.33-overduestatus4';
 assert(config.includes(`'./modules/${moduleName}'`),'Loader não entrega a correção com URL única/versionada.');
 const trainerOnly=config.match(/const trainerOnlyModules=new Set\(\[([\s\S]*?)\n  \]\);/)?.[1]||'';
 assert(trainerOnly.includes(`MODULE_ROOT+'${moduleName}'`),'Correção administrativa precisa carregar somente no runtime do treinador.');

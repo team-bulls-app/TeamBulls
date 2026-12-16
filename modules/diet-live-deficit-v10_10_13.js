@@ -3,7 +3,7 @@
   if(window.__TEAM_BULLS_DIET_LIVE_DEFICIT_1__)return;
   window.__TEAM_BULLS_DIET_LIVE_DEFICIT_1__=true;
 
-  const VERSION='10.10.13-deficit2';
+  const VERSION='10.10.13-deficit3';
   let frame=0;
   let observer=null;
   const n=value=>{const parsed=Number(String(value??'').replace(',','.'));return Number.isFinite(parsed)?parsed:0;};
@@ -21,13 +21,14 @@
   }
   function energy(activePlan=plan(),activeVariant=variant(activePlan)){
     const summary=activePlan?.energySummary&&typeof activePlan.energySummary==='object'?activePlan.energySummary:{};
-    let get=n(summary.totalExpenditure);
-    if(!(get>0)){const body=document.getElementById('tb-diet-calc-body'),fromCalc=n(body?.dataset?.finalGcd);if(fromCalc>0)get=fromCalc;}
+    const manual=n(summary.totalExpenditure);
+    const saved=trainer()?window.TeamBullsDietCalculator?.editorEnergy?.():null;
+    const get=manual>0?manual:n(saved?.finalGcdKcal);
     const training=n(summary.trainingDayEnergy),rest=n(summary.restDayEnergy),name=norm(activeVariant?.name),id=String(activeVariant?.id||''),byVariant=summary.variantEnergy||{};let target=0;
     if(Object.prototype.hasOwnProperty.call(byVariant,id))target=n(byVariant[id]);
     else if(name==='dia de treino')target=training;
     else if(name==='dia sem treino')target=rest;
-    return{get,target};
+    return{get,target,energyState:saved?.state};
   }
   function totalWithDraft(){
     const analyze=window.TeamBullsDietLiveCalories?.analyze;if(typeof analyze!=='function')return{kcal:0,matched:0,unknown:0,totalLines:0};
@@ -39,10 +40,15 @@
   function state(total,get){if(!(get>0)||!(total>=0))return'unknown';const delta=get-total;if(Math.abs(delta)<1)return'maintenance';return delta>0?'deficit':'surplus';}
   function render(){
     if(!trainer())return false;const host=document.getElementById('tb-trainer-diet-workspace-summary'),row=host?.querySelector('.tb-workspace-total-row');if(!row)return false;
-    const activePlan=plan(),activeVariant=variant(activePlan),{get,target}=energy(activePlan,activeVariant),total=totalWithDraft(),mode=state(total.kcal,get);let badge=row.querySelector('.tb-live-deficit-badge');
+    const activePlan=plan(),activeVariant=variant(activePlan),{get,target,energyState}=energy(activePlan,activeVariant),total=totalWithDraft(),mode=state(total.kcal,get);let badge=row.querySelector('.tb-live-deficit-badge');
     if(!badge){badge=document.createElement('span');badge.className='tb-live-deficit-badge';row.appendChild(badge);}
     badge.dataset.state=mode;
     const variantName=String(activeVariant?.name||'Divisão atual').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    if(!(get>0)&&(energyState==='loading'||energyState==='failed')){
+      const text=energyState==='loading'?'CARREGANDO GET…':'GET INDISPONÍVEL';
+      if(badge.textContent!==text)badge.textContent=text;
+      return true;
+    }
     if(!(get>0)){const html=`<b>GET NÃO INFORMADO</b><small>${variantName} · preencha o GET da dieta para acompanhar o déficit</small>`;if(badge.innerHTML!==html)badge.innerHTML=html;return true;}
     const delta=get-total.kcal,label=mode==='surplus'?'SUPERÁVIT':mode==='maintenance'?'MANUTENÇÃO':'DÉFICIT',amount=mode==='maintenance'?'0 kcal':`${fmt(delta)} kcal`,pct=get>0?Math.abs(delta)/get*100:0;
     const targetText=target>0?` · meta VET ${Math.round(target).toLocaleString('pt-BR')} kcal`:'';

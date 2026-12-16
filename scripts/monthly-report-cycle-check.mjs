@@ -73,7 +73,8 @@ tables.protocolReviewSchedules.set('student-a',{...schedule,lastCompletedDate:'2
 const next=await api.ensureForStudent('student-a');assert.equal(next.dueDate,'2026-10-19');assert.notEqual(next.id,first.id);
 assert.equal(next.dueDate,context.v109ProtocolState(tables.protocolReviewSchedules.get('student-a')).nextDueDate,'The monthly request and administrative card use the same date');
 const legacyOnTime={...schedule,lastCompletedCycle:1,lastCompletedDate:'2026-09-21'};
-assert.equal(api.cycle(legacyOnTime).key,JSON.stringify(['trainer-a','student-a','2026-08-24',4,'2026-09-21','2026-10-19']),'An unchanged due date keeps the legacy request identity');
+assert.equal(api.cycle(legacyOnTime,date,[]).key,JSON.stringify(['trainer-a','student-a','2026-08-24',4,'2026-09-21','2026-10-19']),'An unchanged due date keeps the legacy request identity');
+assert.equal(api.cycle(legacyOnTime).id,next.id,'A prepared monthly request keeps its original ID even after an administrative change');
 assert.equal(tables.questionnaires.get(first.id).answers[0],'Bem');
 const before=writes;await api.ensureForStudent('student-a');assert.equal(writes,before);
 context.CURRENT_USER={uid:'trainer-b',role:'trainer'};context.auth.currentUser.uid='trainer-b';
@@ -116,7 +117,9 @@ assert.ok(![...tables.questionnaires.values()].some(q=>['paused','outsider'].inc
   const nextPlan={...planned,lastCompletedCycle:1,lastCompletedDate:'2026-11-18'};
   api.remember('student-a',nextPlan);
   result=api.prioritizeWeekly({...weekly,dueDate:'2026-12-14',requestKey:'scheduled:2026-12-14'},weeklySchedule,'2026-12-13');
-  assert.equal(result.dueDate,'2026-12-21','The next automatic collision is skipped too');
+  assert.equal(result.dueDate,'2026-12-14','A late monthly submission moves the next monthly date, not the administrative review');
+  result=api.prioritizeWeekly({...weekly,dueDate:'2026-12-16',requestKey:'scheduled:2026-12-16'},weeklySchedule,'2026-12-13');
+  assert.equal(result.dueDate,'2026-12-23','The next collision uses the actual monthly delivery from November 18');
   api.remember('student-a',null);api.rememberReports('student-a',[]);
   assert.equal(api.prioritizeWeekly(weekly,weeklySchedule,'2026-11-16').pending,true,'Weekly-only students keep their normal schedule');
   assert.equal(api.prioritizeWeekly(weekly,{studentId:'other'},'2026-11-16').monthlyContextLoading,true,'Another pupil cannot borrow cached monthly metadata');
@@ -193,6 +196,10 @@ failedCollection='';
   assert.equal(state.pendingCycle,4);
   assert.equal(state.overdueCycles,3,'monthly due today is not counted as past due');
   notices=await context.window.loadNotices();
+  assert.ok(notices.some(item=>item.id===next.id),'An existing open monthly request stays available instead of being replaced by a missing newer form');
+  assert.equal(api.status(first),'superseded');
+  tables.questionnaires.delete(next.id);
+  notices=await context.window.loadNotices();
   assert.match(notices.find(item=>item.id==='monthly-not-prepared').body,/2 relatórios em atraso/,'one older monthly response is already on record');
   assert.ok(!notices.some(item=>item.action==='questionnaire'));
   context.CURRENT_USER={uid:'trainer-a',role:'trainer'};context.auth.currentUser.uid='trainer-a';
@@ -205,7 +212,7 @@ failedCollection='';
   notices=await context.window.loadNotices();
   assert.deepEqual(Array.from(notices.filter(item=>item.action==='questionnaire'),item=>item.id),[latest.id]);
   assert.match(notices.find(item=>item.id===latest.id).body,/2 relatórios em atraso/);
-  tables.questionnaires.delete(latest.id);tables.questionnaires.set(first.id,originalFirst);tables.questionnaires.set('requested-older',older);
+  tables.questionnaires.delete(latest.id);tables.questionnaires.set(first.id,originalFirst);tables.questionnaires.set('requested-older',older);tables.questionnaires.set(next.id,next);
   date=originalDate;
 }
 
@@ -244,10 +251,10 @@ assert.equal(context.WEEKLY_CHECKIN_REQUEST.dueDate,'2026-10-01');
 
 
 const loader=read('modules/intelligence-suite-loader-v10_10_42.js');
-assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly4/g)||[]).length,2,'both roles receive the monthly module');
+assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly5/g)||[]).length,2,'both roles receive the monthly module');
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.assertAvailable(report)'));
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.ensureForStudent(studentUid)'));
-assert.ok(!source.includes('setInterval('));assert.ok(!source.includes('.delete('));
+assert.ok(!source.includes('setInterval('));assert.ok(!source.replace('historyReads.delete(key)','').includes('.delete('));
 assert.ok(source.includes("db.collection('users').where('trainerId','==',trainerUid).where('role','==','student')"));
 assert.ok(!source.includes("db.collection('protocolReviewSchedules').where("),'Rules 28 require per-student schedule reads');
 
@@ -281,6 +288,77 @@ assert.ok(!source.includes("db.collection('protocolReviewSchedules').where("),'R
   assert.equal(host.hidden,false);assert.match(host.innerHTML,/2026-11-25/);
   assert.equal(JSON.stringify(history),before,'The mistakenly submitted historical weekly report must be preserved');
   assert.equal(reads,2,'Both decisions use fresh server metadata');
+}
+
+{
+  // Registros artificiais com a sequência observada no histórico de dezembro.
+  // Exercita o mesmo calendário de Brasília usado em dispositivos de outros países.
+  vm.runInContext(core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function reportTimelineDate(')),context);
+  context.reportToday=()=>date;
+  const uid='student-december',owner='trainer-a';
+  const plan={studentId:uid,trainerId:owner,startDate:'2026-11-18',intervalWeeks:4,lastCompletedDate:'',lastCompletedCycle:0};
+  const weekly={studentId:uid,nextDueDate:'2026-11-27',cycleStartDate:'2026-09-23',intervalDays:7};
+  const month=(day,extra={})=>({id:'request-'+day,studentId:uid,trainerId:owner,reportType:'monthly',
+    dueDate:day,monthlyCycleKey:JSON.stringify([owner,uid,'2026-09-01',4,'2026-09-01',day]),answered:false,...extra});
+  const rows=[month('2026-10-13'),month('2026-10-19'),month('2026-11-16',{cancelledAt:'2026-11-17'}),
+    month('2026-11-23',{cancelledAt:'2026-11-24'}),month('2026-12-10'),month('2026-12-16')];
+  const sentWeekly={studentId:uid,requestKind:'scheduled',requestKey:'scheduled:2026-12-13',dueDate:'2026-12-13',submittedDate:'2026-12-13'};
+  context.db={collection};date='2026-12-15';
+  tables.protocolReviewSchedules.set(uid,plan);
+  for(const row of rows)tables.questionnaires.set(row.id,row);
+  tables.weeklyCheckins.set('late-weekly',sentWeekly);
+  context.CURRENT_USER={role:'trainer',uid:owner};context.auth.currentUser.uid=owner;
+  const initialWrites=writes;
+  const confirmed=await api.ensureForStudent(uid);
+  assert.equal(confirmed.id,rows[4].id,'The weekly submitted on Dec 13 and upcoming Dec 16 cannot replace Dec 10');
+  assert.equal(writes,initialWrites,'Recover the existing request without overwriting history');
+  const view=await api.trainerCalendar(uid,weekly,plan);
+  assert.equal(view.monthly.dueDate,'2026-12-10');assert.equal(view.monthly.overdueCount,1);assert.equal(view.weekly,null);
+  assert.equal(api.status(rows[4]),'pending');assert.equal(api.status(rows[5]),'superseded');
+  assert.equal(api.status(rows[1]),'superseded');assert.equal(api.status(rows[2]),'cancelled');
+  assert.equal(api.cycle(plan,date,[rows[0]]).dueDate,'2026-10-13','Changing the workout cannot erase an outstanding form');
+  context.CURRENT_USER={uid,role:'student',trainerId:owner};context.auth.currentUser.uid=uid;
+  await api.assertAvailable(rows[4]);
+  assert.equal(context.computeCheckinRequest(weekly,[sentWeekly]).suppressedByMonthly,true);
+  const delivered={...rows[4],answered:true,answeredAt:{seconds:Date.parse('2026-12-16T01:50:00Z')/1000},
+    answers:['01/01/1999'],writtenReportDate:'2026-10-05',submittedDate:'2026-12-16'};
+  tables.questionnaires.set(delivered.id,delivered);
+  await api.loadWeeklyContext(uid);
+  await assert.rejects(()=>api.assertAvailable(rows[4]),/ciclo/);
+  assert.equal(api.studentCycle(uid).dueDate,'2027-01-12','The server instant falls on December 15 in São Paulo');
+  assert.equal(api.studentCycle(uid).delivered,'2026-12-15');
+  assert.equal(api.status(rows[5]),'superseded','Do not open the pre-existing request the day after delivery');
+  for(const day of ['2026-12-15','2026-12-16','2026-12-21']){
+    date=day;const result=context.computeCheckinRequest(weekly,[sentWeekly]);
+    assert.equal(result.pending,false);assert.equal(result.resumeDate,'2026-12-22');
+  }
+  date='2026-12-22';
+  const late={...sentWeekly,submittedDate:'2026-12-21'};
+  const due=context.computeCheckinRequest({...weekly,nextDueDate:'2026-12-31'},[late]);
+  assert.equal(due.pending,true);assert.equal(due.dueDate,'2026-12-22','An old schedule cannot displace the new seven-day interval');
+  assert.equal(context.computeCheckinRequest({...weekly,intervalDays:10},[sentWeekly]).resumeDate,'2026-12-25');
+  const weekTwo={...sentWeekly,dueDate:'2026-12-22',requestKey:'scheduled:2026-12-22',submittedDate:'2026-12-24'};
+  date='2026-12-26';
+  assert.equal(context.computeCheckinRequest(weekly,[sentWeekly,weekTwo]).dueDate,'2026-12-31');
+  date='2027-01-12';
+  const waiting=api.studentCycle(uid);
+  assert.equal(waiting.prepared,false);assert.equal(waiting.pending,true);
+  assert.equal(context.computeCheckinRequest(weekly,[sentWeekly,weekTwo]).suppressedByMonthly,true);
+  const summary=context.window.TeamBullsStudentHome.reportNotice([],null,date,plan,[...rows,delivered]);
+  assert.equal(summary.latest.id,'monthly-not-prepared','Waiting for the trainer must not produce a weekly form or a broken monthly button');
+  context.CURRENT_USER={role:'trainer',uid:owner};context.auth.currentUser.uid=owner;
+  const prepared=await api.ensureForStudent(uid);
+  assert.equal(prepared.dueDate,'2027-01-12');assert.equal(prepared.id,waiting.id);
+  assert.equal(tables.questionnaires.get(delivered.id).answers[0],'01/01/1999');
+  assert.equal(writes,initialWrites+1);
+  const old=[...Array.from({length:3},(_,index)=>month('2026-10-13',{id:'old-'+index})),
+    month('2026-10-26',{answered:true,answeredAt:'2026-11-14T18:00:00Z'}),month('2026-11-23'),
+    month('2026-12-01',{reportType:'standard-extra',answered:true,answeredAt:'2026-12-01T18:00:00Z'}),
+    month('2026-12-02',{trainerId:'other',answered:true,answeredAt:'2026-12-02T18:00:00Z'})];
+  assert.equal(api.cycle(plan,'2026-12-04',old).dueDate,'2026-12-12');
+  assert.equal(api.cycle({...plan,intervalWeeks:5},'2026-12-04',old).dueDate,'2026-12-19');
+  const afterCancel=api.cycle(plan,'2026-12-13',[...old,month('2026-12-12',{cancelledAt:'2026-12-12'})]);
+  assert.equal(afterCancel.pending,false);assert.equal(afterCancel.dueDate,'2027-01-09');
 }
 
 console.log('APROVADO — ciclo mensal automático, concorrência, datas, carteira, histórico, Central e retomada do aluno.');

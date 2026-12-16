@@ -66,7 +66,7 @@
       window.submitWeeklyCheckin=async function(){
         const request=WEEKLY_CHECKIN_REQUEST,studentUid=CURRENT_USER?.uid;if(!request||!studentUid||CURRENT_USER?.role!=='student')return;
         const weight=Number(String(document.getElementById('weekly-checkin-weight').value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
-        const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
+        const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(typeof studentReportAnswer==='function'?studentReportAnswer:area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
         if(WEEKLY_CHECKIN_FILES.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
         if(!beginAction('weekly-checkin-submit','modal-weekly-checkin'))return;
         const {questions,sectionAt}=buildWeeklyCheckinQuestions(),checkinId=weeklyCheckinDocId(studentUid,request.requestKey),photoIds=[],photoWrites=[];const createdPaths=[];
@@ -85,7 +85,7 @@
             const payload={userId:studentUid,date:today(),weight:Math.round(weight*10)/10,checkinId,pose:CHECKIN_POSES[index],createdAt:firebase.firestore.FieldValue.serverTimestamp()};if(photoPath){payload.photoPath=photoPath;if(thumbPath)payload.thumbPath=thumbPath;}else payload.dataUrl=variants.full;
             photoWrites.push({ref:photoRef,payload});
           }
-          const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:today(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
+          const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:reportToday(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
           const batch=db.batch();photoWrites.forEach(write=>batch.set(write.ref,write.payload));batch.set(checkinRef,checkinPayload);
           try{await cloudWrite(batch.commit(),'enviar relatório semanal e seis fotos');}
           catch(error){

@@ -3,11 +3,11 @@
   if(window.__TEAM_BULLS_CUSTOM_FOOD_CALORIE_BRIDGE_2__)return;
   window.__TEAM_BULLS_CUSTOM_FOOD_CALORIE_BRIDGE_2__=true;
 
-  const VERSION='10.10.13-customfood6';
+  const VERSION='10.10.13-customfood7';
   const COLLECTION='trainerSupplementCatalog';
   const FIELD='dietPortionItems';
   const PDF_MODULE='./modules/pdf-export-v10_10_12.js?v=10.10.12-pdf1';
-  const DEFICIT_MODULE='./modules/diet-live-deficit-v10_10_13.js?v=10.10.13-deficit2';
+  const DEFICIT_MODULE='./modules/diet-live-deficit-v10_10_13.js?v=10.10.13-deficit3';
   let cached=[];
   let cachedTrainer='';
   let loading=null;

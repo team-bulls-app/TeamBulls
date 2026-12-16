@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync6';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync7';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){const value=String(error?.code||error?.message||'').toLowerCase();return /permission|unauth/.test(value)?'permission':/quota|storage|armazenamento/.test(value)?'storage':/conflict|conflito|weekly-(schedule|request|already)/.test(value)?'conflict':/offline|network|timeout|unavailable|conex/.test(value)?'network':'other';}
@@ -91,7 +91,7 @@
       renderUpdateAlert(host,updates);
       const total=paintQueue(list,data,api,updates.latest);
       count.textContent=total===1?'1 pendência':total+' pendências';
-      status.textContent=total?'':'Nenhuma pendência na fila.';
+      status.textContent=data.rows?.some(row=>row.reportCalendar?.unavailable)?'Algumas agendas não foram confirmadas. Atualize a fila para tentar novamente.':total?'':'Nenhuma pendência na fila.';
       queueAt=Date.now();
     }).catch(error=>{
       if(queueRequest!==request||owner()!==uid||!trainer())return;
@@ -111,11 +111,22 @@
     for(const row of data.rows||[]){
       const student=row.student;
       if(!student?.uid||student.status==='inactive')continue;
+      if(row.reportCalendar){
+        const {monthly,weekly}=row.reportCalendar;
+        const item=monthly?.pending?monthly:weekly?.pending?weekly:null;
+        if(item){
+          const kind=item===monthly?'monthly':'weekly';
+          overdue+=item.overdueCount??Number(item.dueDate<(row.reportCalendar.date||today));
+          candidates.push({student,kind,label:kind==='monthly'?'Atualização mensal pendente':'Atualização semanal pendente',date:item.dueDate});
+        }
+        continue;
+      }
       const monthly=api.protocolState(row.protocolSchedule);
       if(monthly?.pending&&model().iso(monthly.nextDueDate)&&monthly.nextDueDate<=today){
         const cycles=Math.max(1,Number(monthly.pendingCycle||monthly.elapsedCycle)-Number(monthly.lastCompletedCycle||0)||1);
         overdue+=monthly.overdueCycles??Math.max(0,cycles-Number(monthly.nextDueDate===today));
         candidates.push({student,kind:'monthly',label:'Atualização mensal pendente',date:monthly.nextDueDate});
+        continue;
       }
       const weekly=row.checkinSchedule;
       if(!weekly||weekly.enabled===false||!model().iso(weekly.nextDueDate))continue;

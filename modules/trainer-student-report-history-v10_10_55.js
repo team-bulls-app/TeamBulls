@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__)return;
   window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__=true;
 
-  const VERSION='10.10.55-studentreports5';
+  const VERSION='10.10.55-studentreports6';
   const MAX_REPORTS=500;
   const READ_TIMEOUT=6000;
   let installed=false;
@@ -38,11 +38,11 @@
   }
 
   function weeklyCard(item){
-    const date=reportDateCaption(item,'weekly'),period=iso(item.dueDate);
+    const date=reportDateCaption(item,'weekly');
     const title=item.requestKind==='manual'?'RELATÓRIO EXTRA':'RELATÓRIO SEMANAL';
     const weight=Number(item.weight)>0?Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kg · ':'';
     const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;
-    const details=[weight+photos+' fotos',period?'Vencimento '+fmtDate(period):''].filter(Boolean).join(' · ');
+    const details=weight+photos+' fotos';
     const feedback=typeof openFeedbackForWeeklyReport==='function'?'<button type="button" class="btn-add-set" onclick="event.stopPropagation();openFeedbackForWeeklyReport('+jsArg(item.id)+')">FEEDBACK EXTENSO</button>':'';
     return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card" onclick="viewWeeklyCheckin('+jsArg(item.id)+')"><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+date+'</span><span class="tb-update-history-type">'+title+'</span></span><span class="tb-update-history-detail">'+details+'</span></span><span aria-hidden="true">›</span></button>'+(feedback?'<div class="tb-update-history-actions">'+feedback+'</div>':'')+'</div>';
   }
@@ -70,8 +70,8 @@
     const monthly=questionnairesLoaded?(Array.isArray(TS_QUEST_CACHE)?TS_QUEST_CACHE.filter(report=>report?.reportType==='monthly'&&!report.cancelledAt):[]):[];
     const entries=[
       ...weekly.map(report=>({kind:'weekly',report,date:reportTimelineDate(report,'weekly'),time:stampMs(report.createdAt)})),
-      ...monthly.map(report=>({kind:'monthly',report,date:reportTimelineDate(report,'questionnaire'),time:stampMs(report.answeredAt)||stampMs(report.createdAt)}))
-    ].sort((a,b)=>b.date.localeCompare(a.date)||(a.kind==='monthly'?0:1)-(b.kind==='monthly'?0:1)||b.time-a.time);
+      ...monthly.map(report=>({kind:'monthly',report,priority:monthlyStatus(report)==='pending',date:reportTimelineDate(report,'questionnaire'),time:stampMs(report.answeredAt)||stampMs(report.createdAt)}))
+    ].sort((a,b)=>Number(!!b.priority)-Number(!!a.priority)||b.date.localeCompare(a.date)||(a.kind==='monthly'?0:1)-(b.kind==='monthly'?0:1)||b.time-a.time);
     const cards=entries.map(entry=>entry.kind==='monthly'?monthlyCard(entry.report):weeklyCard(entry.report));
     if(!entries.length)cards.push('<div class="no-data-inline">Nenhuma atualização semanal ou mensal enviada.</div>');
     if(!weeklyLoaded)cards.push('<div class="tb-update-history-error">Não foi possível carregar os relatórios semanais agora.</div>');
@@ -124,8 +124,14 @@
 
   async function refreshQuestionnaires(studentUid){
     try{
-      const questionnaires=await loadOwnedQuestionnaires(studentUid);
+      const reports=window.TeamBullsMonthlyReports;
+      const [questionnaires]=await Promise.all([
+        loadOwnedQuestionnaires(studentUid),
+        reports?.loadSchedule?.(studentUid).catch(()=>null)
+      ]);
       if(!activeStudent(studentUid))return false;
+      reports?.rememberReports?.(studentUid,questionnaires);
+      window.TeamBullsTrainerOverdueReportStatus?.sync?.();
       TS_QUEST_CACHE=questionnaires;
       questionnaireHistoryStudent=studentUid;
       if(typeof renderQuestList==='function')renderQuestList(TS_QUEST_CACHE.filter(report=>report?.reportType!=='monthly'),'ts-quest-list','ts-quest-empty',true);

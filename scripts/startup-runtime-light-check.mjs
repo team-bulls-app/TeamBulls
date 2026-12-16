@@ -50,7 +50,7 @@ assert(!config.includes('preloadModules(studentPriorityModules);'),'Pré-carga i
 assert(!config.includes("for(const src of modules){if(!sessionUiReady()||!visible())break;await loadScript(src);}.then(()=>yieldUi())"),'Loader antigo serial + idle após cada módulo não pode voltar.');
 assert(config.includes('requestAnimationFrame(()=>setTimeout(queue,240));'),'Carga pós-sessão deve respeitar a primeira pintura e evitar contenção imediata com a Home.');
 
-assert(config.includes("MODULE_ROOT+'diet-live-calories-v10_10_11.js?v=10.10.11-dietcalories2'"),'Exclusão de módulo pesado no runtime do aluno deve manter URL canônica.');
+assert(config.includes("MODULE_ROOT+'diet-live-calories-v10_10_11.js?v=10.10.11-dietcalories3'"),'Exclusão de módulo pesado no runtime do aluno deve manter URL canônica.');
 assert(config.includes("version:'10.10.61-startup13'"),'Revisão do runtime de baixa contenção deve estar identificada.');
 
 // Entrada/login: Firebase deve começar a aquecer antes do toque e os wrappers

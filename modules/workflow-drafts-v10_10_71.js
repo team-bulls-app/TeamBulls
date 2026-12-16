@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts3',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts4',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -28,7 +28,10 @@
   }
   const same=(a,b)=>a&&b&&a.owner===b.owner&&a.subject===b.subject&&a.id===b.id;
   function controls(modal){return[...modal.querySelectorAll('input,select,textarea')].filter(el=>!el.closest('[data-workflow-draft-bar],.tb-workspace-foods,#tb-meal-portion-tool')&&!['password','file','hidden','button','submit','reset'].includes(el.type)&&!el.disabled&&!el.readOnly);}
-  function identity(el,index){const row=el.closest('.performed-set-row,.plan-set-row');if(row){const rows=[...row.parentElement.querySelectorAll('.performed-set-row,.plan-set-row')];return 'row:'+rows.indexOf(row)+'|field:'+(el.dataset.f||Object.keys(el.dataset).join('|')||index);}return (el.id||el.getAttribute('data-weekly-question')!==null)?'id:'+el.id+'|weekly:'+el.getAttribute('data-weekly-question'):el.getAttribute('data-question-index')!==null?'question:'+el.getAttribute('data-question-index'):'position:'+index;}
+  function identity(el,index){
+    // Mantém a posição do rascunho antigo mesmo quando a data automática sai da lista editável.
+    if(el.matches?.('#quest-answer-form textarea[data-qi]'))return 'position:'+el.dataset.qi;
+    const row=el.closest('.performed-set-row,.plan-set-row');if(row){const rows=[...row.parentElement.querySelectorAll('.performed-set-row,.plan-set-row')];return 'row:'+rows.indexOf(row)+'|field:'+(el.dataset.f||Object.keys(el.dataset).join('|')||index);}return (el.id||el.getAttribute('data-weekly-question')!==null)?'id:'+el.id+'|weekly:'+el.getAttribute('data-weekly-question'):el.getAttribute('data-question-index')!==null?'question:'+el.getAttribute('data-question-index'):'position:'+index;}
   function controlLabel(el){return String(el.closest('.quest-answer-item,.form-group,label')?.querySelector('label,.form-label')?.textContent||'').trim().slice(0,180);}
   function fields(modal){return controls(modal).map((el,index)=>({key:identity(el,index),type:el.type||el.tagName,label:controlLabel(el),value:el.type==='checkbox'||el.type==='radio'?!!el.checked:String(el.value||'').slice(0,30000)}));}
   function recoverableWeight(value){
