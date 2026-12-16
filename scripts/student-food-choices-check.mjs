@@ -23,7 +23,7 @@ export function foodApp(options={}){
     CURRENT_USER:{uid:'student-a',role:'student'},auth:{currentUser:{uid:'student-a'}},MODE:options.offline?'local':'cloud',navigator:{onLine:!options.offline},
     DIET_CONTEXT:{targetUid:'student-a',trainer:false,local:!!options.offline},MEAL_CTX:{targetUid:'student-a',listId:'diet-meals-list',emptyId:'diet-meals-empty',canEditContent:false,canToggleDone:true},
     MEAL_PLAN_CACHE:{meals:[meal]},MEAL_COMPLETIONS_TODAY:new Set(),currentDiet:()=>plan,currentDietVariant:()=>variant,
-    localStorage:{getItem:key=>local.get(key)||null,setItem(key,value){if(options.storageFailure)throw new Error('Quota exceeded');local.set(key,value);}},
+    localStorage:{getItem:key=>local.get(key)||null,removeItem:key=>local.delete(key),setItem(key,value){if(options.storageFailure)throw new Error('Quota exceeded');local.set(key,value);}},
     document:{readyState:'complete',head:{appendChild(){}},getElementById:id=>id==='diet-meals-list'?list:id==='diet-meals-empty'?empty:null,createElement:()=>({}),addEventListener:listen},
     showToast:(message,error)=>toasts.push({message,error}),today:()=>options.date||'2026-10-08',uid:()=>webcrypto.randomUUID(),FOOD_CATALOG_VERSION:2,
     cloudGet:reference=>reference.get(),loadFoodOptions:async()=>context.FOOD_OPTIONS,
@@ -168,7 +168,7 @@ export async function checkFoodChoices(){
   vm.runInNewContext(core.slice(core.indexOf('async function fetchCompletionsToday('),core.indexOf('function isMealDoneToday(')),completionContext);
   assert.deepEqual([...await completionContext.fetchCompletionsToday('student-a')],['done']);
   assert.ok(fs.readFileSync('modules/v107-operations.js','utf8').includes("filter(item=>item.recordType!=='food_choice')"));
-  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices13';
+  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices14';
   for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes(src),file);
   assert.ok(!source.includes('setInterval('));assert.ok(!source.includes("collection('mealPlans')"));
   console.log('APROVADO — escolhas por porção: tabela real, botões, quantidades, reabertura, offline, erro, confirmação tardia, isolamento e conclusão independente.');

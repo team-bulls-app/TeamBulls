@@ -25,18 +25,27 @@ const MEDIA_OBJECT_URLS=new Map();
 function openMediaDb(){
   if(!('indexedDB' in window))return Promise.resolve(null);
   if(MEDIA_DB_PROMISE)return MEDIA_DB_PROMISE;
-  MEDIA_DB_PROMISE=new Promise(resolve=>{
+  const opening=new Promise(resolve=>{
     let settled=false;
-    const finish=value=>{if(settled)return;settled=true;if(!value)MEDIA_DB_PROMISE=null;resolve(value);};
+    const finish=value=>{if(settled){value?.close();return;}settled=true;clearTimeout(timer);resolve(value);};
+    const timer=setTimeout(()=>finish(null),2200);
     try{
       const req=indexedDB.open(MEDIA_DB_NAME,1);
       req.onupgradeneeded=()=>{const database=req.result;if(!database.objectStoreNames.contains(MEDIA_STORE))database.createObjectStore(MEDIA_STORE);};
-      req.onsuccess=()=>{const database=req.result;database.onversionchange=()=>database.close();finish(database);};
+      req.onsuccess=()=>{
+        const database=req.result;
+        const invalidate=()=>{if(MEDIA_DB_PROMISE===opening)MEDIA_DB_PROMISE=null;};
+        database.onclose=invalidate;
+        database.onversionchange=()=>{invalidate();database.close();};
+        finish(database);
+      };
       req.onerror=()=>finish(null);
       req.onblocked=()=>finish(null);
     }catch(error){finish(null);}
   });
-  return MEDIA_DB_PROMISE;
+  MEDIA_DB_PROMISE=opening;
+  opening.then(database=>{if(!database&&MEDIA_DB_PROMISE===opening)MEDIA_DB_PROMISE=null;});
+  return opening;
 }
 function rememberMediaObjectUrl(key,url){
   const previous=MEDIA_OBJECT_URLS.get(key);
@@ -2871,7 +2880,7 @@ function renderMealsList(){
   const list=document.getElementById(listId);
   const empty=document.getElementById(emptyId);
   const meals=MEAL_PLAN_CACHE.meals;
-  if(!meals.length){list.innerHTML='';if(empty)empty.style.display='block';return;}
+  if(!meals.length){list.__tbMealCards=null;list.innerHTML='';if(empty)empty.style.display='block';return;}
   if(empty)empty.style.display='none';
   const sorted=[...meals].sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   const studentDietView=CURRENT_USER?.role==='student'&&listId==='diet-meals-list';
@@ -2898,7 +2907,17 @@ function renderMealsList(){
   let foodChoicesStatus=null;
   if(studentDietView)try{foodChoicesStatus=window.TeamBullsStudentFoodChoices?.status?.()||null;}catch(error){}
   const choicesReadBanner=studentDietView&&foodChoicesStatus?.loadError?`<div role="alert" style="padding:12px;margin:0 0 12px;border:1px solid #a93535;border-radius:10px;background:#211313;color:#f2dede;line-height:1.5"><strong>Não foi possível confirmar seus alimentos salvos.</strong> ${esc(foodChoicesStatus.loadError)} <button type="button" onclick="retryDietFoodChoiceModule()" style="margin-top:8px;min-height:40px;padding:8px 12px;border:1px solid #a93535;border-radius:8px;background:#321919;color:#fff;font:inherit;font-weight:700">Tentar novamente</button></div>`:'';
-  list.innerHTML=retryBanner+choicesReadBanner+mealCards.join('');
+  // Keep native pickers and the scroll anchor of unrelated meals alive while
+  // one card changes. A full rebuild is still needed on navigation or alerts.
+  const plain=studentDietView&&!retryBanner&&!choicesReadBanner;
+  const previous=list.__tbMealCards;
+  if(plain&&previous&&list.children?.length===mealCards.length&&previous.length===mealCards.length&&
+    previous.every((item,index)=>item.node===list.children[index])){
+    for(let i=0;i<mealCards.length;i++){
+      if(previous[i].node.__tbFoodChanged||previous[i].html!==mealCards[i])previous[i].node.outerHTML=mealCards[i];
+    }
+  }else list.innerHTML=retryBanner+choicesReadBanner+mealCards.join('');
+  list.__tbMealCards=plain&&list.children?mealCards.map((html,index)=>({html,node:list.children[index]})):null;
 }
 function openAddMealModal(){
   if(!MEAL_CTX.canEditContent)return;
@@ -5692,7 +5711,7 @@ function addSetRow(weight='',reps='',prescription=null){
   row.innerHTML=`<span class="set-edit-num">${SET_COUNT}</span>
     <span class="performed-target">${target?esc(prescribedRangeLabel(target))+' reps':'extra'}</span>
     <span class="performed-ger">${target?formatGerLevel(target.ger)+renderGerMeter(target.ger):'—'}</span>
-    <label class="performed-field performed-field-weight"><span class="performed-field-label">Carga</span><input class="set-edit-input" type="number" placeholder="kg" min="0" step="0.5" data-f="w" value="${esc(weight)}" aria-label="Carga realizada"></label>
+    <label class="performed-field performed-field-weight"><span class="performed-field-label">Carga</span><input class="set-edit-input" type="text" inputmode="decimal" autocomplete="off" placeholder="kg" data-f="w" value="${esc(weight)}" aria-label="Carga realizada"></label>
     <label class="performed-field performed-field-result"><span class="performed-field-label">Reps</span><input class="set-edit-input" type="number" placeholder="reps" min="0" max="100" step="1" data-f="r" value="${esc(reps)}" aria-label="Repetições realizadas"></label>
     <button class="btn-rm-set" onclick="removeSet(this)">✕</button>`;
   el.appendChild(row);
@@ -5813,12 +5832,12 @@ function readSessionSetRows(editorId){
   const sets=[];
   for(const row of document.querySelectorAll('#'+editorId+' .performed-set-row')){
     const loadInput=row.querySelector('[data-f="w"]');
-    const load=loadInput?.value.trim()||'';
+    const load=(loadInput?.value.trim()||'').replace(',','.');
     const blocks=clusterBlockInputs(row);
     const results=blocks||[row.querySelector('[data-f="r"]')];
     const values=results.map(input=>input?.value.trim()||'');
     const invalidResult=results.some(input=>input?.validity?.badInput);
-    const invalidLoad=loadInput?.validity?.badInput;
+    const invalidLoad=loadInput?.validity?.badInput||!!load&&!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(load);
     if(!load&&!invalidLoad&&!invalidResult&&!values.some(Boolean))continue;
     const weight=Number(load),unit=row.dataset.unit;
     const reps=values.reduce((total,value)=>total+Number(value),0);
@@ -6350,7 +6369,7 @@ function addEditSetRow(weight='',reps='',prescription=null){
   row.innerHTML=`<span class="set-edit-num">${EDIT_SET_COUNT}</span>
     <span class="performed-target">${target?esc(prescribedRangeLabel(target))+' reps':'extra'}</span>
     <span class="performed-ger">${target?formatGerLevel(target.ger)+renderGerMeter(target.ger):'—'}</span>
-    <label class="performed-field performed-field-weight"><span class="performed-field-label">Carga</span><input class="set-edit-input" type="number" placeholder="kg" min="0" step="0.5" data-f="w" value="${esc(weight)}" aria-label="Carga realizada"></label>
+    <label class="performed-field performed-field-weight"><span class="performed-field-label">Carga</span><input class="set-edit-input" type="text" inputmode="decimal" autocomplete="off" placeholder="kg" data-f="w" value="${esc(weight)}" aria-label="Carga realizada"></label>
     <label class="performed-field performed-field-result"><span class="performed-field-label">Reps</span><input class="set-edit-input" type="number" placeholder="reps" min="0" max="100" step="1" data-f="r" value="${esc(reps)}" aria-label="Repetições realizadas"></label>
     <button class="btn-rm-set" onclick="removeEditSet(this)">✕</button>`;
   el.appendChild(row);
@@ -6386,15 +6405,17 @@ async function saveEditSession(){
   // Usa IDs travados no momento da abertura do modal
   const wid = EDIT_SESSION_WID || CUR_WORKOUT;
   const eid = EDIT_SESSION_EID || CUR_EX;
-  const e = getE(wid, eid); if(!e) return;
+  const e = getE(wid, eid);
+  const sessionId=EDIT_SESSION_ID,ownerUid=CURRENT_USER?.uid;
+  if(!e){showToast('Aguarde o carregamento do exercício. Os campos foram mantidos.',true);return false;}
   const variant=selectedVariantData(e,'edit-session-variant');
   const performedTechniqueMode=selectedEditPerformedTechniqueMode(e);
-  const idx = e.sessions.findIndex(s => s.id === EDIT_SESSION_ID);
-  if(idx === -1) return;
+  const idx = e.sessions.findIndex(s => s.id === sessionId);
+  if(idx === -1){showToast('Registro indisponível. Confira o histórico. Os campos foram mantidos.',true);return false;}
   if(!beginAction('edit-session','modal-edit-session'))return;
   try{
-    const __localSnapshot=JSON.stringify(LOCAL_DB);
-      if(MODE==='local'){
+    if(MODE==='local'){
+      const __localSnapshot=JSON.stringify(LOCAL_DB);
       e.sessions[idx].date = date;
       e.sessions[idx].week = week;
       e.sessions[idx].note = note;
@@ -6404,21 +6425,23 @@ async function saveEditSession(){
       e.sessions.sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
       if(!localSave()){LOCAL_DB=normalizeLocalDb(JSON.parse(__localSnapshot));throw new Error('Falha ao gravar no armazenamento local.');}
     }else{
-      await cloudWrite(db.collection('sessions').doc(EDIT_SESSION_ID).update({date, week, note, sets, exerciseName:e.name,performedTechniqueMode,...variant}),'editar registro');
-      e.sessions[idx].date = date;
-      e.sessions[idx].week = week;
-      e.sessions[idx].note = note;
-      e.sessions[idx].sets = sets;
-      e.sessions[idx].exerciseName = e.name;
-      Object.assign(e.sessions[idx],variant,{performedTechniqueMode});
-      e.sessions.sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+      const change={date,week,note,sets,exerciseName:e.name,performedTechniqueMode,...variant};
+      await cloudWrite(db.collection('sessions').doc(sessionId).update(change),'editar registro');
+      if(CURRENT_USER?.uid!==ownerUid)return false;
+      const current=getE(wid,eid),session=current?.sessions?.find(s=>s.id===sessionId);
+      if(!session){showToast('Alteração salva. Atualize o histórico para visualizar.');return true;}
+      Object.assign(session,change);
+      current.sessions.sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
       saveCloudBackup();
     }
-    const editedSession=e.sessions.find(s=>s.id===EDIT_SESSION_ID);
+    const editedSession=getE(wid,eid).sessions.find(s=>s.id===sessionId);
     syncSessionToHistory(editedSession);
     saveSessionArchive(MODE==='local'?(LOCAL_OWNER_UID||INACTIVE_UID||CURRENT_USER?.uid):CURRENT_USER?.uid,[editedSession]);
+    if(EDIT_SESSION_ID!==sessionId)return true;
+    void globalThis.TeamBullsWorkflowDrafts?.confirmed?.('modal-edit-session');
     closeModal('modal-edit-session');
     if(CUR_WORKOUT===wid && CUR_EX===eid) renderExercise();
+    return true;
   }catch(err){
     alert('Erro ao editar: '+err.message);
   }finally{
@@ -7295,7 +7318,7 @@ addSetRow=function(weight='',reps='',prescription=null){
     <span class="performed-ger">${target?formatGerLevel(target.ger)+renderGerMeter(target.ger):'—'}</span>
     <label class="performed-field performed-field-weight">
       <span class="performed-field-label">Carga</span>
-      <input class="set-edit-input" type="number" placeholder="kg" min="0" step="0.5" data-f="w" value="${esc(weight)}" aria-label="Carga realizada">
+      <input class="set-edit-input" type="text" inputmode="decimal" autocomplete="off" placeholder="kg" data-f="w" value="${esc(weight)}" aria-label="Carga realizada">
     </label>
     <label class="performed-field performed-field-result">
       <span class="performed-field-label">${time?'Tempo':'Reps'}</span>
@@ -7316,7 +7339,7 @@ function updateBackoffLoadSuggestion(){
   const editor=document.getElementById('sets-editor');
   const label=editor?.querySelector('.backoff-suggestion');
   if(!label)return;
-  const weights=Array.from(editor.querySelectorAll('.performed-set-row:not([data-backoff="1"]) [data-f="w"]'),input=>Number(input.value));
+  const weights=Array.from(editor.querySelectorAll('.performed-set-row:not([data-backoff="1"]) [data-f="w"]'),input=>Number(input.value.replace(',','.')));
   const last=weights.reverse().find(value=>Number.isFinite(value)&&value>0);
   if(!last){
     label.textContent='Faça esta série após as convencionais. Informe a carga da última delas para calcular a sugestão.';

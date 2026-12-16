@@ -1,4 +1,81 @@
 import {test,expect} from '@playwright/test';
+test('retoma um rascunho de vários alimentos após suspensão e permite cancelar sem perder a escolha salva',async({page})=>{
+  await page.goto('/food');
+  const row=page.locator('[data-tb-food-row]').filter({has:page.getByLabel('Alimento 1 para 1 porção de proteína')});
+  const selector=row.locator('select').first();
+  await expect(selector).toBeEnabled();
+  await selector.selectOption({index:1});
+  const original=await selector.inputValue();
+  await row.locator('[data-tb-food-save]').click();
+  await row.locator('details').evaluate(node=>node.open=true);
+  await row.locator('[data-tb-food-add]').click();
+  await row.locator('select').nth(1).selectOption({index:2});
+  const other=await row.locator('select').nth(1).inputValue();
+  await page.reload();
+  await expect(row.locator('select')).toHaveCount(2);
+  await expect(row.locator('select').nth(1)).toHaveValue(other);
+  await expect(row.locator('[data-tb-food-save]')).toBeEnabled();
+  await row.locator('[data-tb-food-cancel]').click();
+  await expect(row.locator('select')).toHaveCount(1);
+  await expect(selector).toHaveValue(original);
+  await page.reload();await expect(row.locator('select')).toHaveCount(1);
+  await expect(selector).toHaveValue(original);
+});
+
+test('refeição longa permanece interativa e a confirmação de outra refeição preserva o seletor',async({page})=>{
+  await page.goto('/food');
+  await page.evaluate(async()=>{
+    meal.items=Array(5).fill('1 porção de carboidrato\n1 porção de proteína\n1 porção de gordura').join('\n');
+    variant.meals.push({id:'second',items:'1 porção de fruta'});
+    MEAL_PLAN_CACHE.meals=variant.meals;await TeamBullsStudentFoodChoices.refresh(true);
+  });
+  const card=page.locator('.meal-card').first(),picker=card.locator('[data-tb-food-select]').nth(13);
+  await picker.scrollIntoViewIfNeeded();
+  await expect(picker).toBeVisible();await expect(picker).toBeEnabled();
+  expect(await card.evaluate(node=>getComputedStyle(node).contentVisibility)).not.toBe('auto');
+  await picker.evaluate(el=>window.testPicker=el);
+  await page.evaluate(()=>{const card=document.querySelectorAll('.meal-card')[1],select=card.querySelector('select');select.selectedIndex=1;select.dispatchEvent(new Event('input',{bubbles:true}));card.querySelector('[data-tb-food-save]').click();});
+  expect(await page.evaluate(()=>window.testPicker.isConnected)).toBe(true);
+  await picker.selectOption({index:1});
+  expect(await picker.inputValue()).toBeTruthy();
+  expect(await page.evaluate(()=>window.errors)).toEqual([]);
+});
+
+test('dois alimentos dividem a porção, inclusive com desconto de diversos',async({page})=>{
+  await page.goto('/food');
+  await page.evaluate(async()=>{
+    meal.items='1 porção de carboidrato\n2 porções de proteína';
+    localStorage.setItem('tb-food-choice-fixture-meal',meal.items);
+    await TeamBullsStudentFoodChoices.refresh(true);
+  });
+  const row=page.locator('[data-tb-food-row]').filter({has:page.getByLabel('Alimento 1 para 1 porção de carboidrato')});
+  const select=row.locator('select'),amount=row.locator('[data-tb-food-quantity]'),save=row.locator('[data-tb-food-save]');
+  await select.first().selectOption({label:'Pão Mandi'});
+  await row.locator('[data-tb-food-add]').click();
+  await select.nth(1).selectOption({label:'Batata-doce'});
+  expect(await page.evaluate(()=>window.errors)).toEqual([]);
+  await expect(amount.nth(0)).toContainText('25 g');
+  await expect(amount.nth(1)).toHaveText('70 g');
+  await expect(row.locator('[data-tb-food-distribution]')).toContainText('Distribuição completa');
+  await expect(save).toBeEnabled();await save.click();
+  await page.reload();await expect(row.locator('summary')).toContainText('Pão Mandi + Batata-doce');
+  await page.evaluate(()=>{
+    const mixed=mixedRow(),s=mixed.querySelector('select');s.value=[...s.options].find(o=>o.text.startsWith('Leite desnatado')).value;
+    s.dispatchEvent(new Event('change',{bubbles:true}));mixed.querySelector('[data-tb-food-save]').click();
+  });
+  await expect(row.locator('summary')).toContainText('restam 0,5');
+  await expect(amount.nth(0)).toContainText('12,5 g');await expect(amount.nth(1)).toHaveText('35 g');
+  await row.locator('details').evaluate(el=>el.open=true);
+  const portions=row.locator('[data-tb-food-portions]');
+  await portions.first().fill('0,5'); await portions.nth(1).fill('0,5');
+  await expect(save).toBeDisabled();
+  await expect(row.locator('[data-tb-food-distribution]')).toContainText('Total atual: 1');
+  await portions.first().fill('0,3');await portions.nth(1).fill('0.2');
+  await expect(amount.nth(0)).toContainText('15 g');await expect(amount.nth(1)).toHaveText('28 g');
+  await save.click();await page.reload();
+  await expect(amount.nth(1)).toHaveText('28 g');
+  expect(await page.evaluate(()=>window.errors)).toEqual([]);
+});
 
 test('gordura stays mapped to its own food selector and does not jump on iPhone',async({page})=>{
   await page.goto('/food');
