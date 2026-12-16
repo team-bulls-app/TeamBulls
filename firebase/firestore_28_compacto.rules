@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Only counters leave the device for the trainer's sync dashboard.
-    match /studentSyncHealth/{studentId}/devices/{deviceId} {
+    match /users/{studentId}/syncHealth/{deviceId} {
       function validCount(n) { return n is int && n >= -1 && n <= 99999; }
       function validSummary(d) {
         return d.keys().hasOnly(['updatedAt','reportsPending','reportsFailed','setsPending','setsFailed','workoutsPending','workoutsFailed','foodsPending','foodsFailed','mealsPending','mealsFailed','draftsPending','draftsFailed'])
@@ -27,7 +27,7 @@ service cloud.firestore {
     }
 
     // A draft is private even when the eventual recipient is the trainer.
-    match /workflowDrafts/{owner}/subjects/{subject}/items/{item} {
+    match /users/{subject}/draftOwners/{owner}/items/{item} {
       function privateDraft() {
         return signedIn() && request.auth.uid == owner && item.matches('^[a-f0-9]{64}$')
           && ((owner == subject && (activeOwner(owner) || isTrainer())) || trainerOwns(subject));
@@ -45,7 +45,7 @@ service cloud.firestore {
           return slot.matches('^[0-5]$') && d.keys().hasOnly(['photo','hash'])
             && d.photo is bytes && d.photo.size() > 0 && d.photo.size() <= 900000
             && d.hash is string && d.hash.matches('^[a-f0-9]{64}$')
-            && getAfter(/databases/$(database)/documents/workflowDrafts/$(owner)/subjects/$(subject)/items/$(item)).data.photos[slot] == d.hash;
+            && getAfter(/databases/$(database)/documents/users/$(subject)/draftOwners/$(owner)/items/$(item)).data.photos[slot] == d.hash;
         }
         allow get, delete: if privateDraft();
         allow create, update: if privateDraft() && validImage(request.resource.data);

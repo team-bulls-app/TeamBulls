@@ -8,7 +8,7 @@
     ['reports','Relatórios'],['drafts','Backup de rascunhos'],['sets','Séries'],
     ['workouts','Conclusões de treino'],['foods','Escolhas de alimentos'],['meals','Refeições livres']
   ];
-  const devices=uid=>db.collection('studentSyncHealth').doc(uid).collection('devices');
+  const devices=uid=>db.collection('users').doc(uid).collection('syncHealth');
   const count=value=>Number.isSafeInteger(value)&&value>=0?Math.min(99999,value):-1;
   const millis=value=>value?.toMillis?.()||0;
   function session(role){

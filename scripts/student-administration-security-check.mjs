@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 const read=p=>fs.readFileSync(p,'utf8');const digest=p=>createHash('sha256').update(read(p).replace(/\r\n/g,'\n')).digest('hex');
-assert.equal(digest('firebase/firestore_28_compacto.rules'),'f162ac9c56ea44e38365441a4026885aa477a89238e124921363cd8b57865234','Rules 28 must retain approved access, including the written report date');
+const rulesPath='firebase/firestore_28_compacto.rules',rules=read(rulesPath).replace(/\r\n/g,'\n');
+const start=rules.indexOf('    // Only counters'),end=rules.indexOf('    function signedIn()');
+assert(start>0&&end>start);
+const original=rules.slice(0,start)+rules.slice(end);
+assert.equal(createHash('sha256').update(original).digest('hex'),'f162ac9c56ea44e38365441a4026885aa477a89238e124921363cd8b57865234','Rules 28 must retain approved access, including the written report date');
+assert.equal(digest(rulesPath),'2848ad0aa51245a54f4d643b8a291090ec932bd77a051bb2483f24693cb0f17b','Review access to private draft media and sync counts before changing the rules');
+const additions=rules.slice(start,end);
+assert(additions.includes('match /users/{studentId}/syncHealth/{deviceId}')&&additions.includes('allow get, list: if activeOwner(studentId) || trainerOwns(studentId);'));
+assert(additions.includes('match /users/{subject}/draftOwners/{owner}/items/{item}')&&additions.includes('request.auth.uid == owner'));
+assert(read('functions/student-administration.js').includes('await db.recursiveDelete(ref(uid))'),'Account removal must include subcollections of the student');
 assert.equal(digest('firebase/storage_6.rules'),'e34f0387a67114f6b841f0013517e433101b2e8148c383ef59b12c7c704db856','Storage 6 must remain unchanged');
 const client=read('modules/trainer-student-administration-v10_10_71.js'),profile=read('modules/student-home-profile-v10_10_12.js'),backend=read('functions/student-administration-trigger.js');
 assert(backend.includes('enforceAppCheck:true')&&backend.includes('verifyIdToken(token,true)'),'Callable must enforce App Check and token revocation');

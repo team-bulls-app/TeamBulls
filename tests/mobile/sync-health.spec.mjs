@@ -47,15 +47,12 @@ async function fixture(page,role='student'){
     ];
     window.db={
       collection:name=>{
-        if(name==='users'){
-          const query={where:()=>query,get:async()=>({docs:users.map((name,i)=>({id:'s'+i,data:()=>({
+        if(name!=='users')throw new Error(name);
+        const roster={where:()=>roster,get:async()=>({docs:users.map((name,i)=>({id:'s'+i,data:()=>({
             name,role:'student',status:i===6?'inactive':'active',trainerId:i===7?'foreign':'coach'
           })}))})};
-          return query;
-        }
-        if(name!=='studentSyncHealth')throw new Error(name);
-        return {doc:owner=>({collection:name=>{
-          if(name!=='devices')throw new Error(name);
+        return {...roster,doc:owner=>({collection:name=>{
+          if(name!=='syncHealth')throw new Error(name);
           const query={
             doc:id=>({set:async values=>window.writes.push({owner,id,values})}),
             where:()=>query,limit:()=>query,orderBy:()=>query,

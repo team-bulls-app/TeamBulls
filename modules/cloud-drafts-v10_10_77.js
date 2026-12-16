@@ -28,7 +28,8 @@
   function check(s){if(!online(s))throw Error('account-offline');}
   async function reference(s){
     const item=await hash(new TextEncoder().encode(key(s)));check(s);
-    return db.collection('workflowDrafts').doc(s.owner).collection('subjects').doc(s.subject).collection('items').doc(item);
+    // Account deletion recursively removes this student's private subcollections.
+    return db.collection('users').doc(s.subject).collection('draftOwners').doc(s.owner).collection('items').doc(item);
   }
   const changed=()=>window.dispatchEvent(new CustomEvent('team-bulls-draft-sync'));
   function show(s,text){
