@@ -2,8 +2,13 @@ import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
 
 const read=name=>fs.readFileSync(new URL('../../'+name,import.meta.url),'utf8');
+const app=read('app_v10_10_9_core.js');
+const times=app.slice(app.indexOf('let reportDayFormatter;'),app.indexOf('function reportDateFromTimestamp('));
 const modules=['workflow-storage-v10_10_71','student-report-outbox-v10_10_76','student-report-submit-reconciliation-v10_10_57'];
 const setup=String.raw`
+${times}
+window.confirmedDrafts=[];
+window.TeamBullsWorkflowDrafts={confirmedReport:(...args)=>window.confirmedDrafts.push(args)};
 let CURRENT_USER={uid:'student-a',role:'student',trainerId:'trainer-a'},MODE='cloud';
 const auth={currentUser:{uid:'student-a',getIdToken:async()=> 'fixture-token'}};
 const CFG={firebase:{projectId:'report-fixture'}};
@@ -66,7 +71,8 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWee
         for(const write of writes){
           const {name,fields}=write.update;
           const previous=remote.get(name);
-          remote.set(name,{name,fields:{...previous?.fields,...fields},updateTime:'2026-12-12T12:01:00Z'});
+          const at=name===question?'answeredAt':'createdAt';
+          remote.set(name,{name,fields:{...previous?.fields,...fields,[at]:{timestampValue:'2026-12-12T12:01:00Z'}},updateTime:'2026-12-12T12:01:00Z'});
         }
       }
       if(commits.length===1&&!legacyWeekly)return alreadyReceived?{status:200,interrupted:true}:{status:503,data:{}};
@@ -142,10 +148,14 @@ test('weekly report survives a reload with six photos and sends when the same st
   const encoded=commits[0].slice(0,6).map(write=>write.update.fields.dataUrl.stringValue.split(',')[1]);
   expect(encoded.map(photo=>Buffer.from(photo,'base64').toString())).toEqual(['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']);
   await expect.poll(()=>page.evaluate(()=>TeamBullsStudentReportSubmitReconciliation.state().uncertain)).toBe(1);
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+  await expect(page.locator('#weekly-checkin-send-status')).not.toContainText('fotos gravadas');
   await page.evaluate(()=>{advanceReportTime();setReportOnline(true);});
   await expect.poll(()=>commits.length).toBe(2);
   await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
   expect(commits[1].at(-1).update.name).toBe(commits[0].at(-1).update.name);
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('09:01:00 (Brasília) · 2 respostas · 6 fotos gravadas');
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['w','scheduled:2026-12-12','student-a',expect.any(Number)]]);
 });
 
 test('written report with a lost acknowledgement is confirmed without a second upload',async({page})=>{
@@ -158,6 +168,9 @@ test('written report with a lost acknowledgement is confirmed without a second u
   await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
   expect(commits[0]).toHaveLength(1);
   expect(commits[0][0].update.fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta escrita'}]);
+  await expect(page.locator('#questionnaire-send-status')).toContainText('09:01:00 (Brasília) · 1 resposta');
+  await expect(page.locator('#questionnaire-send-status')).not.toContainText('fotos gravadas');
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['q','written-report','student-a',expect.any(Number)]]);
 });
 
 test('transient local and incomplete network reads do not block the queued report',async({page})=>{

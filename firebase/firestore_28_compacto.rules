@@ -1,6 +1,57 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Only counters leave the device for the trainer's sync dashboard.
+    match /users/{studentId}/syncHealth/{deviceId} {
+      function validCount(n) { return n is int && n >= -1 && n <= 99999; }
+      function validSummary(d) {
+        return d.keys().hasOnly(['updatedAt','reportsPending','reportsFailed','setsPending','setsFailed','workoutsPending','workoutsFailed','foodsPending','foodsFailed','mealsPending','mealsFailed','draftsPending','draftsFailed'])
+          && d.updatedAt == request.time
+          && validCount(d.reportsPending)
+          && validCount(d.reportsFailed)
+          && validCount(d.setsPending)
+          && validCount(d.setsFailed)
+          && validCount(d.workoutsPending)
+          && validCount(d.workoutsFailed)
+          && validCount(d.foodsPending)
+          && validCount(d.foodsFailed)
+          && validCount(d.mealsPending)
+          && validCount(d.mealsFailed)
+          && validCount(d.draftsPending)
+          && validCount(d.draftsFailed);
+      }
+      allow get, list: if activeOwner(studentId) || trainerOwns(studentId);
+      allow create, update: if activeOwner(studentId) && deviceId.matches('^[a-f0-9]{32}$')
+        && validSummary(request.resource.data);
+      allow delete: if activeOwner(studentId);
+    }
+
+    // A draft is private even when the eventual recipient is the trainer.
+    match /users/{subject}/draftOwners/{owner}/items/{item} {
+      function privateDraft() {
+        return signedIn() && request.auth.uid == owner && item.matches('^[a-f0-9]{64}$')
+          && ((owner == subject && (activeOwner(owner) || isTrainer())) || trainerOwns(subject));
+      }
+      function validDraft(d) {
+        return d.keys().hasOnly(['updatedAt','revision','payload','photos'])
+          && d.updatedAt == request.time && d.revision is string && d.revision.matches('^[a-f0-9]{32}$')
+          && d.payload is string && d.payload.toUtf8().size() <= 800000
+          && d.photos is map && d.photos.keys().hasOnly(['0','1','2','3','4','5']);
+      }
+      allow get, delete: if privateDraft();
+      allow create, update: if privateDraft() && validDraft(request.resource.data);
+      match /media/{slot} {
+        function validImage(d) {
+          return slot.matches('^[0-5]$') && d.keys().hasOnly(['photo','hash'])
+            && d.photo is bytes && d.photo.size() > 0 && d.photo.size() <= 900000
+            && d.hash is string && d.hash.matches('^[a-f0-9]{64}$')
+            && getAfter(/databases/$(database)/documents/users/$(subject)/draftOwners/$(owner)/items/$(item)).data.photos[slot] == d.hash;
+        }
+        allow get, delete: if privateDraft();
+        allow create, update: if privateDraft() && validImage(request.resource.data);
+      }
+    }
+
     function signedIn() { return request.auth != null; }
     function userExists(uid) {
       return uid is string && exists(/databases/$(database)/documents/users/$(uid));
