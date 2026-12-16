@@ -10,12 +10,14 @@
   const timers=new Map(),flights=new Map(),views=new Map(),conflicts=new Map();
   const hex=bytes=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
   const hash=async bytes=>hex(await crypto.subtle.digest('SHA-256',bytes));
-  const stamp=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
+  function stamp(){
+    try{return hex(crypto.getRandomValues(new Uint8Array(16)));}catch{return '';}
+  }
   const ttl=90*86400000;
   const valid=s=>{
     try{
       return !!s&&s.owner===storage()?.owner()&&CURRENT_USER.uid===s.owner&&!!s.subject&&
-        (MODE==='cloud'||(typeof ACCESS_MODE!=='undefined'&&ACCESS_MODE==='offline-registered'))&&
+        (MODE==='cloud'||(MODE==='local'&&CURRENT_USER.offlineRegistered===true)||(typeof ACCESS_MODE!=='undefined'&&ACCESS_MODE==='offline-registered'))&&
         (CURRENT_USER.role==='trainer'||(CURRENT_USER.role==='student'&&s.subject===s.owner))&&
         !/[\/]/.test(s.owner+s.subject)&&/^modal-(workout|day|exercise|prescription|session|edit-session|meal|diet|diet-variant|weekly-checkin|answer-quest|trainer-payment|feedback)\|./.test(s.id);
     }catch{return false;}
@@ -64,7 +66,7 @@
       const snapshot=await tx.get(ref);check(s);
       const old=snapshot.exists?snapshot.data():null;
       if(record&&old?.revision===record.backupRevision)return null;
-      if(old&&old.revision!==base){
+      if(old&&old.revision!==base&&(!record||Date.now()-old.updatedAt.toMillis()<=ttl)){
         // An unobserved revision belongs to another device. Never overwrite or
         // discard it in a background task, even if the client clock is ahead.
         return old;
@@ -153,6 +155,10 @@
         if(!bytes||await hash(bytes)!==digest)throw Error('photo');
         files.push({id:prefix+slot,blob:new Blob([bytes],{type:'image/jpeg'}),name:'foto-'+slot+'.jpg'});
       }
+      if(files.length){
+        const latest=await ref.get({source:'server'});check(s);
+        if(latest.data()?.revision!==revision)throw Error('changed');
+      }
       if(!view.current()||!online(s)||view.generation()!==generation){show(s,'Há alterações novas. Confira antes de recuperar.');return;}
       const record={fields,shape,files,route:{...s.route,payment},mediaRequired,backupRevision:revision};
       if(!await view.apply(record))return;
@@ -186,6 +192,8 @@
       if(!online(s)||!view.current()||info?.removing)return;
       const remote=snapshot.data();
       if(!remote){
+        view.actions.hidden=true;
+        if(info?.ack&&info.ack===record?.backupRevision)show(s,'Cópia local · sem backup atual na nuvem');
         if(record?.backupRevision&&info?.ack!==record.backupRevision)queue(s);
         return;
       }
@@ -205,6 +213,7 @@
     if(!valid(s)||bar.querySelector('[data-backup]'))return;
     for(const [id,view] of views)if(!view.current())views.delete(id);
     const wrap=document.createElement('span');wrap.dataset.backup='1';
+    wrap.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere;';
     wrap.innerHTML='<span role="status"></span><span hidden><button type="button" data-cloud-recover>RECUPERAR DA NUVEM</button> <button type="button" data-cloud-keep>MANTER DESTE APARELHO</button></span>';
     bar.append(wrap);
     const view={...controls,scope:s,message:wrap.firstElementChild,actions:wrap.lastElementChild,recover:wrap.querySelector('[data-cloud-recover]'),keep:wrap.querySelector('[data-cloud-keep]')};

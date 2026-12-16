@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__)return;
   window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__=true;
 
-  const VERSION='10.10.10-reportphotos3';
+  const VERSION='10.10.10-reportphotos4';
   let photoViewRequest=0;
 
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));

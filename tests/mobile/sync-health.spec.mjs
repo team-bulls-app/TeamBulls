@@ -118,8 +118,8 @@ test('o treinador distingue falhas, leituras antigas e parciais de filas vazias'
   await expect(cards.first()).toContainText('Pendentes 3 · Falhas 1');
   await expect(cards.filter({hasText:'Bia'})).toContainText('Em dia');
   await expect(cards.filter({hasText:'Antigo'})).toContainText('Desatualizado');
-  await expect(cards.filter({hasText:'Parcial'})).toContainText('Dados parciais');
-  await expect(cards.filter({hasText:'Sem registro'})).toContainText('Sem dados');
+  await expect(cards.filter({has:page.getByText('Parcial',{exact:true})})).toContainText('Dados parciais');
+  await expect(cards.filter({has:page.getByText('Sem registro',{exact:true})})).toContainText('Sem dados');
   await expect(cards.filter({hasText:'Erro de leitura'})).toHaveCount(1);
   await cards.first().locator('summary').click();
   await expect(page.locator('.sh-device')).toHaveCount(3);

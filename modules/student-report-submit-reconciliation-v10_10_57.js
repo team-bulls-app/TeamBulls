@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate18';
+  const VERSION='10.10.57-submitstate19';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -445,7 +445,7 @@
     attempt.deliveryRegistered=true;
     const activeForm=!attempt.background&&(kind==='q'?questionnaireOpen(id):attempt.viewCurrent?.());
     if(activeForm){
-      await window.TeamBullsWorkflowDrafts?.confirmed?.(kind==='q'?'modal-answer-quest':'modal-weekly-checkin');
+      if(outcome==='confirmed')await window.TeamBullsWorkflowDrafts?.confirmed?.(kind==='q'?'modal-answer-quest':'modal-weekly-checkin');
       if(!scope.current())return false;
       reportStatus(kind,'');
     }else if(outcome==='confirmed'&&attempt.draftId&&Number.isFinite(attempt.startedAt)&&

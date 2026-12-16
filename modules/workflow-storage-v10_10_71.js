@@ -1,7 +1,7 @@
 /* Private, owner-scoped recovery data. Never syncs form contents to a server. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowStorage)return;
-  const version='10.10.71-workflowstorage1',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
+  const version='10.10.71-workflowstorage2',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
   let opening=null;const flights=new Map();
   const owner=()=>{try{return String(CURRENT_USER?.uid||((typeof MODE!=='undefined'&&MODE==='local')?(typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID||'local-guest'):'')||'');}catch{return'';}};
   const allowed=scope=>!!scope?.owner&&scope.owner===owner()&&['draft','draft-sync','baseline','delivery','receipt'].includes(scope.kind)&&String(scope.id||'').length>0&&String(scope.id).length<=500;

@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts5',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts6',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -71,9 +71,17 @@
     clearTimeout(state.timer);const revision=++state.revision,snapshot=fields(state.modal),photos=photoFiles(state.id),files=[];let incomplete=false;
     try{for(const item of photos){try{files.push({id:item.id,blob:await optimize(item.file),name:item.file.name||'foto.jpg'});}catch{incomplete=true;}}}catch{incomplete=true;}
     if(revision!==state.revision||!same(state.scope,scope(state.id)))return false;
-    const result=await store().put(state.scope,{fields:snapshot,files,route:{...state.scope.route,...(state.id==='modal-trainer-payment'?{payment:window.TeamBullsTrainerHub?.paymentDraftContext?.()}:{} )},shape:{sets:state.modal.querySelectorAll('.performed-set-row').length,prescription:state.modal.querySelectorAll('.plan-set-row').length},mediaRequired:incomplete});
+    const backupRevision=window.TeamBullsCloudDrafts?.revision(state.scope)||'';
+    const result=await store().put(state.scope,{backupRevision,fields:snapshot,files,route:{...state.scope.route,...(state.id==='modal-trainer-payment'?{payment:window.TeamBullsTrainerHub?.paymentDraftContext?.()}:{} )},shape:{sets:state.modal.querySelectorAll('.performed-set-row').length,prescription:state.modal.querySelectorAll('.plan-set-row').length},mediaRequired:incomplete});
     if(revision!==state.revision||!same(state.scope,scope(state.id)))return false;
-    if(result.ok)clearQuick(state);state.dirty=!result.ok;status(state,result.ok?(incomplete||!result.media?'Texto guardado no aparelho. Se reabrir, selecione novamente as fotos que não foram recuperadas.':'Rascunho guardado neste aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})):'Não foi possível guardar o rascunho neste aparelho.',!result.ok);return result.ok;
+    if(result.ok){
+      clearQuick(state);state.hasDraft=true;
+      state.bar.querySelector('[data-draft-recover]').hidden=true;
+      state.bar.querySelector('[data-draft-discard]').hidden=true;
+      connect(state);
+      if(backupRevision)window.TeamBullsCloudDrafts?.queue(state.scope);
+    }
+    state.dirty=!result.ok;status(state,result.ok?(incomplete||!result.media?'Texto guardado no aparelho. Se reabrir, selecione novamente as fotos que não foram recuperadas.':'Rascunho guardado neste aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})):'Não foi possível guardar o rascunho neste aparelho.',!result.ok);return result.ok;
   }
   function quickKey(scope){return 'team_bulls_set_draft_'+JSON.stringify([scope.owner,scope.subject,scope.id]);}
   function clearQuick(state){if(state.id==='modal-session')try{localStorage.removeItem(quickKey(state.scope));}catch{}}
@@ -112,29 +120,66 @@
       state.bar.querySelector('[data-draft-recover]').hidden=true;status(state,skipped||record.mediaRequired?'Rascunho recuperado. Confira os campos atualizados e as seis fotos antes de enviar.':'Rascunho recuperado. Confira antes de salvar ou enviar.');return true;
     }finally{state.restoring=false;}
   }
+  function connect(state){
+    const {scope:context,id,bar,modal}=state;
+    const current=()=>!state.closed&&states.get(id)===state&&bar.isConnected&&modal.classList.contains('open')&&same(context,scope(id));
+    if(!current())return;
+    window.TeamBullsCloudDrafts?.attach(context,bar,{
+      current,edited:()=>state.dirty||!!state.hasDraft||state.revision>0,
+      generation:()=>state.revision,
+      save:()=>state.dirty?save(state):Promise.resolve(!!state.hasDraft),
+      apply:async record=>{
+        if(!current())return false;
+        clearTimeout(state.timer);
+        if(!await restore(state,record))return false;
+        clearQuick(state);state.dirty=false;state.hasDraft=true;
+        bar.querySelector('[data-draft-discard]').hidden=true;
+        return true;
+      }
+    });
+  }
+  function connectCloud(){for(const state of states.values())connect(state);}
   async function attach(id){
     const modal=document.getElementById(id),context=scope(id);if(!modal?.classList.contains('open')||!context)return;
-    const previous=states.get(id);if(previous&&same(previous.scope,context)&&previous.bar?.isConnected)return;
+    const previous=states.get(id);if(previous&&!previous.closed&&same(previous.scope,context)&&previous.bar?.isConnected){connect(previous);return;}
     if(previous){clearTimeout(previous.timer);previous.bar?.remove();}
     const state={id,modal,scope:context,revision:0,dirty:false,restoring:false};states.set(id,state);
     const bar=document.createElement('section');bar.dataset.workflowDraftBar='1';bar.className='tb-workflow-draft';bar.innerHTML='<span data-draft-status role="status">Rascunho automático neste aparelho</span><button type="button" data-draft-recover hidden>RECUPERAR</button><button type="button" data-draft-discard hidden>DESCARTAR</button>';state.bar=bar;
     (modal.querySelector('.modal-title')||modal.querySelector('.modal-sheet')?.firstElementChild)?.insertAdjacentElement('afterend',bar);
     const record=latestDraft(state,await store()?.get(context));if(!same(context,scope(id))||states.get(id)!==state)return;
-    if(!record)return;
-    if(model()?.stable(record.fields)===model()?.stable(fields(modal))&&!record.files?.length){clearQuick(state);await store().remove(context);return;}
+    state.hasDraft=!!record;connect(state);
+    if(!record||state.revision)return;
+    if(model()?.stable(record.fields)===model()?.stable(fields(modal))&&!record.files?.length){
+      if(!record.backupRevision){clearQuick(state);await store().remove(context);}
+      return;
+    }
     status(state,'Há um rascunho de '+new Date(record.updatedAt).toLocaleString('pt-BR')+'. Confira antes de recuperar.');
     const recover=bar.querySelector('[data-draft-recover]'),discard=bar.querySelector('[data-draft-discard]');recover.hidden=discard.hidden=false;
-    recover.onclick=()=>void restore(state,record);discard.onclick=async()=>{if(!same(context,scope(id))||!confirm('Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;clearQuick(state);await store().remove(context);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
+    recover.onclick=()=>void restore(state,record);discard.onclick=async()=>{if(!same(context,scope(id))||!confirm(record.backupRevision?'Descartar o rascunho deste aparelho e a cópia correspondente na nuvem? Os envios confirmados serão mantidos.':'Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;await confirmed(id);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
   }
-  async function confirmed(id){const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;clearTimeout(state.timer);state.revision++;state.dirty=false;clearQuick(state);await store().remove(state.scope);}
+  async function confirmed(id){
+    const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;
+    clearTimeout(state.timer);state.revision++;state.dirty=false;state.hasDraft=false;clearQuick(state);
+    await store().remove(state.scope);void window.TeamBullsCloudDrafts?.clear(state.scope);
+    state.bar.querySelector('[data-backup]')?.remove();
+  }
+  async function confirmedReport(kind,entity,uid,startedAt){
+    if(!uid||uid!==store()?.owner()||!entity||!Number.isFinite(startedAt))return;
+    const id=kind==='q'?'modal-answer-quest':'modal-weekly-checkin';
+    const context={owner:uid,subject:uid,kind:'draft',id:id+'|'+entity};
+    const record=await store().get(context),state=states.get(id);
+    if(!record||record.updatedAt>startedAt||uid!==store()?.owner()||
+      (state&&same(state.scope,context)&&(state.dirty||state.modal.classList.contains('open'))))return;
+    await store().remove(context);void window.TeamBullsCloudDrafts?.clear(context);
+  }
   function install(){
     if(typeof openModal==='function'&&!openModal.__tbWorkflowDrafts){const base=openModal;openModal=function(id){const result=base.apply(this,arguments);if(ids.has(id))setTimeout(()=>void attach(id),0);return result;};openModal.__tbWorkflowDrafts=true;}
-    if(typeof closeModal==='function'&&!closeModal.__tbWorkflowDrafts){const base=closeModal;closeModal=function(id){const state=states.get(id);if(state?.dirty)void save(state);return base.apply(this,arguments);};closeModal.__tbWorkflowDrafts=true;}
+    if(typeof closeModal==='function'&&!closeModal.__tbWorkflowDrafts){const base=closeModal;closeModal=function(id){const state=states.get(id);if(state?.dirty)void save(state);const result=base.apply(this,arguments);if(state&&!state.modal.classList.contains('open'))state.closed=true;return result;};closeModal.__tbWorkflowDrafts=true;}
     for(const id of ids)if(document.getElementById(id)?.classList.contains('open'))void attach(id);
   }
   document.addEventListener('input',event=>{const modal=event.target?.closest?.('.modal-backdrop.open'),state=modal&&states.get(modal.id);if(state&&!event.target.closest('[data-workflow-draft-bar]'))schedule(state);},true);
   document.addEventListener('change',event=>{const modal=event.target?.closest?.('.modal-backdrop.open'),state=modal&&states.get(modal.id);if(state&&!event.target.closest('[data-workflow-draft-bar]'))schedule(state);},true);
   const flush=()=>{for(const state of states.values())if(state.dirty)void save(state);};window.addEventListener('pagehide',flush);document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
   ['team-bulls-runtime-ready','team-bulls-student-runtime-ready','team-bulls-intelligence-ready'].forEach(name=>window.addEventListener(name,install));
-  window.TeamBullsWorkflowDrafts=Object.freeze({version,attach,confirmed,flush,restore:(id,record)=>states.has(id)?restore(states.get(id),record):false});install();
+  window.TeamBullsWorkflowDrafts=Object.freeze({version,attach,confirmed,confirmedReport,connectCloud,flush,restore:(id,record)=>states.has(id)?restore(states.get(id),record):false});install();
 })();
