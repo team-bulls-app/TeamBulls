@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_OVERDUE_REPORT_STATUS_101033__)return;
   window.__TEAM_BULLS_TRAINER_OVERDUE_REPORT_STATUS_101033__=true;
 
-  const VERSION='10.10.33-overduestatus3';
+  const VERSION='10.10.33-overduestatus4';
   const checkinsByStudent=new Map();
   let dueBoundaryTimer=null;
 
@@ -13,7 +13,7 @@
   const currentSchedule=()=>{try{return typeof TRAINER_CHECKIN_SCHEDULE!=='undefined'?TRAINER_CHECKIN_SCHEDULE:null;}catch(error){return null;}};
   const currentProtocolSchedule=()=>{try{return typeof V109_PROTOCOL_REVIEW_SCHEDULE!=='undefined'?V109_PROTOCOL_REVIEW_SCHEDULE:null;}catch(error){return null;}};
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
-  const todayIso=()=>{if(typeof today==='function')return today();const d=new Date(),p=n=>String(n).padStart(2,'0');return`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;};
+  const todayIso=()=>typeof reportToday==='function'?reportToday():today();
   const formatDate=value=>{try{return typeof fmt==='function'?fmt(value):String(value||'');}catch(error){return String(value||'');}};
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 
@@ -43,8 +43,29 @@
   }
 
   function syncWeeklyScheduleCard(state){
-    if(!state?.enabled||!state.pending)return;
+    if(!state?.enabled||!state.request)return;
     const badge=document.getElementById('trainer-checkin-state'),help=document.getElementById('trainer-checkin-help');
+    const {monthlyDueDate,resumeDate,monthlyAnchor,dueDate}=state.request;
+    if(monthlyDueDate){
+      if(badge){badge.textContent='AGUARDANDO MENSAL';badge.className='quest-status pending';}
+      if(help)help.textContent='Mensal de '+formatDate(monthlyDueDate)+' pendente. O próximo prazo semanal será contado a partir da entrega.';
+      return;
+    }
+    if((resumeDate||monthlyAnchor)&&state.request.kind==='scheduled'){
+      const input=document.getElementById('trainer-checkin-date');
+      if(input&&document.activeElement!==input&&input.dataset.manualDate!==currentStudentUid()){
+        input.value=dueDate;
+        if(!input.dataset.dateGuard){
+          input.dataset.dateGuard='1';
+          input.addEventListener('input',()=>{input.dataset.manualDate=currentStudentUid();});
+        }
+      }
+      if(!state.pending){
+        if(badge){badge.textContent='PROGRAMADO';badge.className='quest-status answered';}
+        if(help)help.textContent='Próximo relatório semanal em '+formatDate(dueDate)+'.';
+      }
+    }
+    if(!state.pending)return;
     if(badge){badge.textContent=state.overdue?'ATRASADO':'PENDENTE';badge.className='quest-status pending';}
     if(help)help.textContent=weeklyDescription(state);
   }
@@ -52,31 +73,34 @@
   function syncProtocolCard(schedule=currentProtocolSchedule()){
     if(!trainer()||!currentStudentUid())return;
     const monthly=protocolState(schedule),weekly=weeklyRequestState();
+    const report=monthly?window.TeamBullsMonthlyReports?.cycle?.(schedule):null;
     syncWeeklyScheduleCard(weekly);
     if(!monthly){scheduleNextBoundary(weekly,monthly);return;}
     const badge=document.getElementById('trainer-protocol-review-state'),help=document.getElementById('trainer-protocol-review-help'),next=document.getElementById('trainer-protocol-review-next'),complete=document.getElementById('trainer-protocol-review-complete');
     if(!badge||!help||!next){scheduleNextBoundary(weekly,monthly);return;}
-    const anyPending=monthly.pending||weekly.pending;
+    const anyPending=monthly.pending||weekly.pending||report?.pending;
     const showMonthly=monthly.pending&&(!weekly.pending||monthly.nextDueDate>=weekly.request?.dueDate);
-    if(showMonthly)badge.textContent='REVISÃO PENDENTE';
+    if(report?.pending)badge.textContent='MENSAL PENDENTE';
+    else if(showMonthly)badge.textContent='REVISÃO PENDENTE';
     else if(weekly.pending)badge.textContent=weekly.overdue?'RELATÓRIO ATRASADO':'RELATÓRIO PENDENTE';
     else badge.textContent='EM DIA';
     badge.className='quest-status '+(anyPending?'pending':'answered');
     const cycleHelp=`${monthly.weekNumber?`Semana ${monthly.weekNumber} desde o início`:'O protocolo ainda não começou'} · revisão mensal a cada ${monthly.intervalWeeks} semanas.`;
     const weeklyOverdue=weekly.pending?weekly.request?.overdueCount??Number(weekly.overdue):0;
     const monthlyCycles=monthly.pending?Math.max(1,Number(monthly.pendingCycle)-Number(monthly.lastCompletedCycle||0)||1):0;
-    const overdue=weeklyOverdue+(monthly.overdueCycles??Math.max(0,monthlyCycles-Number(monthly.nextDueDate===todayIso())));
+    const overdue=weeklyOverdue+(report?.overdueCount??monthly.overdueCycles??Math.max(0,monthlyCycles-Number(monthly.nextDueDate===todayIso())));
     const totalLabel=overdue===1?'1 atualização em atraso.':overdue+' atualizações em atraso.';
     help.textContent=anyPending?cycleHelp+' '+totalLabel:cycleHelp;
     const monthlyHtml=monthly.pending?`Revisão mensal nº ${monthly.pendingCycle} pendente desde <b>${safe(formatDate(monthly.nextDueDate))}</b>.`:`Próxima revisão mensal: <b>${safe(formatDate(monthly.nextDueDate))}</b>.`;
     next.innerHTML=showMonthly?monthlyHtml:weekly.pending?weeklyInlineHtml(weekly)+(monthly.pending?'':' '+monthlyHtml):monthlyHtml;
+    if(report)next.innerHTML=(report.pending?'Relatório mensal pendente de ':'Próximo relatório mensal em ')+'<b>'+safe(formatDate(report.dueDate))+'</b>. '+next.innerHTML;
     // Relatório semanal atrasado muda apenas o status visual. Nunca libera a ação mensal.
     if(complete)complete.disabled=!monthly.pending;
     scheduleNextBoundary(weekly,monthly);
   }
 
   function localMidnightMs(value){
-    if(!iso(value))return 0;const[y,m,d]=String(value).split('-').map(Number);return new Date(y,m-1,d,0,0,0,120).getTime();
+    return iso(value)?Date.parse(value+'T00:00:00-03:00'):0;
   }
   function scheduleNextBoundary(weekly=weeklyRequestState(),monthly=protocolState()){
     clearTimeout(dueBoundaryTimer);dueBoundaryTimer=null;
@@ -107,7 +131,10 @@
   function patchTrainerScheduleLoad(){
     if(typeof loadTrainerCheckinSchedule!=='function'||loadTrainerCheckinSchedule.__tbTrainerOverdueStatus)return;
     const base=loadTrainerCheckinSchedule;
-    const wrapped=async function(studentUid){const result=await base.apply(this,arguments);if(String(studentUid||'')===currentStudentUid())syncProtocolCard();return result;};
+    const wrapped=async function(studentUid){
+      const input=document.getElementById('trainer-checkin-date');if(input)delete input.dataset.manualDate;
+      const result=await base.apply(this,arguments);if(String(studentUid||'')===currentStudentUid())syncProtocolCard();return result;
+    };
     wrapped.__tbTrainerOverdueStatus=true;wrapped.__tbBase=base;loadTrainerCheckinSchedule=wrapped;
   }
   function patchProtocolRender(){

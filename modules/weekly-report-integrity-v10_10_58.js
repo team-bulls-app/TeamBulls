@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity15';
+  const VERSION='10.10.58-weeklyintegrity16';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -138,7 +138,7 @@
       // Otherwise count from the actual submission, never from an early duplicate's dueDate.
       if(!(due>last.submittedDate&&!completed.has('scheduled:'+due)))due=addDaysIso(last.submittedDate,interval);
     }
-    const aligned=prioritize({kind:'scheduled',requestId:'',dueDate:due,requestKey:'scheduled:'+due,pending:due<=date},schedule,date,sources);
+    const aligned=prioritize({kind:'scheduled',requestId:'',dueDate:due,requestKey:'scheduled:'+due,pending:due<=date},schedule,date,{...sources,scheduledHistory:scheduled});
     if(aligned.suppressedByMonthly)return aligned;
     const period=dueWindow(aligned.dueDate,interval,date);
     due=period?.dueDate||aligned.dueDate;
@@ -146,7 +146,8 @@
     const occupied=history.filter(row=>row.requestKey===requestKey);
     const recovery=occupied.length>0&&occupied.every(row=>isoDate(row.submittedDate)&&row.submittedDate<due);
     if(occupied.length&&!recovery)return null;
-    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=date,overdueCount:period?.overdueCount||0,...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
+    return{kind:'scheduled',requestId:'',dueDate:due,requestKey,pending:due<=date,overdueCount:period?.overdueCount||0,
+      ...(aligned.monthlyAnchor?{monthlyAnchor:aligned.monthlyAnchor}:{}),...(recovery?{documentKey:requestKey+':recovery:v1',recovery:true}:{})};
   }
   function installRequestGuard(){
     if(typeof computeCheckinRequest!=='function')return;
@@ -292,7 +293,7 @@
     const validKey=kind==='scheduled'?key==='scheduled:'+due&&
       (documentKey===key||opened.recovery===true&&documentKey===key+':recovery:v1')
       :kind==='manual'&&typeof key==='string'&&key.startsWith('manual:')&&key.length>7&&documentKey===key;
-    if(opened?.studentId!==uid||opened.pending!==true||!due||due>today()||!validKey)
+    if(opened?.studentId!==uid||opened.pending!==true||!due||due>scheduleToday()||!validKey)
       throw weeklyError('request-invalid','O relatório salvo não tem uma solicitação semanal válida.');
 
     const read=window.TeamBullsStudentReportSubmitReconciliation?.readWeeklyPeriod;
@@ -309,7 +310,9 @@
     // uma semana nova ou de um aviso mensal não muda a solicitação já preenchida.
     const manualMatches=typeof schedule.extraRequestId==='string'&&!!schedule.extraRequestId&&
       key==='manual:'+schedule.extraRequestId&&due===civilDate(schedule.extraRequestedAt);
-    const scheduledMatches=!opened.scheduleVersion||due>=next&&opened.scheduleVersion===queuedScheduleVersion(schedule);
+    const anchor=civilDate(opened.monthlyAnchor);
+    const restarted=anchor&&due>=addDaysIso(anchor,Math.max(1,Math.min(31,Math.trunc(Number(schedule.intervalDays)||7))));
+    const scheduledMatches=!opened.scheduleVersion||(due>=next||restarted)&&opened.scheduleVersion===queuedScheduleVersion(schedule);
     if(!(kind==='manual'?manualMatches:scheduledMatches))
       throw weeklyError('schedule-changed','A solicitação deste relatório salvo mudou. O original foi mantido neste aparelho.');
 

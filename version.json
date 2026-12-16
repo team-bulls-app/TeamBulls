@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121401,
-  "revision": "screen-refresh-report-dates-1",
-  "publishedAt": "2026-12-14T19:02:44Z",
+  "build": 2026121601,
+  "revision": "report-cycle-diet-workspace-1",
+  "publishedAt": "2026-12-16T15:13:48Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Atualiza a tela sem sair da sessão, organiza as datas dos relatórios, remove a repetição do peso e reduz o uso de memória nas fotos."
+  "message": "Prioriza o relatório mensal, automatiza a data de envio, mantém o gasto energético na dieta e permite mover, minimizar e redimensionar janelas do treinador."
 }

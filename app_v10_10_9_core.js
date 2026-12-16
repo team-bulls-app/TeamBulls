@@ -4500,15 +4500,39 @@ function reportTimelineDate(report,kind){
 }
 function reportDateCaption(report,kind){
   const date=reportTimelineDate(report,kind);
-  if(kind==='weekly'||report?.answered===true)return date?`Entregue em ${fmt(date)}`:'Data de entrega indisponível';
+  if(kind==='weekly'||report?.answered===true){
+    // O check-in automático registra o período do pedido, não o instante de criação da agenda.
+    const weekly=kind==='weekly',due=parseCivilDate(report?.dueDate)?report.dueDate:'';
+    const requested=weekly?due:reportDateFromTimestamp(report.createdAt);
+    const label=weekly&&report?.requestKind!=='manual'?'Programado para':'Solicitado em';
+    const delivery=date?`Entregue em ${fmt(date)}`:'Data de entrega indisponível';
+    return requested?`${label} ${fmt(requested)} · ${delivery}`:delivery;
+  }
   if(!date)return 'Data da solicitação indisponível';
   return `${parseCivilDate(report?.dueDate)?'Prazo':'Solicitado em'} ${fmt(date)}`;
 }
+function isReportDateQuestion(question){
+  const plain=normalizedName(question).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[:?.]+$/,'').trim();
+  return /^(data (?:do |de )?envio(?: do relatorio)?|data do relatorio|data da atualizacao|data informada no relatorio)$/.test(plain);
+}
 function reportWrittenDateIndex(report){
-  return (Array.isArray(report?.questions)?report.questions:[]).findIndex(question=>{
-    const plain=normalizedName(question).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[:?.]+$/,'');
-    return /^(data do envio do relatorio|data do relatorio|data da atualizacao|data informada no relatorio)$/.test(plain);
-  });
+  return (Array.isArray(report?.questions)?report.questions:[]).findIndex(isReportDateQuestion);
+}
+function automaticReportDateField(attributes){
+  return `<textarea ${attributes} data-report-day readonly aria-readonly="true" aria-label="Data de envio automática" rows="1" style="resize:none;min-height:44px">${fmt(reportToday())}</textarea><small class="form-hint">Data automática no horário de Brasília. A entrega é registrada quando o envio for confirmado.</small>`;
+}
+function studentReportAnswer(area){
+  if(area.hasAttribute?.('data-report-day'))area.value=fmt(reportToday());
+  return area.value.normalize('NFKC').trim();
+}
+function questionnaireFieldsHtml(report){
+  return (report.questions||[]).map((question,index)=>{
+    const section=report.sectionAt?.[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:'';
+    const attributes=`class="form-input" data-qi="${index}"`;
+    const automatic=isReportDateQuestion(question);
+    const field=automatic?automaticReportDateField(attributes):`<textarea ${attributes} aria-label="${esc(question)}" required aria-required="true" rows="2" maxlength="5000" style="resize:vertical;min-height:50px"></textarea>`;
+    return `${section}<div class="quest-answer-item"><label>${index+1}. ${esc(question)}${automatic?'':' <span aria-hidden="true">*</span>'}</label>${field}</div>`;
+  }).join('');
 }
 function reportWrittenDateValue(report){
   if(parseCivilDate(report?.writtenReportDate))return report.writtenReportDate;
@@ -4529,22 +4553,24 @@ function reportAnswerRows(report){
     return `${header}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(label)}</div><div class="a"${isWritten?' data-written-report-answer':''}>${esc(value)}</div></div>`;
   }).join('');
 }
-function reportDateEditIsCurrent(trainerUid,studentUid,revision){
+function reportDateEditIsCurrent(trainerUid,studentUid,revision,report){
   return !!trainerUid&&!!studentUid&&MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===trainerUid&&
-    auth?.currentUser?.uid===trainerUid&&VIEW_STUDENT?.uid===studentUid&&AUTH_STATE_REVISION===revision;
+    auth?.currentUser?.uid===trainerUid&&AUTH_STATE_REVISION===revision&&
+    (!report?.trainerId||report.trainerId===trainerUid)&&
+    (VIEW_STUDENT?.uid===studentUid||window.TeamBullsTrainerSentReports?.canEditDate?.(report)===true);
 }
 async function saveWrittenReportDate(report,kind,date,previous,stillViewing){
   if(!['weekly','questionnaire'].includes(kind)||!report?.id||reportWrittenDateIndex(report)<0||!parseCivilDate(date))
     throw new Error('Informe uma data válida.');
   const trainerUid=CURRENT_USER?.uid,studentUid=report.studentId,revision=AUTH_STATE_REVISION;
-  const current=()=>reportDateEditIsCurrent(trainerUid,studentUid,revision)&&stillViewing();
+  const current=()=>reportDateEditIsCurrent(trainerUid,studentUid,revision,report)&&stillViewing();
   if(!current())throw new Error('Abra novamente o relatório deste aluno.');
   const ref=db.collection(kind==='weekly'?'weeklyCheckins':'questionnaires').doc(String(report.id));
   await cloudWrite(db.runTransaction(async transaction=>{
     if(!current())throw new Error('O relatório aberto mudou.');
     const snapshot=await transaction.get(ref),fresh=snapshot.data();
     if(!current()||!snapshot.exists||fresh?.studentId!==studentUid||
-       (kind==='questionnaire'&&(fresh.answered!==true||fresh.cancelledAt))||reportWrittenDateIndex(fresh)<0)
+       (kind==='questionnaire'&&(fresh.answered!==true||fresh.cancelledAt||(fresh.trainerId&&fresh.trainerId!==trainerUid)))||reportWrittenDateIndex(fresh)<0)
       throw new Error('O relatório não está mais disponível para edição.');
     if((fresh.writtenReportDate??null)!==previous&&fresh.writtenReportDate!==date)
       throw new Error('A data foi alterada em outro aparelho. Reabra o relatório para conferir.');
@@ -4557,14 +4583,14 @@ function attachReportDetailDates(host,report,kind,fromTrainer){
   line.className='photo-weight-meta';
   line.textContent=reportDateCaption(report,kind);
   panel.append(line);
-  if(parseCivilDate(report.dueDate)){
+  if(kind!=='weekly'&&parseCivilDate(report.dueDate)){
     const due=document.createElement('p');
-    due.textContent=(report.requestKind==='manual'?'Solicitado em ':'Prazo ')+fmt(report.dueDate);
+    due.textContent='Prazo '+fmt(report.dueDate);
     panel.append(due);
   }
   host.prepend(panel);
   if(!fromTrainer||reportWrittenDateIndex(report)<0||
-     !reportDateEditIsCurrent(CURRENT_USER?.uid,report.studentId,AUTH_STATE_REVISION))return;
+     !reportDateEditIsCurrent(CURRENT_USER?.uid,report.studentId,AUTH_STATE_REVISION,report))return;
   const editor=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
   summary.className='btn-ghost';summary.textContent='Editar data informada';
   const label=document.createElement('label'),input=document.createElement('input'),button=document.createElement('button'),status=document.createElement('p');
@@ -4667,10 +4693,7 @@ async function openAnswerQuestionnaire(qid){
     const q={...doc.data(),id:doc.id};
     if(q.answered){showToast('Este relatório já foi enviado.',true);return;}
     CUR_ANSWER_QUEST_ID=qid;CURRENT_ANSWER_REPORT=q;
-    document.getElementById('quest-answer-form').innerHTML=q.questions.map((qt,i)=>{
-      const heading=q.sectionAt&&q.sectionAt[i]?`<div class="quest-section-title">${esc(q.sectionAt[i])}</div>`:'';
-      return`${heading}<div class="quest-answer-item"><label>${i+1}. ${esc(qt)} <span aria-hidden="true">*</span></label><textarea class="form-input" data-qi="${i}" required aria-required="true" rows="2" maxlength="5000" style="resize:vertical;min-height:50px"></textarea></div>`;
-    }).join('');
+    document.getElementById('quest-answer-form').innerHTML=questionnaireFieldsHtml(q);
     resetQuestionnaireReportPhotos();
     document.getElementById('questionnaire-send-status')?.setAttribute?.('hidden','');openModal('modal-answer-quest');
   }catch(e){ alert('Erro ao carregar o relatório.'); }
@@ -4679,7 +4702,7 @@ async function submitQuestionnaireAnswers(){
   const reportId=CUR_ANSWER_QUEST_ID,report=CURRENT_ANSWER_REPORT,studentUid=CURRENT_USER?.uid;
   if(!reportId||!report||!studentUid||CURRENT_USER?.role!=='student')return;
   const areas=[...document.querySelectorAll('#quest-answer-form textarea')];
-  const answers=areas.map(area=>area.value.normalize('NFKC').trim());
+  const answers=areas.map(studentReportAnswer);
   const missingIndex=answers.findIndex(answer=>!answer);
   if(missingIndex>=0){alert('Responda todas as perguntas antes de enviar o relatório.');areas[missingIndex]?.focus();areas[missingIndex]?.scrollIntoView({behavior:'smooth',block:'center'});return;}
   if(answers.length!==report.questions.length){alert('O relatório foi alterado. Feche e abra novamente antes de responder.');return;}
@@ -4720,7 +4743,11 @@ async function openMyQuestionnaires(){
   try{
     const snap=await cloudGet(db.collection('questionnaires').where('studentId','==',studentUid),'relatórios');
     questionnaires=snap.docs.map(d=>({...d.data(),id:d.id}));
-    if(questionnaires.some(report=>report.reportType==='monthly')){await ensureReportCycleRuntime();await window.TeamBullsMonthlyReports.loadSchedule(studentUid);}
+    if(questionnaires.some(report=>report.reportType==='monthly')){
+      await ensureReportCycleRuntime();
+      await window.TeamBullsMonthlyReports.loadSchedule(studentUid);
+      window.TeamBullsMonthlyReports.rememberReports(studentUid,questionnaires);
+    }
     questionnaires.sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   }catch(e){loadError=e;}
   if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==studentUid)return;
@@ -7737,7 +7764,7 @@ function weeklyCheckinQuestionFieldsHtml(questions,sectionAt){
   return questions.map((question,index)=>{
     const isWeight=index===weightIndex;
     const attributes=`class="form-input" data-weekly-question="${index}" required aria-required="true"`;
-    const field=isWeight
+    const field=isReportDateQuestion(question)?automaticReportDateField(`class="form-input" data-weekly-question="${index}"`):isWeight
       ?`<input ${attributes} id="weekly-checkin-weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="Ex.: 82,5"/>`
       :`<textarea ${attributes} aria-label="${esc(question)}" maxlength="5000" rows="2"></textarea>`;
     const label=isWeight?question.replace(/:\s*$/,'')+' (kg):':question;
@@ -7774,7 +7801,7 @@ function weeklyCheckinDocId(studentUid,requestKey){return stableEntityId('weekly
 async function submitWeeklyCheckin(){
   const request=WEEKLY_CHECKIN_REQUEST,studentUid=CURRENT_USER?.uid;if(!request||!studentUid||CURRENT_USER?.role!=='student')return;
   const weight=Number(String(document.getElementById('weekly-checkin-weight').value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
-  const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
+  const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(studentReportAnswer);if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
   if(WEEKLY_CHECKIN_FILES.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
   if(!beginAction('weekly-checkin-submit','modal-weekly-checkin'))return;
   const {questions,sectionAt}=buildWeeklyCheckinQuestions(),checkinId=weeklyCheckinDocId(studentUid,request.requestKey),photoIds=[],photoWrites=[];const createdPaths=[];
@@ -7788,7 +7815,7 @@ async function submitWeeklyCheckin(){
       const payload={userId:studentUid,date:today(),weight:Math.round(weight*10)/10,checkinId,pose:CHECKIN_POSES[index],createdAt:firebase.firestore.FieldValue.serverTimestamp()};if(photoPath){payload.photoPath=photoPath;if(thumbPath)payload.thumbPath=thumbPath;}else payload.dataUrl=variants.full;
       photoWrites.push({ref:photoRef,payload});
     }
-    const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:today(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
+    const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:reportToday(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
     const batch=db.batch();photoWrites.forEach(write=>batch.set(write.ref,write.payload));batch.set(checkinRef,checkinPayload);
     try{await cloudWrite(batch.commit(),'enviar relatório semanal e seis fotos');}
     catch(error){
@@ -9588,6 +9615,42 @@ async function ensureReportCycleRuntime(){
   if(!window.TeamBullsMonthlyReports||!window.TeamBullsWeeklyReportIntegrity)throw new Error('Os relatórios ainda estão carregando. Aguarde e tente novamente.');
 }
 function questionnaireIsPending(report){return report?.answered!==true&&!report?.cancelledAt&&(report?.reportType!=='monthly'||window.TeamBullsMonthlyReports?.status(report)==='pending');}
+// As duas consultas do treinador reutilizam os questionários já lidos.
+// Um pedido cancelado, futuro ou substituído não é uma pendência do aluno.
+async function classifyTrainerRequests(rows){
+  const actor=CURRENT_USER?.uid,byStudent=new Map(),states=new Map();
+  for(const row of rows){
+    if(row.cancelledAt||row.answered||row.reportType!=='monthly'){
+      states.set(row.id,row.cancelledAt?'cancelled':row.answered?'answered':'pending');
+      continue;
+    }
+    states.set(row.id,'unknown');
+    if(!row.studentId||row.trainerId!==actor)continue;
+    if(!byStudent.has(row.studentId))byStudent.set(row.studentId,[]);
+    byStudent.get(row.studentId).push(row);
+  }
+  if(!byStudent.size)return states;
+  try{await ensureReportCycleRuntime();}catch{return states;}
+  const calendar=window.TeamBullsMonthlyReports,date=reportToday(),queue=[...byStudent];
+  const current=()=>actor&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===actor&&auth?.currentUser?.uid===actor;
+  const worker=async()=>{
+    while(queue.length&&current()){
+      const [uid,open]=queue.shift();
+      try{
+        const schedule=await calendar.loadSchedule(uid);
+        if(!current()||!schedule||schedule.trainerId!==actor)continue;
+        const cycle=calendar.cycle(schedule,date,rows);
+        if(!cycle)continue;
+        for(const row of open)states.set(row.id,row.id!==cycle.id?'superseded':cycle.pending?'pending':'scheduled');
+      }catch{/* Indicar agenda indisponível no lugar de cobrar o aluno. */}
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(queue.length,4)},worker));
+  return states;
+}
+function trainerRequestStatusLabel(status){
+  return ({answered:'RESPONDIDO',pending:'AGUARDANDO',cancelled:'CANCELADO',scheduled:'AGENDADO',superseded:'CICLO ANTERIOR'})[status]||'AGENDA INDISPONÍVEL';
+}
 function v109ReportMode(report){
   const explicit=String(report?.requestMode||'').toLowerCase();if(V109_REPORT_MODES.has(explicit))return explicit;
   if(report?.requiresPhotos===false)return'written';
@@ -9652,9 +9715,11 @@ sendQuestionnaire=async function(){
 
 renderQuestList=function(cache,listId,emptyId,fromTrainer){
   const list=document.getElementById(listId),empty=document.getElementById(emptyId);if(!list||!empty)return;
-  const visible=(cache||[]).filter(report=>!report.cancelledAt)
+  if(!fromTrainer)window.TeamBullsStudentWeeklyReportEntry?.render?.();
+  const monthlyPanel=!fromTrainer&&document.getElementById('tb-monthly-report-current');
+  const visible=(cache||[]).filter(report=>!report.cancelledAt&&(!monthlyPanel||report.reportType!=='monthly'||report.answered))
     .sort((a,b)=>reportTimelineDate(b,'questionnaire').localeCompare(reportTimelineDate(a,'questionnaire')));
-  if(!visible.length){list.innerHTML='';empty.style.display='block';return;}empty.style.display='none';
+  if(!visible.length){list.innerHTML='';empty.style.display=monthlyPanel?'none':'block';return;}empty.style.display='none';
   list.innerHTML=visible.map(report=>{
     const mode=v109ReportMode(report),monthly=report.reportType==='monthly';
     const state=report.answered?'answered':monthly?(window.TeamBullsMonthlyReports?.status(report)||'loading'):'pending';
@@ -9724,13 +9789,13 @@ openAnswerQuestionnaire=async function(qid){
     if(report.studentId!==CURRENT_USER?.uid||auth?.currentUser?.uid!==CURRENT_USER?.uid)throw new Error('A sessão do aluno mudou.');
     await window.TeamBullsMonthlyReports.assertAvailable(report);
     CUR_ANSWER_QUEST_ID=qid;CURRENT_ANSWER_REPORT=report;const mode=v109ReportMode(report),form=document.getElementById('quest-answer-form');
-    form.innerHTML=v109ModeRequiresAnswers(mode)?(report.questions||[]).map((question,index)=>`${report.sectionAt&&report.sectionAt[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:''}<div class="quest-answer-item"><label>${index+1}. ${esc(question)} <span aria-hidden="true">*</span></label><textarea class="form-input" data-qi="${index}" required aria-required="true" rows="2" maxlength="5000" style="resize:vertical;min-height:50px"></textarea></div>`).join(''):'';
+    form.innerHTML=v109ModeRequiresAnswers(mode)?questionnaireFieldsHtml(report):'';
     resetQuestionnaireReportPhotos();v109SetQuestionnaireAnswerUi(report);document.getElementById('questionnaire-send-status')?.setAttribute?.('hidden','');openModal('modal-answer-quest');if(v109ModeRequiresPhotos(mode))await renderReportGuideBlocks(report.trainerId);
   }catch(error){alert(error?.message||'Erro ao carregar o relatório.');}
 };
 submitQuestionnaireAnswers=async function(){
   const reportId=CUR_ANSWER_QUEST_ID,report=CURRENT_ANSWER_REPORT,studentUid=CURRENT_USER?.uid;if(!reportId||!report||!studentUid||CURRENT_USER?.role!=='student')return;
-  const mode=v109ReportMode(report),requiresAnswers=v109ModeRequiresAnswers(mode),requiresPhotos=v109ModeRequiresPhotos(mode),areas=[...document.querySelectorAll('#quest-answer-form textarea')],answers=requiresAnswers?areas.map(area=>area.value.normalize('NFKC').trim()):[];
+  const mode=v109ReportMode(report),requiresAnswers=v109ModeRequiresAnswers(mode),requiresPhotos=v109ModeRequiresPhotos(mode),areas=[...document.querySelectorAll('#quest-answer-form textarea')],answers=requiresAnswers?areas.map(studentReportAnswer):[];
   if(requiresAnswers){const missing=answers.findIndex(answer=>!answer);if(missing>=0){alert('Responda todas as perguntas antes de enviar o relatório.');areas[missing]?.focus();areas[missing]?.scrollIntoView({behavior:'smooth',block:'center'});return;}if(answers.length!==(report.questions||[]).length){alert('O relatório foi alterado. Feche e abra novamente antes de responder.');return;}}
   if(requiresPhotos&&QUESTIONNAIRE_REPORT_FILES.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, frente contraída e costas contraída.');return;}
   if(!beginAction('answer-questionnaire','modal-answer-quest'))return;const photoIds=[],photoWrites=[],createdPaths=[];

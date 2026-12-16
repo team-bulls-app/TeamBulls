@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__)return;
   window.__TEAM_BULLS_WORKFLOW_CONTROLS_V101010__=true;
 
-  const VERSION='10.10.10-workflow4';
+  const VERSION='10.10.10-workflow5';
   const LOCK_FIELD='weeklyEditLocks';
   const WEEK_KEYS=Array.from({length:8},(_,i)=>'w'+(i+1));
   let feedbackContext=null,feedbackTarget=null;
@@ -490,7 +490,9 @@
     if(typeof updateFeedbackCharacterCount==='function')updateFeedbackCharacterCount();
     injectWorkflowStyles();ensureFeedbackWindowControls();
     const modal=document.getElementById('modal-feedback');
-    const floating=!feedbackContext?.sourceType&&window.matchMedia?.('(min-width:1200px) and (pointer:fine)').matches;
+    // The shared workspace positions all feedback, including contextual
+    // replies. Keep this older floating editor only as a load-failure fallback.
+    const floating=!window.TeamBullsTrainerWorkspace&&!feedbackContext?.sourceType&&window.matchMedia?.('(min-width:1200px) and (pointer:fine)').matches;
     modal?.classList.toggle('tb-feedback-float',!!floating);
     if(modal){
       modal.setAttribute('aria-modal',floating?'false':'true');
@@ -503,6 +505,10 @@
   }
   openFeedbackModal=function(type='general',context=null){
     if(CURRENT_USER?.role!=='trainer'||!VIEW_STUDENT?.uid)return;
+    if(document.getElementById('modal-feedback')?.classList.contains('tb-workspace-minimized')&&window.TeamBullsTrainerWorkspace?.restore?.('modal-feedback')){
+      if(typeof showToast==='function')showToast('Feedback em edição restaurado. Confira o título antes de enviar.');
+      return false;
+    }
     const normalized=typeof v1010FeedbackType==='function'?v1010FeedbackType(type):String(type||'general');
     if(normalized==='monthly_full'&&!context){
       const state=typeof v109ProtocolState==='function'?v109ProtocolState(V109_PROTOCOL_REVIEW_SCHEDULE):null;
@@ -524,7 +530,7 @@
       const trainer=CURRENT_USER?.role==='trainer'&&String(listId)==='ts-weekly-checkin-list';
       list.innerHTML=items.map(item=>{
         const count=Array.isArray(item.photoIds)?item.photoIds.length:6;
-        const card=`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos${item.dueDate?' · Prazo '+esc(fmt(item.dueDate)):''}</small></div><span class="exercise-row-arrow">›</span></button>`;
+        const card=`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;
         return trainer?`<div class="tb-weekly-report-actions">${card}<button type="button" class="btn-add-set tb-report-feedback-btn" onclick="openFeedbackForWeeklyReport(${jsArg(item.id)})">FEEDBACK EXTENSO</button></div>`:card;
       }).join('');
     };

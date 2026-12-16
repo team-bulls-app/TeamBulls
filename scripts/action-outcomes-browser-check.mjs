@@ -11,6 +11,7 @@ const markup=fs.readFileSync('index.html','utf8').replace(/<script\b[^>]*>[\s\S]
 const muscleSource=core.slice(core.indexOf('const WORKOUT_MUSCLE_GROUPS='),core.indexOf('function safeWorkoutGuidance('));
 const focusWrappers=core.slice(core.indexOf('const V106_MODAL_RETURN_FOCUS='),core.indexOf("document.addEventListener('keydown',event=>",core.indexOf('const V106_MODAL_RETURN_FOCUS=')));
 const reportDetailsSource=core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function renderQuestList('));
+const requestStatusSource=core.slice(core.indexOf('async function classifyTrainerRequests('),core.indexOf('function v109ReportMode('));
 assert(focusWrappers.includes("V106_MODAL_RETURN_FOCUS.set"));
 const setup=`<script>
 window.errors=[];window.addEventListener('error',e=>errors.push(e.message));window.alerts=[];window.alert=e=>alerts.push(String(e));
@@ -86,6 +87,7 @@ function openEditDietVariantModal(id){document.getElementById('input-diet-varian
 ${muscleSource}
 ${names.concat(['clearSecureImages','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto','parseCivilDate']).map(fn).join('\n')}
 ${reportDetailsSource}
+${requestStatusSource}
 ${feedbackSender}
 ${feedbackBanner}
 ${focusWrappers}
@@ -172,7 +174,7 @@ async function waitForUi(expression,label){
 }
 async function resizeDesktop(width,height){
   await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false,screenOrientation:{type:'landscapePrimary',angle:90}});
-  await waitForUi('innerWidth==='+width+'&&innerHeight==='+height+'&&document.body.classList.contains("tb-workspace-wide")==='+String(width>=1200)+'&&matchMedia("(min-width:1200px) and (pointer:fine)").matches==='+String(width>=1200)+'&&(!window.activeReport||!activeReport.classList.contains("open")||'+(width>=1200?'(()=>{const r=activeReport.getBoundingClientRect();return r.width<innerWidth/2&&r.left>=14&&r.top>=14&&r.right<=innerWidth-14&&r.bottom<=innerHeight-14;})()':'getComputedStyle(activeReport.querySelector(".tb-report-windowbar")).display==="none"')+')','The browser did not settle the requested viewport '+width+'x'+height);
+  await waitForUi('innerWidth==='+width+'&&innerHeight==='+height+'&&document.body.classList.contains("tb-workspace-wide")==='+String(width>=900)+'&&matchMedia("(min-width:900px) and (pointer:fine)").matches==='+String(width>=900)+'&&(!window.activeReport||!activeReport.classList.contains("open")||'+(width>=900?'(()=>{const r=activeReport.getBoundingClientRect();return r.width>300&&r.left>=14&&r.top>=14&&r.right<=innerWidth-14&&r.bottom<=innerHeight-14;})()':'getComputedStyle(activeReport.querySelector(".tb-workspace-expand")).display==="none"')+')','The browser did not settle the requested viewport '+width+'x'+height);
 
 }
 async function reportBounds(id){
@@ -394,7 +396,15 @@ try {
     if(width>=1200){
       const panels=await evaluate('(()=>{const ids=["modal-exercise","modal-photo-view","tb-trainer-note-modal"];return ids.map(id=>{const modal=document.getElementById(id),r=modal.querySelector(".modal-sheet").getBoundingClientRect();return{id,left:r.left,right:r.right,top:r.top,bottom:r.bottom,pointer:getComputedStyle(modal).pointerEvents};});})()');
       assert(panels.every(r=>r.left>=0&&r.right<=width&&r.top>=0&&r.bottom<=height),JSON.stringify(panels));
-      assert(await evaluate('["modal-photo-view","tb-trainer-note-modal"].every(id=>{const modal=document.getElementById(id),r=modal.querySelector(".modal-sheet").getBoundingClientRect();return !modal.classList.contains("tb-workspace-pane")&&Math.abs(r.left+r.width/2-innerWidth/2)<2;})'),'Photos and drafts should stay centered in the modal stack');
+      assert(panels[2].right<panels[1].left&&panels.slice(1).every(p=>p.pointer==='auto'),'The photo and private note must be usable side by side');
+      assert(await evaluate('["modal-photo-view","modal-weekly-checkin-view","tb-trainer-note-modal","tb-trainer-reports-modal"].every(id=>{const m=document.getElementById(id);return m.querySelector(".tb-report-resize")&&m.querySelector(".tb-workspace-minimize")&&m.getAttribute("aria-modal")==="false";})'),'All reference windows must provide independent controls');
+      await drag('#modal-photo-view .tb-report-resize',-130,-80);
+      const smaller=await reportBounds('modal-photo-view');
+      assert(Math.abs(smaller.width-(panels[1].right-panels[1].left-130))<2&&Math.abs(smaller.height-(panels[1].bottom-panels[1].top-80))<2,'Photo window resizes independently');
+      await evaluate('document.querySelector("#modal-photo-view .tb-workspace-minimize").click();TeamBullsModalStackStability.recover()');
+      assert(await evaluate('document.querySelector("#modal-photo-view.open.tb-workspace-minimized")!==null&&!!document.getElementById("photo-view-img").getAttribute("src")'),'Minimizing a photo must keep it loaded');
+      await evaluate('document.getElementById("tb-restore-modal-photo-view").click()');
+      assert.equal((await reportBounds('modal-photo-view')).width,smaller.width,'Restored photo keeps the selected size');
       if(screenshotDir){const shot=await command('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(screenshotDir,'workspace-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     }
     if(width>=1200){
@@ -420,22 +430,35 @@ try {
       for(const [openReport,modalId] of [['viewWeeklyCheckin("weekly")','modal-weekly-checkin-view'],['viewQuestionnaire("quest",true)','modal-view-quest']]){
         for(const screen of ['screen-ts-quest','screen-ts-day','screen-ts-diet-detail']){
           await evaluate('showScreen('+JSON.stringify(screen)+');'+openReport+';window.activeReport=document.getElementById('+JSON.stringify(modalId)+')');
-          await waitForUi('activeReport.classList.contains("tb-workspace-report-window")&&'+(screen==='screen-ts-quest'?'Math.abs(activeReport.getBoundingClientRect().left+activeReport.getBoundingClientRect().width/2-innerWidth/2)<2':'Math.abs(activeReport.getBoundingClientRect().right-(innerWidth-14))<2'),'Report position must settle for '+screen);
+          await waitForUi('activeReport.classList.contains("tb-workspace-report-window")&&Math.abs(activeReport.getBoundingClientRect().left+activeReport.getBoundingClientRect().width/2-innerWidth/2)<2','Report must open centered for '+screen);
           const initial=await reportBounds(modalId);
-          if(screen==='screen-ts-quest')assert(Math.abs(initial.left+initial.width/2-width/2)<2,'Reports must open centered on the reports screen');
-          else assert(Math.abs(initial.right-(width-14))<2,'Training and diet must open reports on the right');
+          assert(Math.abs(initial.left+initial.width/2-width/2)<2,'A single report must never be pinned on the right');
           await evaluate('window.activeReport=document.getElementById('+JSON.stringify(modalId)+');activeReport.querySelector(".modal-sheet").insertAdjacentHTML("beforeend",Array.from({length:30},(_,i)=>\'<div class="quest-view-qa" style="min-height:80px"><div class="q">\'+(i+2)+\'. Como foi o acompanhamento?</div><div class="a">Resposta de teste para conferir a leitura completa do relatório.</div></div>\').join(""));openFeedbackForWeeklyReport("weekly")');
           await sleep(150);
-          assert(await evaluate('(()=>{const m=document.getElementById("modal-feedback"),r=m.querySelector(".feedback-editor-sheet").getBoundingClientRect();return !m.classList.contains("tb-feedback-float")&&m.getAttribute("aria-modal")==="true"&&Math.abs(r.left+r.width/2-innerWidth/2)<2&&r.bottom<=innerHeight;})()'),'Feedback from a report must open centered and fit the viewport');
+          assert(await evaluate('(()=>{const m=document.getElementById("modal-feedback"),r=m.querySelector(".feedback-editor-sheet").getBoundingClientRect();return m.getAttribute("aria-modal")==="false"&&r.right<activeReport.getBoundingClientRect().left&&r.bottom<=innerHeight;})()'),'Feedback and report must open side by side and fit the viewport');
           const field=await evaluate('(()=>{const r=document.getElementById("input-feedback").getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+20};})()');
           await mouseClick(field);await command('Input.insertText',{text:'Feedback preservado'});
-          assert(await evaluate('activeReport.classList.contains("open")&&getComputedStyle(activeReport).pointerEvents==="none"'),'The source report stays open behind the editor');
+          assert(await evaluate('activeReport.classList.contains("open")&&getComputedStyle(activeReport).pointerEvents==="auto"'),'The report remains interactive next to the editor');
+          const before=await reportBounds('modal-feedback');
+          await drag('#modal-feedback .tb-report-resize',-96,-70);
+          await drag('#modal-feedback .tb-report-move',40,15);
+          const after=await reportBounds('modal-feedback');
+          assert(Math.abs(after.width-before.width+96)<2&&Math.abs(after.height-before.height+70)<2&&Math.abs(after.left-before.left-40)<2&&Math.abs(after.top-before.top-15)<2,'Feedback must move and resize through real pointer input');
+          await evaluate('document.querySelector("#modal-feedback .tb-workspace-minimize").click()');
+          assert(await evaluate('!document.getElementById("modal-feedback").getClientRects().length&&document.getElementById("tb-restore-modal-feedback").getClientRects().length>0'),'A minimized feedback remains reachable');
+          await evaluate('document.getElementById("tb-restore-modal-feedback").click();document.querySelector("#modal-feedback .tb-workspace-expand").click()');
+          await waitForUi('document.getElementById("modal-feedback").getBoundingClientRect().width===innerWidth-28','Maximized feedback must fit the viewport');
+          await evaluate('document.querySelector("#modal-feedback .tb-workspace-expand").click()');
+          await waitForUi('document.getElementById("modal-feedback").getBoundingClientRect().width==='+after.width,'Restoring the feedback editor must restore its previous size');
+          assert.equal(await evaluate('document.getElementById("input-feedback").value'),'Feedback preservado');
           await evaluate('showConfirm("Confirmar ação","Aviso de teste",()=>false)');await sleep(100);
           assert(await evaluate('getComputedStyle(document.getElementById("modal-feedback")).pointerEvents==="none"'),'Confirmation must block the background editor');
           await evaluate('closeModal("modal-confirm")');await sleep(100);
           assert.equal(await evaluate('document.getElementById("input-feedback").value'),'Feedback preservado');
           await resizeDesktop(1000,780);
-          assert(await evaluate('document.getElementById("modal-feedback").getAttribute("aria-modal")==="true"'));
+          assert(await evaluate('document.getElementById("modal-feedback").getAttribute("aria-modal")==="false"'));
+          await resizeDesktop(800,900);
+          assert(await evaluate('document.getElementById("modal-feedback").getAttribute("aria-modal")==="true"&&document.getElementById("input-feedback").value==="Feedback preservado"'));
           await resizeDesktop(width,height);
           await evaluate('closeModal("modal-feedback")');await sleep(120);
           assert(await evaluate('activeReport.classList.contains("open")&&getComputedStyle(activeReport).pointerEvents!=="none"'),'Closing feedback must restore access to the source report');
@@ -470,8 +493,18 @@ try {
         }
       }
     }
+    await evaluate('showScreen("screen-trainer-student");document.querySelector(\'#screen-trainer-student .header button[onclick="openFeedbackModal()"]\').click()');
+    await waitForUi('!!document.querySelector("#modal-feedback.open.tb-workspace-window")','Student dashboard feedback must use the shared window');
+    const generalBounds=await reportBounds('modal-feedback');
+    assert(Math.abs(generalBounds.left+generalBounds.width/2-width/2)<2,'General feedback must not be pinned on the right');
+    await evaluate('document.getElementById("input-feedback-title").value="Título preservado";document.querySelector("#modal-feedback .tb-workspace-minimize").click()');
+    await waitForUi('document.getElementById("tb-restore-modal-feedback").getClientRects().length>0','Minimized general feedback remains available on mobile and desktop');
+    await evaluate('openFeedbackModal()');
+    assert(await evaluate('!document.getElementById("modal-feedback").classList.contains("tb-workspace-minimized")&&document.getElementById("input-feedback-title").value==="Título preservado"'),'Dashboard shortcut must restore the draft instead of starting a new one');
+    await evaluate('closeModal("modal-feedback")');await sleep(100);
     await evaluate('TeamBullsTrainerWorkspace.openNote()');await sleep(80);
-    await evaluate('CURRENT_USER.role="student";TeamBullsTrainerWorkspace.sync()');await sleep(100);
+    await evaluate('document.querySelector("#tb-trainer-note-modal .tb-workspace-minimize").click();CURRENT_USER.role="student";TeamBullsTrainerWorkspace.sync()');await sleep(100);
+    assert(await evaluate('!document.getElementById("tb-restore-tb-trainer-note-modal")'),'A different account must not be offered the minimized private note');
     assert(await evaluate('!document.getElementById("tb-trainer-note-modal").classList.contains("open")&&document.getElementById("tb-private-note-text").value===""'),'Private draft must be cleared when the trainer session ends');
     await evaluate('CURRENT_USER.role="trainer";TeamBullsTrainerWorkspace.sync()');
 

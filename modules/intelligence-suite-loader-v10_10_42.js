@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite25';
+  const VERSION='10.10.58-intelsuite26';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -11,32 +11,32 @@
   const reportOutboxSpec=['./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox3',()=>window.TeamBullsReportOutbox?.version==='10.10.76-reportoutbox3'];
   const specs={
     trainer:[
-      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly4',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly4'],
+      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly5',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly5'],
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite4',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite4'],
       ['./modules/trainer-report-link-recovery-v10_10_51.js?v=10.10.51-reportlink1',()=>window.TeamBullsTrainerReportLinkRecovery?.version==='10.10.51-reportlink1'],
-      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity15',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity15'],
-      ['./modules/trainer-student-report-history-v10_10_55.js?v=10.10.55-studentreports5',()=>window.TeamBullsTrainerStudentReportHistory?.version==='10.10.55-studentreports5'],
+      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
+      ['./modules/trainer-student-report-history-v10_10_55.js?v=10.10.55-studentreports6',()=>window.TeamBullsTrainerStudentReportHistory?.version==='10.10.55-studentreports6'],
       ['./modules/trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8',()=>window.TeamBullsCanonicalTrainerInbox?.version==='10.10.58-canonicalinbox8'],
-      ['./modules/trainer-intelligence-data-v10_10_42.js?v=10.10.66-inteldata5',()=>window.TeamBullsTrainerIntelligenceData?.version==='10.10.66-inteldata5'],
+      ['./modules/trainer-intelligence-data-v10_10_42.js?v=10.10.66-inteldata6',()=>window.TeamBullsTrainerIntelligenceData?.version==='10.10.66-inteldata6'],
       ['./modules/trainer-canonical-context-guard-v10_10_42.js?v=10.10.56-contextguard5',()=>window.TeamBullsTrainerCanonicalContextGuard?.version==='10.10.56-contextguard5'],
       ['./modules/trainer-command-center-v10_10_42.js?v=10.10.66-command3',()=>window.TeamBullsTrainerCommandCenter?.version==='10.10.66-command3'],
       ['./modules/trainer-student-insights-v10_10_42.js?v=10.10.66-studentinsights4',()=>window.TeamBullsTrainerStudentInsights?.version==='10.10.66-studentinsights4']
     ],
     student:[
-      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly4',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly4'],
+      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly5',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly5'],
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite4',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite4'],
       ['./modules/student-trainer-activity-bridge-v10_10_47.js?v=10.10.47-activitybridge3',()=>window.TeamBullsStudentTrainerActivityBridge?.version==='10.10.47-activitybridge3'],
       reportOutboxSpec,
-      ['./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate17',()=>window.TeamBullsStudentReportSubmitReconciliation?.version==='10.10.57-submitstate17'],
-      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity15',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity15'],
+      ['./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate18',()=>window.TeamBullsStudentReportSubmitReconciliation?.version==='10.10.57-submitstate18'],
+      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
       ['./modules/student-progress-hub-v10_10_42.js?v=10.10.66-studentprogress3',()=>window.TeamBullsStudentProgressHub?.version==='10.10.66-studentprogress3']
     ]
   };
   const workflowSpecs=[
     ['./modules/workflow-model-v10_10_71.js?v=10.10.72-workflowmodel2',()=>window.TeamBullsWorkflowModel?.version==='10.10.72-workflowmodel2'],
     ['./modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage1',()=>window.TeamBullsWorkflowStorage?.version==='10.10.71-workflowstorage1'],
-    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync6',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync6'],
-    ['./modules/workflow-drafts-v10_10_71.js?v=10.10.71-workflowdrafts3',()=>window.TeamBullsWorkflowDrafts?.version==='10.10.71-workflowdrafts3'],
+    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync7',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync7'],
+    ['./modules/workflow-drafts-v10_10_71.js?v=10.10.71-workflowdrafts4',()=>window.TeamBullsWorkflowDrafts?.version==='10.10.71-workflowdrafts4'],
     ['./modules/prescription-workflow-v10_10_71.js?v=10.10.72-prescriptionworkflow2',()=>window.TeamBullsPrescriptionWorkflow?.version==='10.10.72-prescriptionworkflow2'],
     ['./modules/isometry-series-timer-v10_10_71.js?v=10.10.71-isometrytimer2',()=>window.TeamBullsIsometrySeriesTimer?.version==='10.10.71-isometrytimer2'],
     ['./modules/feedback-video-tools-v10_10_72.js?v=10.10.72-videotools1',()=>window.TeamBullsFeedbackVideoTools?.version==='10.10.72-videotools1'],

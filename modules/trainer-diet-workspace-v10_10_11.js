@@ -3,7 +3,7 @@
   if(window.__TEAM_BULLS_TRAINER_DIET_WORKSPACE_101011__)return;
   window.__TEAM_BULLS_TRAINER_DIET_WORKSPACE_101011__=true;
 
-  const VERSION='10.10.11-dietworkspace3';
+  const VERSION='10.10.11-dietworkspace4';
   let formSnapshot='';
   let editorRevision=0;
   let navigating=false;
@@ -57,20 +57,17 @@
     if(!EDIT_MEAL_ID&&hasDraft(state))addTotal(total,analyze(state.items));
     return total;
   }
-  function bodyWeightKg(){
-    const input=document.querySelector('#tb-diet-calc-body [data-calc="actualWeightKg"]');
-    const value=n(input?.value);return value>0?value:0;
-  }
   function macroRow(label,grams,kcal,totalKcal,weight){
     const pct=totalKcal>0?kcal/totalKcal*100:0,perKg=weight>0?grams/weight:0;
     return`<tr><td>${h(label)}</td><td>${br(grams,1)}</td><td>${Math.round(kcal).toLocaleString('pt-BR')}</td><td>${br(pct,1)}%</td><td>${weight?br(perKg,2):'—'}</td></tr>`;
   }
   function summaryMarkup(total){
     const pKcal=n(total.protein)*4,cKcal=n(total.carbs)*4,fKcal=n(total.fat)*9,macroKcal=pKcal+cKcal+fKcal;
-    const weight=bodyWeightKg(),partial=total.unknown>0;
+    const energy=window.TeamBullsDietCalculator?.editorEnergy?.(),weight=n(energy?.actualWeightKg),partial=total.unknown>0;
+    const weightText=weight?`Peso corporal ${br(weight,1)} kg`:energy?.state==='loading'?'Carregando cálculo privado…':energy?.state==='failed'?'Cálculo indisponível no momento':'Peso corporal não informado';
     const source=!total.totalLines?'Comece a prescrição para acompanhar os totais em tempo real.':partial?`${total.matched} item(ns) calculado(s) · ${total.unknown} linha(s) sem referência nutricional.`:`${total.matched} item(ns) contabilizado(s) automaticamente.`;
     return`<div class="tb-workspace-macro-kicker">MACROS DA DIETA · AO VIVO</div>
-      <div class="tb-workspace-total-row"><strong>${Math.round(total.kcal).toLocaleString('pt-BR')} <small>kcal</small></strong><span>${weight?`Peso corporal ${br(weight,1)} kg`:'g/kg aparece quando o peso atual está carregado no cálculo'}</span></div>
+      <div class="tb-workspace-total-row"><strong>${Math.round(total.kcal).toLocaleString('pt-BR')} <small>kcal</small></strong><span>${weightText}</span></div>
       <table class="tb-workspace-macro-table"><thead><tr><th>Macro</th><th>g</th><th>kcal</th><th>%</th><th>g/kg</th></tr></thead><tbody>
         ${macroRow('Proteína',n(total.protein),pKcal,macroKcal,weight)}
         ${macroRow('Carboidratos',n(total.carbs),cKcal,macroKcal,weight)}
@@ -275,21 +272,25 @@
   }
   function activate(){
     if(!editable())return;
+    window.TeamBullsDietCalculator?.ensureEnergy?.();
     ensureStructure();syncSidebar();relabelLegacySave();bindSwipe();refreshSummary();
     [50,180,600,1400].forEach(delay=>setTimeout(()=>{if(!editable())return;syncSidebar();relabelLegacySave();refreshSummary();},delay));
   }
 
   function installHooks(){
+    window.addEventListener?.('online',()=>{
+      if(editable()&&document.getElementById('modal-meal')?.classList.contains('open'))window.TeamBullsDietCalculator?.ensureEnergy?.();
+    });
     if(typeof closeModal==='function'&&!closeModal.__tbDietWorkspaceContext){const base=closeModal;const wrapped=function(id){if(id==='modal-meal'){editorRevision++;customObserver?.disconnect?.();customObserver=null;}return base.apply(this,arguments);};wrapped.__tbDietWorkspaceContext=true;closeModal=wrapped;}
     if(typeof openAddMealModal==='function'&&!openAddMealModal.__tbTrainerDietWorkspace){const base=openAddMealModal;const wrapped=function(){const revision=++editorRevision,result=base.apply(this,arguments);syncSnapshot();requestAnimationFrame(()=>{if(editorRevision===revision)activate();});return result;};wrapped.__tbTrainerDietWorkspace=true;openAddMealModal=wrapped;}
     if(typeof openEditMealModal==='function'&&!openEditMealModal.__tbTrainerDietWorkspace){const base=openEditMealModal;const wrapped=function(){const revision=++editorRevision,result=base.apply(this,arguments);syncSnapshot();requestAnimationFrame(()=>{if(editorRevision===revision)activate();});return result;};wrapped.__tbTrainerDietWorkspace=true;openEditMealModal=wrapped;}
-    if(typeof confirmLogout==='function'&&!confirmLogout.__tbTrainerDietWorkspace){const base=confirmLogout;const wrapped=function(){customObserver?.disconnect?.();customObserver=null;document.getElementById('modal-meal')?.classList.remove('tb-trainer-diet-workspace');return base.apply(this,arguments);};wrapped.__tbTrainerDietWorkspace=true;confirmLogout=wrapped;}
+    if(typeof confirmLogout==='function'&&!confirmLogout.__tbTrainerDietWorkspace){const base=confirmLogout;const wrapped=function(){customObserver?.disconnect?.();customObserver=null;document.getElementById('modal-meal')?.classList.remove('tb-trainer-diet-workspace');document.getElementById('tb-trainer-diet-workspace-summary')?.replaceChildren();return base.apply(this,arguments);};wrapped.__tbTrainerDietWorkspace=true;confirmLogout=wrapped;}
   }
 
   window.TeamBullsTrainerDietWorkspace=Object.freeze({
     version:VERSION,
     prev:()=>navigate(-1),next:()=>navigate(1),newMeal,
-    save:()=>persistCurrent({notify:true}),refresh:()=>{syncSidebar();refreshSummary();},activate
+    save:()=>persistCurrent({notify:true}),refresh:()=>{syncSidebar();refreshSummary();},refreshSummary,activate
   });
   installHooks();
 })();

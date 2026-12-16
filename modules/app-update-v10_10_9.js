@@ -138,14 +138,14 @@
     window.submitWeeklyCheckin=async function(){
       const request=WEEKLY_CHECKIN_REQUEST,studentUid=CURRENT_USER?.uid;if(!request||!studentUid||CURRENT_USER?.role!=='student')return;
       const weight=Number(String(document.getElementById('weekly-checkin-weight').value||'').replace(',','.'));if(!Number.isFinite(weight)||weight<20||weight>500){alert('Informe um peso válido entre 20 e 500 kg.');return;}
-      const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
+      const areas=[...document.querySelectorAll('[data-weekly-question]')],answers=areas.map(typeof studentReportAnswer==='function'?studentReportAnswer:area=>area.value.normalize('NFKC').trim());if(answers.some(answer=>!answer)){alert('Responda todas as perguntas do relatório semanal.');return;}
       if(WEEKLY_CHECKIN_FILES.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, lado direito braços estendidos e lado esquerdo braços estendidos.');return;}
       if(!beginAction('weekly-checkin-submit','modal-weekly-checkin'))return;
       const {questions,sectionAt}=buildWeeklyCheckinQuestions(),checkinId=weeklyCheckinDocId(studentUid,request.requestKey);let createdPaths=[];
       try{
         const checkinRef=db.collection('weeklyCheckins').doc(checkinId),existing=await cloudGet(db.collection('weeklyCheckins').where('studentId','==',studentUid).where('requestKey','==',request.requestKey).limit(1),'verificar relatório semanal');if(!existing.empty)throw new Error('Este relatório já foi enviado. Atualize a página para ver o histórico.');
         showToast('Otimizando as 6 fotos...');const prepared=await prepareReportPhotoWrites(WEEKLY_CHECKIN_FILES,{studentUid,idBase:checkinId,suffix:'-p',relation:{checkinId}});createdPaths=prepared.createdPaths;
-        const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:today(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds:prepared.photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
+        const checkinPayload={studentId:studentUid,requestKey:request.requestKey,requestKind:request.kind,dueDate:request.dueDate,submittedDate:reportToday(),weight:Math.round(weight*10)/10,questions,sectionAt,answers,photoIds:prepared.photoIds,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
         const batch=db.batch();prepared.writes.forEach(write=>batch.set(write.ref,write.payload));batch.set(checkinRef,checkinPayload);
         try{await cloudWrite(batch.commit(),'enviar relatório semanal e seis fotos');}catch(error){const verified=await cloudGet(checkinRef,'confirmar relatório semanal').catch(()=>null);if(!verified?.exists){await Promise.allSettled(createdPaths.map(path=>deleteCloudPhoto(path)));throw error;}}
         clearWeeklyCheckinPreviews();WEEKLY_CHECKIN_FILES=Array(PHOTO_COUNT).fill(null);resetBulkStatus('weekly');closeModal('modal-weekly-checkin');showToast('✓ Relatório semanal enviado com todas as respostas e 6 fotos');await loadWeeklyCheckinState(true);renderCalendar();
@@ -156,7 +156,7 @@
   function installOptimizedQuestionnaireSubmit(){
     window.submitQuestionnaireAnswers=async function(){
       const reportId=CUR_ANSWER_QUEST_ID,report=CURRENT_ANSWER_REPORT,studentUid=CURRENT_USER?.uid;if(!reportId||!report||!studentUid||CURRENT_USER?.role!=='student')return;
-      const mode=v109ReportMode(report),requiresAnswers=v109ModeRequiresAnswers(mode),requiresPhotos=v109ModeRequiresPhotos(mode),areas=[...document.querySelectorAll('#quest-answer-form textarea')],answers=requiresAnswers?areas.map(area=>area.value.normalize('NFKC').trim()):[];
+      const mode=v109ReportMode(report),requiresAnswers=v109ModeRequiresAnswers(mode),requiresPhotos=v109ModeRequiresPhotos(mode),areas=[...document.querySelectorAll('#quest-answer-form textarea')],answers=requiresAnswers?areas.map(typeof studentReportAnswer==='function'?studentReportAnswer:area=>area.value.normalize('NFKC').trim()):[];
       if(requiresAnswers){const missing=answers.findIndex(answer=>!answer);if(missing>=0){alert('Responda todas as perguntas antes de enviar o relatório.');areas[missing]?.focus();areas[missing]?.scrollIntoView({behavior:'smooth',block:'center'});return;}if(answers.length!==(report.questions||[]).length){alert('O relatório foi alterado. Feche e abra novamente antes de responder.');return;}}
       if(requiresPhotos&&QUESTIONNAIRE_REPORT_FILES.some(file=>!(file instanceof File))){alert('Envie obrigatoriamente as seis fotos: frente, costas, lado direito, lado esquerdo, lado direito braços estendidos e lado esquerdo braços estendidos.');return;}
       if(!beginAction('answer-questionnaire','modal-answer-quest'))return;let createdPaths=[];

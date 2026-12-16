@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_HOME_PROFILE_1__)return;
   window.__TEAM_BULLS_STUDENT_HOME_PROFILE_1__=true;
 
-  const VERSION='10.10.45-studenthome10';
+  const VERSION='10.10.45-studenthome11';
   const PROFILE_PREFIX='studentProfiles';
   const NICK_MAX=24;
   const BADGE_REFRESH_TTL=120000;
@@ -329,19 +329,13 @@
   }
   function monthlyReportNotice(schedule,rows,nowDate){
     if(!schedule||!Array.isArray(rows)||typeof v109ProtocolState!=='function')return null;
-    const current=window.TeamBullsMonthlyReports?.cycle(schedule),state=v109ProtocolState(schedule,nowDate);
-    if(!current||!state?.pending)return null;
+    const current=window.TeamBullsMonthlyReports?.cycle(schedule,nowDate,rows);
+    if(!current?.pending)return null;
     const report=rows.find(row=>row.id===current.id&&row.monthlyCycleKey===current.key&&row.dueDate===current.dueDate);
     if(report?.answered||report?.cancelledAt)return{overdueCount:0};
-    const firstDue=addDaysIso(schedule.startDate,(state.lastCompletedCycle+1)*state.intervalDays);
-    const closedDates=new Set(rows.filter(row=>{
-      if(row.trainerId!==schedule.trainerId||(!row.answered&&!row.cancelledAt)||!reportDate(row.dueDate)||row.dueDate<firstDue||row.dueDate>=nowDate)return false;
-      const days=(Date.parse(row.dueDate)-Date.parse(firstDue))/86400000;
-      return Number.isInteger(days)&&days%state.intervalDays===0;
-    }).map(row=>row.dueDate));
-    return{overdueCount:Math.max(0,(state.overdueCycles??Number(current.dueDate<nowDate))-closedDates.size),unprepared:report?null:current};
+    return{overdueCount:current.overdueCount,unprepared:report?null:current};
   }
-  function reportNotice(rows,weeklyRequest,nowDate=typeof today==='function'?today():todayIso(),monthlySchedule=null,monthlyHistory=null){
+  function reportNotice(rows,weeklyRequest,nowDate=typeof reportToday==='function'?reportToday():typeof today==='function'?today():todayIso(),monthlySchedule=null,monthlyHistory=null){
     const pending=[];
     const monthlySummary=monthlyReportNotice(monthlySchedule,monthlyHistory,nowDate);
     for(const row of rows||[]){
@@ -354,7 +348,7 @@
       pending.push({id:row.id,key:'report:'+row.id,source:'questionnaire',title,body,createdAt:row.createdAt,dueDate,
         date:dueDate||reportCreatedDate(row.createdAt),read:false,type:monthly?'relatório mensal':'relatório',action:'questionnaire',monthly});
     }
-    if(weeklyRequest?.pending&&!weeklyRequest.suppressedByMonthly){
+    if(weeklyRequest?.pending&&!weeklyRequest.suppressedByMonthly&&!monthlySummary&&!pending.some(row=>row.monthly)){
       const dueDate=reportDate(weeklyRequest.dueDate),manual=weeklyRequest.kind==='manual';
       pending.push({id:'weekly-checkin',key:'weekly:'+weeklyRequest.requestKey,source:'virtual',
         title:manual?'Relatório extra solicitado':'Relatório semanal pendente',body:dueDate?'Entrega de '+formatReportDate(dueDate)+', com 6 fotos.':'Seu relatório está disponível.',
@@ -369,7 +363,7 @@
     pending.sort((a,b)=>b.date.localeCompare(a.date)||Number(b.monthly===true)-Number(a.monthly===true)||timestamp(b.createdAt)-timestamp(a.createdAt)||a.key.localeCompare(b.key));
     const older=pending.filter(item=>item.action!=='weekly'&&(!monthlySummary||!item.monthly)&&item.dueDate&&item.dueDate<nowDate).length;
     const weekly=pending.find(item=>item.action==='weekly');
-    const weeklyOverdue=weeklyRequest?.overdueCount;
+    const weeklyOverdue=weekly?weeklyRequest?.overdueCount:0;
     const overdue=older+(monthlySummary?.overdueCount||0)+(Number.isSafeInteger(weeklyOverdue)?Math.max(0,weeklyOverdue):Number(!!weekly?.dueDate&&weekly.dueDate<nowDate));
     const countLabel=overdue===1?'1 relatório em atraso.':overdue+' relatórios em atraso.';
     const latest=pending[0]||null;
