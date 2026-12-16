@@ -4,7 +4,7 @@
   const version='10.10.71-workflowstorage1',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
   let opening=null;const flights=new Map();
   const owner=()=>{try{return String(CURRENT_USER?.uid||((typeof MODE!=='undefined'&&MODE==='local')?(typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID||'local-guest'):'')||'');}catch{return'';}};
-  const allowed=scope=>!!scope?.owner&&scope.owner===owner()&&['draft','baseline','delivery','receipt'].includes(scope.kind)&&String(scope.id||'').length>0&&String(scope.id).length<=500;
+  const allowed=scope=>!!scope?.owner&&scope.owner===owner()&&['draft','draft-sync','baseline','delivery','receipt'].includes(scope.kind)&&String(scope.id||'').length>0&&String(scope.id).length<=500;
   const key=scope=>JSON.stringify([scope.owner,scope.kind,String(scope.subject||''),String(scope.id)]);
   function open(){
     if(opening)return opening;
@@ -16,7 +16,7 @@
     return new Promise(resolve=>{let tx,result,timer;const finish=value=>{clearTimeout(timer);resolve(value);};try{tx=database.transaction(summary?'recordSummaries':['records','recordSummaries'],mode);timer=setTimeout(()=>{try{tx.abort();}catch{}finish({available:false});},2500);const store=tx.objectStore(summary?'recordSummaries':'records');run(store,value=>{result=value;},tx);tx.oncomplete=()=>finish({available:true,result});tx.onabort=tx.onerror=()=>finish({available:false});}catch{finish({available:false});}});
   }
   function fallbackRead(scope){try{const value=JSON.parse(localStorage.getItem(PREFIX+encodeURIComponent(key(scope)))||'null');return value?.owner===scope.owner?value:null;}catch{return null;}}
-  function retained(value){const age=Date.now()-Number(value?.updatedAt||0);return Number.isFinite(age)&&age>=0&&(value.kind==='receipt'&&value.status!=='confirmed'||value.kind==='delivery'&&value.status!=='confirmed'||age<(value.kind==='draft'?90*86400000:TTL));}
+  function retained(value){const age=Date.now()-Number(value?.updatedAt||0);return Number.isFinite(age)&&age>=0&&(value.kind==='receipt'&&value.status!=='confirmed'||value.kind==='delivery'&&value.status!=='confirmed'||age<(['draft','draft-sync'].includes(value.kind)?90*86400000:TTL));}
   function unpack(value){if(!value)return value;return{...value,files:(value.files||[]).map(item=>item.blob instanceof ArrayBuffer?{...item,blob:new Blob([item.blob],{type:item.binaryType||item.type||'application/octet-stream'})}:item)};}
   function validRecord(value,scope){return value?.owner===scope.owner&&value.key===key(scope)&&retained(value);}
   async function get(scope){
@@ -31,7 +31,7 @@
     const result=await transaction('readwrite',(store,done,tx)=>{if(!allowed(scope))return;store.put(packed);tx.objectStore('recordSummaries').put(metadata(value));done(true);});
     if(!allowed(scope))return{ok:false,media:false};
     if(result.available&&result.result){try{localStorage.removeItem(PREFIX+encodeURIComponent(key(scope)));}catch{}return{ok:true,media:true};}
-    try{const light={...value,files:[],mediaRequired:!!value.files?.length||!!value.writes};delete light.writes;const json=JSON.stringify(light);if(json.length>220000)throw new Error('draft too large');localStorage.setItem(PREFIX+encodeURIComponent(key(scope)),json);return{ok:true,media:!value.files?.length&&!value.writes};}catch{return{ok:false,media:false};}
+    try{const light={...value,files:[],mediaRequired:!!value.mediaRequired||!!value.files?.length||!!value.writes};delete light.writes;const json=JSON.stringify(light);if(json.length>220000)throw new Error('draft too large');localStorage.setItem(PREFIX+encodeURIComponent(key(scope)),json);return{ok:true,media:!value.files?.length&&!value.writes};}catch{return{ok:false,media:false};}
   }
   function put(scope,data){
     if(!allowed(scope))return Promise.resolve({ok:false,media:false});const id=key(scope),previous=flights.get(id)||Promise.resolve();

@@ -15,11 +15,25 @@ const app=[
   source('function parseCivilDate(','function checkinRequestKey('),
   source('function weeklyCheckinQuestionFieldsHtml(', 'function openWeeklyCheckinModal('),
   source('async function classifyTrainerRequests(', 'function v109ReportMode('),
+  source('const V109_REPORT_MODES=', '\n'),
+  source('function v109ReportMode(', 'function v109ReportTrainerId('),
+  source('function safePhotoDataUrl(', '\n'),
+  source('function safePhotoPath(', '\n'),
   source('let reportDayFormatter;','function renderQuestList(')
 ].join('\n');
 const setup=String.raw`
 let CURRENT_USER={uid:'coach-a',role:'trainer'},MODE='cloud',AUTH_STATE_REVISION=1;
 const auth={currentUser:{uid:'coach-a'}},VIEW_STUDENT={uid:'student-a'};
+let NAVIGATION_SEQ=1;
+const firebase={},photos={},metaReads=[];
+const cloudGet=async ref=>photos[ref.id],hydrateSecureImages=()=>{},withTimeout=promise=>promise;
+const ensureStorageService=async()=>({ref:path=>({
+  getMetadata:async()=>{metaReads.push(path);if(path.includes('missing'))throw Error('unavailable');return {size:1100,contentType:'image/jpeg',fullPath:path};}
+})});
+function fixturePhoto(id,fields,metadata={}){
+  photos[id]={id,exists:true,metadata:{fromCache:false,hasPendingWrites:false,...metadata},
+    data:()=>({userId:'student-a',...fields})};
+}
 const template={studentId:'student-a',answered:true,createdAt:'2026-12-12T01:00:00Z',
   answeredAt:'2026-12-12T01:00:00Z',dueDate:'2026-12-10',weight:74.5,
   questions:['Data do relatório','Como foi?'],answers:['10/12/2026','Resposta original de teste']};
@@ -134,6 +148,67 @@ test('the global trainer archive allows a correction only for a linked student, 
   await page.locator('[data-tb-open-report="archived"]').click();
   await expect(modal).toContainText('Resposta original de teste');
   await expect(modal.getByText('Editar data informada',{exact:true})).toHaveCount(0);
+});
+
+test('student and trainer see Brasília time, nonempty answers and six confirmed photos on the same weekly receipt',async({page})=>{
+  await page.evaluate(async()=>{
+    const photoIds=['a','b','c','d','e','f'];
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=2;
+    for(const id of photoIds)fixturePhoto(id,{checkinId:'weekly-a',dataUrl:canvas.toDataURL('image/jpeg')});
+    Object.assign(remote.weeklyCheckins,{photoIds,createdAt:{seconds:Date.parse('2026-12-12T01:03:45Z')/1000},
+      submittedDate:'2025-01-01',writtenReportDate:'2025-01-02',answers:['data','   ','excedente']});
+    await openStoredReport('weekly');
+  });
+  const receipt=page.locator('.modal-backdrop.open .tb-delivery-receipt');
+  await expect(receipt).toContainText('Comprovante de entrega');
+  await expect(receipt).toContainText('Entregue em 11/12/2026 às 22:03:45 (Brasília)');
+  await expect(receipt).toContainText('1 de 2 respostas preenchidas');
+  await expect(receipt).toContainText('6 de 6 fotos vinculadas');
+  await expect(receipt.locator('.tb-report-photo-proof')).toHaveText('6 de 6 arquivos confirmados');
+  await page.evaluate(async()=>{
+    CURRENT_USER={role:'student',uid:'student-a'};auth.currentUser.uid='student-a';
+    await openStoredReport('weekly');
+  });
+  await expect(receipt.locator('.tb-report-photo-proof')).toHaveText('6 de 6 arquivos confirmados');
+  await expect(receipt.locator('details')).toHaveCount(0);
+  expect(await page.evaluate(()=>metaReads)).toEqual([]);
+});
+
+test('photo proof rejects duplicate, cached, pending, missing and unrelated files while keeping the receipt readable',async({page})=>{
+  await page.evaluate(async()=>{
+    const ids=['ok','missing','wrong-student','wrong-parent','cached','pending'];
+    for(const id of ids)fixturePhoto(id,{
+      reportId:'extra-a',questionnaireId:id==='wrong-parent'?'other':'extra-a',
+      userId:id==='wrong-student'?'student-b':'student-a',photoPath:'progressPhotos/student-a/'+id+'.jpg'
+    },{fromCache:id==='cached',hasPendingWrites:id==='pending'});
+    Object.assign(remote.questionnaires,{reportType:'monthly',requestMode:'full',photoIds:['ok','','  ','ok',...ids]});
+    await openStoredReport('questionnaire');
+  });
+  const receipt=page.locator('.modal-backdrop.open .tb-delivery-receipt');
+  await expect(receipt).toContainText('6 de 6 fotos vinculadas');
+  await expect(receipt).toContainText('1 de 6 arquivos confirmados · Verificação incompleta');
+  expect(await page.evaluate(()=>metaReads.sort())).toEqual(['progressPhotos/student-a/missing.jpg','progressPhotos/student-a/ok.jpg']);
+  await page.evaluate(async()=>{
+    Object.assign(remote.questionnaires,{requestMode:'photos',questions:[],photoIds:['ok','ok','  ']});
+    CURRENT_USER={role:'student',uid:'student-a'};auth.currentUser.uid='student-a';
+    MY_QUEST_CACHE=[remote.questionnaires];await viewQuestionnaire('extra-a',false);
+  });
+  await expect(receipt).toContainText('Sem perguntas');
+  await expect(receipt).toContainText('1 de 6 fotos vinculadas');
+  await expect(receipt).toContainText('1 de 6 arquivos confirmados');
+});
+
+test('written-only receipts never infer delivery time from the requested or written date',async({page})=>{
+  await page.evaluate(async()=>{
+    Object.assign(remote.questionnaires,{requestMode:'written',answeredAt:null,submittedDate:'2026-12-12',photoIds:[]});
+    await openStoredReport('questionnaire');
+  });
+  const receipt=page.locator('.modal-backdrop.open .tb-delivery-receipt');
+  await expect(receipt).toContainText('Horário de entrega sem confirmação');
+  await expect(receipt).not.toContainText('Brasília');
+  await expect(receipt).toContainText('2 de 2 respostas preenchidas');
+  await expect(receipt).toContainText('Fotos não solicitadas');
+  await expect(receipt.locator('.tb-report-photo-proof')).toHaveCount(0);
 });
 
 test('trainer archive counts only released requests, keeping the history when one schedule is unavailable',async({page})=>{

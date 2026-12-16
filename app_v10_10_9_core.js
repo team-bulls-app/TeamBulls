@@ -4492,13 +4492,28 @@ async function sendQuestionnaire(){
 }
 // Os relatórios usam o mesmo calendário da consultoria em todos os aparelhos.
 let reportDayFormatter;
+let reportTimeFormatter;
+function reportTimestampMillis(value){
+  if(value==null)return NaN;
+  return typeof value.toMillis==='function'?value.toMillis():typeof value.toDate==='function'?value.toDate().getTime():
+    Number.isFinite(value.seconds)?value.seconds*1000+Number(value.nanoseconds||0)/1e6:
+    typeof value==='number'?value:typeof value==='string'?Date.parse(value):value instanceof Date?value.getTime():NaN;
+}
+function reportDeliveryTime(value){
+  // A data digitada e a data civil dos registros antigos não comprovam um horário.
+  if(typeof value==='string'&&!/T\d\d:\d\d.*(?:Z|[+-]\d\d:\d\d)$/i.test(value))return '';
+  try{
+    const millis=reportTimestampMillis(value);
+    if(!Number.isFinite(millis)||millis<=0)return '';
+    reportTimeFormatter??=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    return reportTimeFormatter.format(millis)+' (Brasília)';
+  }catch{return '';}
+}
 function reportDateFromTimestamp(value){
   if(value==null)return '';
   if(typeof value==='string'&&parseCivilDate(value))return value;
   try{
-    const millis=typeof value.toMillis==='function'?value.toMillis():typeof value.toDate==='function'?value.toDate().getTime():
-      Number.isFinite(value.seconds)?value.seconds*1000+Number(value.nanoseconds||0)/1e6:
-      typeof value==='number'?value:typeof value==='string'?Date.parse(value):value instanceof Date?value.getTime():NaN;
+    const millis=reportTimestampMillis(value);
     if(!Number.isFinite(millis))return '';
     reportDayFormatter??=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
     const parts=Object.fromEntries(reportDayFormatter.formatToParts(millis).map(part=>[part.type,part.value]));
@@ -4596,16 +4611,43 @@ async function saveWrittenReportDate(report,kind,date,previous,stillViewing){
     if(fresh.writtenReportDate!==date)transaction.update(ref,{writtenReportDate:date});
   }),'salvar data informada');
 }
+function reportLinkedPhotoIds(report){
+  return [...new Set((Array.isArray(report?.photoIds)?report.photoIds:[])
+    .filter(id=>typeof id==='string'&&id.trim()&&!id.includes('/')).map(id=>id.trim()))].slice(0,6);
+}
+function reportReceiptCounts(report,kind){
+  const mode=kind==='weekly'||typeof v109ReportMode!=='function'?'full':v109ReportMode(report);
+  const answers=Array.isArray(report.answers)?report.answers:[];
+  const total=mode==='photos'?0:Array.isArray(report.questions)?report.questions.length:answers.length;
+  const answered=answers.slice(0,total).filter(value=>typeof value==='string'&&value.trim()).length;
+  const photos=mode==='written'?0:reportLinkedPhotoIds(report).length;
+  return {mode,total,answered,photos};
+}
 function attachReportDetailDates(host,report,kind,fromTrainer){
   const panel=document.createElement('div'),line=document.createElement('p');
-  panel.className='quest-view-qa';
+  panel.className='quest-view-qa tb-delivery-receipt';
+  const time=reportDeliveryTime(kind==='weekly'?report.createdAt:report.answeredAt);
+  const heading=document.createElement('strong');
+  heading.textContent=time?'Comprovante de entrega':'Horário de entrega sem confirmação';
+  panel.append(heading);
   line.className='photo-weight-meta';
-  line.textContent=reportDateCaption(report,kind);
+  line.textContent=reportDateCaption(report,kind)+(time?' às '+time:'');
   panel.append(line);
   if(kind!=='weekly'&&parseCivilDate(report.dueDate)){
     const due=document.createElement('p');
     due.textContent='Prazo '+fmt(report.dueDate);
     panel.append(due);
+  }
+  const {mode,total,answered,photos}=reportReceiptCounts(report,kind);
+  const answers=document.createElement('p'),images=document.createElement('p');
+  answers.textContent=mode==='photos'?'Sem perguntas':total?answered+' de '+total+' respostas preenchidas':'Sem respostas registradas';
+  images.textContent=mode==='written'?'Fotos não solicitadas':photos+' de 6 fotos vinculadas';
+  panel.append(answers,images);
+  if(mode!=='written'){
+    const proof=document.createElement('p');
+    proof.className='tb-report-photo-proof';
+    proof.textContent=photos?'Arquivos ainda sem confirmação':'Nenhum arquivo confirmado';
+    panel.append(proof);
   }
   host.prepend(panel);
   if(!fromTrainer||reportWrittenDateIndex(report)<0||
@@ -9833,8 +9875,11 @@ submitQuestionnaireAnswers=async function(){
 viewQuestionnaire=async function(qid,fromTrainer){
   const cache=fromTrainer?TS_QUEST_CACHE:MY_QUEST_CACHE,report=cache.find(item=>item.id===qid);if(!report||!report.answered)return;const mode=v109ReportMode(report),photoIds=Array.isArray(report.photoIds)?report.photoIds.slice(0,6):[],parts=[];
   if(v109ModeRequiresPhotos(mode))parts.push(photoIds.length?`<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid">Carregando as ${photoIds.length} fotos...</div>`:'<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>');
-  if(v109ModeRequiresAnswers(mode))parts.push((report.questions||[]).map((question,index)=>`${report.sectionAt&&report.sectionAt[index]?`<div class="quest-section-title">${esc(report.sectionAt[index])}</div>`:''}<div class="quest-view-qa"><div class="q">${index+1}. ${esc(question)}</div><div class="a">${esc(report.answers?.[index]||'(sem resposta)')}</div></div>`).join(''));
-  const title=document.getElementById('quest-view-title');if(title)title.textContent=v109ReportModeLabel(mode)+' respondido';document.getElementById('quest-view-body').innerHTML=parts.join('');openModal('modal-view-quest');if(!photoIds.length)return;
+  if(v109ModeRequiresAnswers(mode))parts.push(reportAnswerRows(report));
+  const title=document.getElementById('quest-view-title');if(title)title.textContent=v109ReportModeLabel(mode)+' respondido';
+  const host=document.getElementById('quest-view-body');host.innerHTML=parts.join('');
+  attachReportDetailDates(host,report,'questionnaire',fromTrainer);
+  openModal('modal-view-quest');if(!photoIds.length)return;
   const photos=await Promise.all(photoIds.map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id},src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));const grid=document.getElementById('questionnaire-view-photo-grid');if(grid)grid.innerHTML=photos.filter(Boolean).map((photo,index)=>`<figure><img src="${esc(photo.src)}" alt="${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}"><figcaption>${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}</figcaption></figure>`).join('')||'<div class="no-data-inline">As fotos não estão disponíveis neste momento.</div>';
 };
 

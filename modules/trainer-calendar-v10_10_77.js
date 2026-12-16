@@ -1,0 +1,309 @@
+/* Calendário privado do treinador. A agenda consulta as fontes, sem criar ou alterar pedidos. */
+'use strict';
+(()=>{
+  if(window.TeamBullsTrainerCalendar)return;
+  const VERSION='10.10.77-calendar1',SCREEN='screen-trainer-calendar';
+  const kinds={report:'Relatórios',due:'Vencimentos',payment:'Pagamentos',protocol:'Protocolos'};
+  const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
+  const html=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const valid=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  const fmt=value=>value.split('-').reverse().join('/');
+  const stamp=value=>value?.toMillis?.()??(Number(value?.seconds)||0)*1000;
+  let screen,entry,state;
+  const node=selector=>screen.querySelector(selector);
+  function actor(){
+    try{return MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===auth?.currentUser?.uid&&db?String(CURRENT_USER.uid):'';}
+    catch{return '';}
+  }
+  const active=view=>!!view&&state===view&&actor()===view.uid&&screen.classList.contains('active');
+  const read=ref=>withTimeout(ref.get({source:'server'}),10000,'carregar calendário');
+
+  function paymentEvents(students,docs,uid,add){
+    const latest=new Map();
+    for(const doc of docs){
+      const row=doc.data(),id=row.studentId;
+      if(row.trainerId!==uid||!students.has(id)||!valid(row.validFrom))continue;
+      add(id,row.validFrom,'payment','Pagamento · início da vigência');
+      const prev=latest.get(id);
+      if(!prev||row.validFrom>prev.validFrom||(row.validFrom===prev.validFrom&&stamp(row.createdAt)>stamp(prev.createdAt)))latest.set(id,row);
+    }
+    for(const [id,row] of latest)add(id,row.nextDueDate,'due','Vencimento do plano',true);
+  }
+
+  // Cada consulta é vinculada ao aluno. A agenda guarda apenas datas e tipos,
+  // nunca as respostas, fotos, pesos, valores ou observações dos documentos.
+  async function studentEvents(id,uid,date,add,errors){
+    const [protocol,weekly,forms,checkins]=await Promise.allSettled([
+      read(db.collection('protocolReviewSchedules').doc(id)),
+      read(db.collection('checkinSchedules').doc(id)),
+      read(db.collection('questionnaires').where('studentId','==',id)),
+      read(db.collection('weeklyCheckins').where('studentId','==',id))
+    ]);
+    function schedule(result){
+      if(result.status==='rejected')return undefined;
+      if(!result.value.exists)return null;
+      const data=result.value.data();
+      if((data.trainerId&&data.trainerId!==uid)||(data.studentId&&data.studentId!==id))return undefined;
+      return {...data,studentId:id,trainerId:uid};
+    }
+    const monthlySchedule=schedule(protocol),weeklySchedule=schedule(weekly);
+    if(monthlySchedule===undefined)errors.add('protocolos');
+    if(monthlySchedule){
+      const review=v109ProtocolState(monthlySchedule,date);
+      add(id,monthlySchedule.startDate,'protocol','Início do protocolo');
+      add(id,monthlySchedule.lastCompletedDate,'protocol','Protocolo atualizado');
+      add(id,review?.nextDueDate,'protocol','Revisão do protocolo',true);
+    }
+    const monthlyReports=[];
+    for(const doc of forms.value?.docs||[]){
+      const row=doc.data();
+      if(row.studentId!==id||row.trainerId!==uid)continue;
+      const monthly=row.reportType==='monthly';
+      if(monthly)monthlyReports.push({...row,id:doc.id});
+      if(row.cancelledAt)continue;
+      if(row.answered===true)add(id,reportDeliveryDate(row,'questionnaire'),'report',monthly?'Mensal entregue':'Relatório extra entregue');
+      else if(!monthly)add(id,reportTimelineDate(row,'questionnaire'),'report','Relatório extra solicitado',valid(row.dueDate));
+    }
+    const rows=(checkins.value?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).filter(row=>row.studentId===id);
+    for(const row of window.TeamBullsWeeklyReportIntegrity?.dedupe?.(rows)||rows){
+      add(id,reportDeliveryDate(row,'weekly'),'report',row.requestKind==='manual'?'Relatório extra entregue':'Semanal entregue');
+    }
+    // Nenhum prazo semanal é projetado sem verificar a prioridade do mensal.
+    if(forms.status==='rejected'||monthlySchedule===undefined||!window.TeamBullsMonthlyReports){
+      errors.add('relatórios');return;
+    }
+    const monthly=window.TeamBullsMonthlyReports.cycle(monthlySchedule,date,monthlyReports);
+    if(monthly)add(id,monthly.dueDate,'report','Relatório mensal',true);
+    if(weeklySchedule===undefined||checkins.status==='rejected'){errors.add('semanais');return;}
+    if(monthly?.pending||!weeklySchedule||weeklySchedule.enabled===false)return;
+    const request=computeCheckinRequest(weeklySchedule,rows,{date,monthlySchedule,monthlyReports});
+    if(!request||request.suppressedByMonthly&&!request.resumeDate)return;
+    const day=request.resumeDate||request.dueDate;
+    // A próxima semana após o mensal depende da data efetiva de entrega.
+    if(monthly&&day>=monthly.dueDate)return;
+    add(id,day,'report',request.kind==='manual'?'Relatório extra':'Relatório semanal',true);
+  }
+
+  async function load(view){
+    if(!active(view)||view.loading)return false;
+    const status=node('[data-tc-status]'),refresh=node('[data-tc-refresh]');
+    view.loading=refresh.disabled=true;
+    status.textContent='Conferindo alunos e datas…';
+    try{
+      const roster=await read(db.collection('users').where('trainerId','==',view.uid).where('role','==','student'));
+      if(!active(view))return false;
+      const people=[];
+      for(const doc of roster.docs){
+        const row=doc.data();
+        if(row.trainerId!==view.uid||row.role!=='student'||row.status==='inactive')continue;
+        const student=window.TeamBullsStudentAdministration?.identity?.({...row,uid:doc.id})||row;
+        people.push({id:doc.id,name:String(student.name||'Aluno'),email:row.email||'',status:row.status});
+      }
+      people.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+      const students=new Map(people.map(item=>[item.id,item])),events=[],errors=new Set(),date=reportToday();
+      const add=(id,day,kind,title,due=false)=>{
+        if(valid(day))events.push({id,day,kind,title,due});
+      };
+      // Revoga imediatamente a visualização de alunos sem vínculo na atualização.
+      view.events=view.events.filter(row=>students.has(row.id));
+      view.students=students;view.today=date;
+      const select=node('[data-tc-person]'),previous=select.value;
+      select.replaceChildren(new Option('Todos os alunos ativos',''),...people.map(person=>new Option(person.name,person.id)));
+      if(students.has(previous))select.value=previous;
+      if(view.ready)render();
+      const billing=read(db.collection('trainerBilling').doc(view.uid).collection('payments'))
+        .then(snapshot=>paymentEvents(students,snapshot.docs,view.uid,add)).catch(()=>errors.add('pagamentos'));
+      let cursor=0,count=0;
+      const worker=async()=>{
+        while(active(view)&&cursor<people.length){
+          const person=people[cursor++];
+          try{await studentEvents(person.id,view.uid,date,add,errors);}
+          catch{errors.add('agendas');}
+          if(!active(view))return;
+          status.textContent='Conferindo datas de '+(++count)+' de '+people.length+' alunos…';
+        }
+      };
+      await Promise.all([billing,...Array.from({length:Math.min(4,people.length)},worker)]);
+      if(!active(view))return false;
+      view.events=events.sort((a,b)=>a.day.localeCompare(b.day)||students.get(a.id).name.localeCompare(students.get(b.id).name,'pt-BR')||a.title.localeCompare(b.title,'pt-BR'));
+      view.ready=true;
+      status.textContent=errors.size?'Dados incompletos de '+[...errors].join(', ')+'. Toque em Atualizar para conferir novamente.':'';
+      render();
+      return true;
+    }catch(error){
+      if(active(view)){
+        if(['permission-denied','unauthenticated'].includes(error?.code)){view.events=[];view.students.clear();view.ready=false;node('[data-tc-person]').replaceChildren();node('[data-tc-body]').replaceChildren();}
+        status.textContent='Não foi possível atualizar o calendário. '+(view.ready?'Exibindo a última consulta. ':'')+'Tente novamente em Atualizar.';
+      }
+      return false;
+    }finally{if(view===state)view.loading=refresh.disabled=false;}
+  }
+
+  function render(){
+    if(!active(state)||!state.ready)return;
+    const {students,events,month,day,today,kind,late,limit}=state,selected=node('[data-tc-person]').value;
+    const matches=events.filter(item=>(!kind||kind===item.kind)&&(!selected||item.id===selected));
+    const overdue=matches.filter(item=>item.due&&item.day<today);
+    const monthly=matches.filter(item=>item.day.startsWith(month+'-'));
+    const shown=late?overdue:day?monthly.filter(item=>item.day===day):monthly;
+    const dates=new Map();
+    for(const item of monthly){
+      if(!dates.has(item.day))dates.set(item.day,new Set());
+      dates.get(item.day).add(item.kind);
+    }
+    const first=new Date(month+'-01'),last=new Date(first);
+    last.setUTCMonth(last.getUTCMonth()+1,0);
+    const name=monthName.format(first);
+    let grid=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(label=>'<span>'+label+'</span>').join('');
+    grid+='<span aria-hidden="true"></span>'.repeat(first.getUTCDay());
+    for(let i=1;i<=last.getUTCDate();i++){
+      const iso=month+'-'+String(i).padStart(2,'0'),categories=Object.keys(kinds).filter(type=>dates.get(iso)?.has(type));
+      const title=[fmt(iso),...categories.map(type=>kinds[type])].join(' · ');
+      grid+='<button type="button" data-tc-day="'+iso+'" aria-label="'+title+'" title="'+title+'" aria-pressed="'+(iso===day)+'"'+(iso===today?' aria-current="date"':'')+'>'+
+        i+'<span class="tc-dots">'+categories.map(type=>'<i data-tc-color="'+type+'"></i>').join('')+'</span></button>';
+    }
+    const heading=late?'Atrasos de todos os meses':day?fmt(day):'Agenda do mês';
+    let previous='',agenda='';
+    for(const item of shown.slice(0,limit)){
+      if(previous!==item.day){
+        previous=item.day;
+        agenda+='<h3>'+(item.day===today?'Hoje · ':'')+fmt(item.day)+'</h3>';
+      }
+      const badge=!item.due?'':item.day<today?'Em atraso':item.day===today?'Hoje':'Previsto';
+      agenda+='<button type="button" class="tc-event" data-tc-open="'+html(item.id)+'" data-tc-color="'+item.kind+'">'+
+        '<span><b>'+html(students.get(item.id).name)+'</b><small>'+html(item.title)+'</small></span>'+
+        (badge?'<em class="'+(item.day<today?'tc-late':'')+'">'+badge+'</em>':'')+'<span aria-hidden="true">›</span></button>';
+    }
+    if(!agenda)agenda='<p>'+(students.size?'Nenhum evento para esta seleção.':'Nenhum aluno ativo vinculado.')+'</p>';
+    if(shown.length>limit)agenda+='<button type="button" data-tc-action="more">Mostrar mais</button>';
+    const buttons=Object.entries({all:'Todos',...kinds}).map(([type,label])=>'<button type="button" data-tc-kind="'+type+'" aria-pressed="'+((kind||'all')===type)+'">'+
+      (type==='all'?'':'<i data-tc-color="'+type+'"></i>')+label+'</button>').join('');
+    const body=node('[data-tc-body]');
+    body.innerHTML='<div class="tc-filters" role="group" aria-label="Tipo de evento">'+buttons+'</div>'+
+      '<div class="tc-layout"><section class="tc-card">'+
+      '<div class="tc-row"><button type="button" data-tc-action="prev" aria-label="Mês anterior">‹</button><h2>'+html(name)+'</h2><button type="button" data-tc-action="next" aria-label="Próximo mês">›</button></div>'+
+      '<div class="tc-grid">'+grid+'</div>'+
+      '<div class="tc-actions"><button type="button" data-tc-action="today">Hoje</button><button type="button" data-tc-action="month" aria-pressed="'+(!late&&!day)+'">Mês inteiro</button>'+
+      '<button type="button" data-tc-action="late" aria-pressed="'+late+'">Atrasos ('+overdue.length+')</button></div></section>'+
+      '<section class="tc-card tc-agenda"><div class="tc-row"><h2 aria-live="polite">'+heading+'</h2><span>'+shown.length+(shown.length===1?' evento':' eventos')+'</span></div>'+agenda+'</section></div>';
+  }
+
+  function select(event){
+    if(!active(state)||!state.ready)return;
+    const button=event.target.closest('button');
+    if(!button)return;
+    const {tcAction:action,tcOpen:id,tcKind:kind,tcDay:day}=button.dataset;
+    if(id){
+      const person=state.students.get(id);
+      if(person){
+        const openStudent=window.TeamBullsTrainerRuntimeReliability?.openStudent||viewStudent;
+        openStudent(id,person.name,person.email,person.status);
+      }
+      return;
+    }
+    if(day||action==='month'||action==='today'||action==='prev'||action==='next'||action==='late'){
+      state.day=day||'';
+      state.late=action==='late';
+      if(action==='prev'||action==='next'){
+        const date=new Date(state.month+'-01');
+        date.setUTCMonth(date.getUTCMonth()+(action==='prev'?-1:1));
+        state.month=date.toISOString().slice(0,7);
+      }
+      if(action==='today'){
+        state.day=state.today;state.month=state.today.slice(0,7);
+      }
+    }else if(kind)state.kind=kind==='all'?'':kind;
+    else if(action!=='more')return;
+    state.limit=action==='more'?state.limit+60:60;
+    render();
+    const selector=action?'[data-tc-action="'+action+'"]':day?'[data-tc-day="'+day+'"]':'[data-tc-kind="'+kind+'"]';
+    node(selector)?.focus({preventScroll:true});
+    if((day||action==='today'||action==='late')&&window.matchMedia('(max-width:800px)').matches)node('.tc-agenda').scrollIntoView({block:'nearest'});
+  }
+
+  function styles(){
+    const style=document.createElement('style');
+    style.textContent=[
+      '.tc-main{width:min(100%,1160px);margin-inline:auto;padding-bottom:42px}',
+      '.tc-main [data-tc-color=report]{--tc-color:#fc6278}.tc-main [data-tc-color=due]{--tc-color:#f4ba65}',
+      '.tc-main [data-tc-color=payment]{--tc-color:#5bd9a1}.tc-main [data-tc-color=protocol]{--tc-color:#81b6ff}',
+      '.tc-main i{display:inline-block;background:var(--tc-color);width:7px;height:7px;border-radius:50%}',
+      '.tc-main button{background:var(--surface);border:1px solid var(--border-l,var(--border));border-radius:var(--radius-sm,8px);color:var(--text);font:600 14px "Barlow",sans-serif;padding:8px 12px;min-height:42px;cursor:pointer}',
+      '.tc-main button:focus-visible{outline:2px solid var(--accent)}.tc-main button[aria-pressed=true]{background:var(--accent-dim,#42131d);border-color:var(--accent)}',
+      '.tc-main .tc-row,.tc-main .tc-filters,.tc-main .tc-actions{display:flex;align-items:center;justify-content:space-between;gap:6px}',
+      '.tc-main .tc-row label{flex:1;min-width:0}.tc-main .form-input{width:100%;min-height:42px}',
+      '.tc-main .tc-filters,.tc-main .tc-actions{flex-wrap:wrap;margin:12px 0}.tc-main .tc-actions{margin-bottom:0}',
+      '.tc-main :is(.tc-filters,.tc-actions) button{flex:auto;padding:6px 8px;font-size:13px}.tc-main .tc-filters i{margin-right:6px}',
+      '.tc-main .tc-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}',
+      '.tc-main .tc-card{min-width:0;background:var(--card);border:1px solid var(--border);border-radius:var(--radius,12px);padding:clamp(8px,2vw,22px)}',
+      '.tc-main h2{margin:0;font:700 clamp(19px,3vw,25px)/1.2 "Barlow Condensed",sans-serif}.tc-main h2:first-letter{text-transform:uppercase}',
+      '.tc-main .tc-row [data-tc-action]{font-size:24px;line-height:1;width:44px}',
+      '.tc-main .tc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:clamp(2px,0.55vw,6px);text-align:center;margin-top:10px}',
+      '.tc-main .tc-grid>span,.tc-main .tc-row>span,.tc-main h3{font:500 11px "DM Mono",monospace;color:var(--text-dim);padding:6px 0}',
+      '.tc-main .tc-grid button{min-width:0;padding:5px 0;min-height:clamp(42px,6vw,60px);font-size:15px;font-variant-numeric:tabular-nums}',
+      '.tc-main .tc-grid [aria-current=date]{box-shadow:inset 0 0 0 1px var(--accent);font-weight:800;text-decoration:underline}',
+      '.tc-main .tc-dots{display:flex;justify-content:center;gap:2px;height:6px;margin-top:4px}.tc-main .tc-dots i{width:5px;height:5px}',
+      '.tc-main .tc-event{display:flex;width:100%;text-align:left;gap:8px;align-items:center;margin-top:6px;border-left:3px solid var(--tc-color);padding:10px}',
+      '.tc-main .tc-event>span:first-child{flex:1;overflow-wrap:anywhere}.tc-main .tc-event small{display:block;color:var(--text-dim);font-size:13px;font-weight:500;margin-top:3px}',
+      '.tc-main .tc-event em{font:500 11px "DM Mono",monospace;color:var(--text-dim)}.tc-main em.tc-late{color:#ff798d}',
+      '.tc-main h3{margin:14px 0 0;border-top:1px solid var(--border);padding:14px 0 3px}',
+      '.tc-main p,.tc-main [data-tc-action=more]{margin:12px 0 0}.tc-main p{font-size:14px;color:var(--text-dim);line-height:1.45}.tc-main p:empty{display:none}',
+      '@media(max-width:800px){.tc-main .tc-layout{grid-template-columns:minmax(0,1fr)}}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  function clear(){
+    state=null;
+    if(!screen)return;
+    node('[data-tc-status]').textContent='';
+    node('[data-tc-person]').replaceChildren();
+    node('[data-tc-body]').replaceChildren();
+  }
+  function create(){
+    const parent=document.getElementById('screen-trainer')?.parentElement;
+    if(!parent)return;
+    styles();
+    screen=document.createElement('div');
+    screen.id=SCREEN;screen.className='screen';
+    screen.innerHTML='<header class="header"><button class="btn-icon" type="button" data-tc-back aria-label="Voltar">←</button><h1 class="header-title">CALENDÁRIO DO TREINADOR</h1></header>'+
+      '<main class="content tc-main"><div class="tc-row"><label><select class="form-input" data-tc-person aria-label="Filtrar por aluno"></select></label>'+
+      '<button type="button" data-tc-refresh>Atualizar</button></div><p role="status" data-tc-status></p><div data-tc-body></div></main>';
+    parent.appendChild(screen);
+    node('[data-tc-back]').addEventListener('click',()=>{if(actor())goTrainer();});
+    node('[data-tc-refresh]').addEventListener('click',()=>void load(state));
+    node('[data-tc-person]').addEventListener('change',()=>{if(active(state)){state.limit=60;render();}});
+    node('[data-tc-body]').addEventListener('click',select);
+    new MutationObserver(()=>{
+      if(!screen.classList.contains('active'))clear();
+      else if(!state&&actor())void start(actor());
+    }).observe(screen,{attributes:true,attributeFilter:['class']});
+  }
+  function start(uid){
+    const today=reportToday();
+    state={uid,today,month:today.slice(0,7),day:'',kind:'',late:false,students:new Map(),events:[],limit:60};
+    return load(state);
+  }
+  async function open(){
+    const uid=actor();
+    if(!uid)return false;
+    if(!screen)create();
+    if(!screen||showScreen(SCREEN)===false)return false;
+    clear();
+    return start(uid);
+  }
+  function install(){
+    const uid=actor();
+    if(state&&state.uid!==uid){clear();screen.classList.remove('active');}
+    if(entry?.isConnected){entry.hidden=!uid;return;}
+    const tabs=document.getElementById('tb-trainer-home-tabs');
+    if(!tabs||!uid)return;
+    entry=document.createElement('button');
+    entry.id='trainer-calendar-entry';entry.className='tb-hub-tab';entry.type='button';entry.textContent='Calendário';
+    entry.addEventListener('click',()=>void open());
+    tabs.appendChild(entry);
+  }
+  window.TeamBullsTrainerCalendar=Object.freeze({version:VERSION,open});
+  install();
+  for(const event of ['team-bulls-runtime-state','team-bulls-runtime-ready','team-bulls-intelligence-ready','pageshow'])window.addEventListener(event,install);
+})();
