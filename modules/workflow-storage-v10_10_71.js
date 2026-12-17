@@ -1,7 +1,7 @@
 /* Private, owner-scoped recovery data. Never syncs form contents to a server. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowStorage)return;
-  const version='10.10.71-workflowstorage2',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
+  const version='10.10.71-workflowstorage3',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
   let opening=null;const flights=new Map();
   const owner=()=>{try{return String(CURRENT_USER?.uid||((typeof MODE!=='undefined'&&MODE==='local')?(typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID||'local-guest'):'')||'');}catch{return'';}};
   const allowed=scope=>!!scope?.owner&&scope.owner===owner()&&['draft','draft-sync','baseline','delivery','receipt'].includes(scope.kind)&&String(scope.id||'').length>0&&String(scope.id).length<=500;
@@ -18,11 +18,16 @@
   function fallbackRead(scope){try{const value=JSON.parse(localStorage.getItem(PREFIX+encodeURIComponent(key(scope)))||'null');return value?.owner===scope.owner?value:null;}catch{return null;}}
   function retained(value){const age=Date.now()-Number(value?.updatedAt||0);return Number.isFinite(age)&&age>=0&&(value.kind==='receipt'&&value.status!=='confirmed'||value.kind==='delivery'&&value.status!=='confirmed'||age<(['draft','draft-sync'].includes(value.kind)?90*86400000:TTL));}
   function unpack(value){if(!value)return value;return{...value,files:(value.files||[]).map(item=>item.blob instanceof ArrayBuffer?{...item,blob:new Blob([item.blob],{type:item.binaryType||item.type||'application/octet-stream'})}:item)};}
-  function validRecord(value,scope){return value?.owner===scope.owner&&value.key===key(scope)&&retained(value);}
+  function validRecord(value,scope){return allowed(value)&&value.key===key(scope)&&value.key===key(value)&&retained(value);}
+  function newest(stored,fallback){
+    return fallback&&(!stored||Number(fallback.updatedAt)>Number(stored.updatedAt))?fallback:stored;
+  }
   async function get(scope){
     if(!allowed(scope))return null;
     const result=await transaction('readonly',(store,done)=>{const request=store.get(key(scope));request.onsuccess=()=>done(request.result);});
-    if(!allowed(scope))return null;const value=result.result||fallbackRead(scope);return validRecord(value,scope)?unpack(value):null;
+    if(!allowed(scope))return null;
+    const stored=result.result,fallback=fallbackRead(scope);
+    return unpack(newest(validRecord(stored,scope)?stored:null,validRecord(fallback,scope)?fallback:null));
   }
   async function putNow(scope,data){
     if(!allowed(scope))return{ok:false,media:false};
@@ -42,12 +47,28 @@
     const result=await transaction('readwrite',(store,done,tx)=>{if(allowed(scope)){store.delete(key(scope));tx.objectStore('recordSummaries').delete(key(scope));done(true);}});let fallback=false;
     try{localStorage.removeItem(PREFIX+encodeURIComponent(key(scope)));fallback=true;}catch{}return!!(result.result||fallback);
   }
-  async function list(kind){
-    const uid=owner();if(!uid)return[];
+  // Abrir o banco não garante que a leitura de metadados foi concluída.
+  async function listWithStatus(kind){
+    const uid=owner();if(!uid)return{available:false,rows:[]};
     const result=await transaction('readonly',(store,done)=>{const request=store.index('owner').getAll(uid);request.onsuccess=()=>done(request.result);},true);
-    if(owner()!==uid)return[];const values=new Map((result.result||[]).map(value=>[value.key,value]));
-    try{for(let i=0;i<localStorage.length;i++){const name=localStorage.key(i);if(!name?.startsWith(PREFIX))continue;const value=JSON.parse(localStorage.getItem(name)||'null');if(value?.owner===uid&&!values.has(value.key))values.set(value.key,value);}}catch{}
-    return[...values.values()].filter(value=>value.owner===uid&&(!kind||value.kind===kind)&&retained(value)).map(unpack).sort((a,b)=>b.updatedAt-a.updatedAt);
+    if(owner()!==uid)return{available:false,rows:[]};
+    let available=result.available&&Array.isArray(result.result);
+    const values=new Map();
+    for(const value of result.result||[])if(validRecord(value,value))values.set(value.key,value);
+    const prefix=PREFIX+encodeURIComponent('['+JSON.stringify(uid)+',');
+    try{
+      for(let i=0;i<localStorage.length;i++){
+        const name=localStorage.key(i);if(!name?.startsWith(prefix))continue;
+        let value;
+        try{value=JSON.parse(localStorage.getItem(name)||'null');}catch{available=false;continue;}
+        if(validRecord(value,value)&&name===PREFIX+encodeURIComponent(value.key)){
+          values.set(value.key,newest(values.get(value.key),value));
+        }
+      }
+    }catch{available=false;}
+    const rows=[...values.values()].filter(value=>!kind||value.kind===kind).map(unpack).sort((a,b)=>b.updatedAt-a.updatedAt);
+    return{available,rows};
   }
-  window.TeamBullsWorkflowStorage=Object.freeze({version,owner,get,put,remove,list,ready:open});
+  async function list(kind){return(await listWithStatus(kind)).rows;}
+  window.TeamBullsWorkflowStorage=Object.freeze({version,owner,get,put,remove,list,listWithStatus,ready:open});
 })();

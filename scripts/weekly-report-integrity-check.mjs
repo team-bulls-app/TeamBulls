@@ -70,7 +70,7 @@ has(central,"if(!key){selected.push(row);continue;}",'Central está inferindo du
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).set",'Central não pode regravar semanal para reparar duplicata visual.');
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).delete",'Central não pode apagar semanal histórico.');
 
-has(loader,"const VERSION='10.10.58-intelsuite28'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
+has(loader,"const VERSION='10.10.58-intelsuite29'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
 has(loader,"weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16",'Suíte não entrega a guarda semanal com recuperação de data.');
 has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8",'Suíte não entrega a Central semanal deduplicada.');
 const trainerIntegrity=loader.indexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16");

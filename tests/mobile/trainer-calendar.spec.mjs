@@ -23,7 +23,8 @@ async function setup(page){
       showScreen:id=>document.querySelectorAll('.screen').forEach(node=>node.classList.toggle('active',node.id===id)),
       goTrainer:()=>showScreen('screen-trainer'),viewStudent:id=>{window.opened=id;},
       records:{
-        users:{a:{...student,name:'Ana <Teste>'},b:{...student,name:'Bruno'},c:{...student,name:'Inativo',status:'inactive'},d:{...student,name:'Outra conta',trainerId:'other'}},
+        users:{a:{...student,name:'Ana <Teste>'},b:{...student,name:'Bruno'},c:{...student,name:'Inativo',status:'inactive'},
+          d:{...student,name:'Outra conta',trainerId:'other'},e:{...student,name:'Sem confirmação',status:null}},
         protocolReviewSchedules:{a:{...first,startDate:'2026-11-12',intervalWeeks:4,lastCompletedCycle:0}},
         checkinSchedules:{a:{studentId:'a',nextDueDate:'2026-12-13',enabled:true,intervalDays:7},b:{studentId:'b',nextDueDate:'2026-12-19',enabled:true,intervalDays:7}},
         questionnaires:{
@@ -124,4 +125,47 @@ test('falhas de leitura são parciais e respostas atrasadas não atravessam a se
   await expect(page.locator('[data-tc-person] option')).toHaveCount(0);
   expect(await page.evaluate(()=>TeamBullsTrainerCalendar.open())).toBe(false);
   expect(await page.evaluate(()=>{CURRENT_USER={uid:'coach',role:'trainer'};return TeamBullsTrainerCalendar.open();})).toBe(false);
+});
+
+test('Hoje e a retomada da aba acompanham a virada do dia e do ano sem perder o filtro',async({page})=>{
+  await setup(page);
+  await page.evaluate(()=>TeamBullsTrainerCalendar.open());
+  await page.locator('[data-tc-kind="due"]').click();
+  const today=page.locator('[data-tc-action="today"]'),late=page.locator('[data-tc-action="late"]');
+  await expect(late).toHaveText('Atrasos (0)');
+  await page.evaluate(()=>{window.reportToday=()=>'2026-12-31';});
+  await today.click();
+  await expect(page.locator('.tc-agenda h2')).toHaveText('31/12/2026');
+  await expect(late).toHaveText('Atrasos (1)');
+  await expect(page.locator('[data-tc-refresh]')).toBeEnabled();
+  await page.evaluate(()=>{
+    window.reportToday=()=>'2027-01-01';
+    records.payments.current.nextDueDate='2027-01-01';
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await expect(page.locator('.tc-agenda h2')).toHaveText('01/01/2027');
+  await expect(page.locator('[aria-current="date"]')).toHaveAttribute('data-tc-day','2027-01-01');
+  await expect(page.locator('.tc-agenda')).toContainText('Vencimento do plano');
+  await expect(late).toHaveText('Atrasos (0)');
+  await expect(page.locator('[data-tc-kind="due"]')).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>{
+    const count=reads.length;
+    window.dispatchEvent(new Event('pageshow'));
+    return reads.length-count;
+  })).toBe(0);
+});
+
+test('a consulta iniciada na véspera é refeita se a data mudar durante a leitura',async({page})=>{
+  await setup(page);
+  await page.evaluate(()=>{
+    window.gate=new Promise(resolve=>{window.release=resolve;});
+    void TeamBullsTrainerCalendar.open();
+  });
+  await page.evaluate(()=>{
+    window.reportToday=()=>'2026-12-17';
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.release();
+  });
+  await expect(page.locator('[aria-current="date"]')).toHaveAttribute('data-tc-day','2026-12-17');
+  expect(await page.evaluate(()=>reads.filter(item=>item.name==='users').length)).toBe(2);
 });

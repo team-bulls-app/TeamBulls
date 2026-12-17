@@ -264,6 +264,18 @@ assert.equal(commits,0);
   assert.deepEqual(sdkOptions,['server','server','server','server']);
   assert.ok(requests.every(query=>query.from[0].collectionId==='weeklyCheckins'&&
     query.where.fieldFilter.field.fieldPath==='studentId'&&query.where.fieldFilter.value.stringValue===uid));
+
+  // A 403 from runQuery may still be resolved by a fresh SDK snapshot.
+  // Preserve its Firestore Timestamp through the REST field comparison.
+  vm.runInContext(core.slice(core.indexOf('let reportDayFormatter;'),core.indexOf('function reportDateFromTimestamp(')),recovery);
+  receipt.status='pending';
+  receipt.writes=[{update:{name:name+id,fields:{studentId:ownerField}}}];
+  serverRead=async()=>({metadata:{fromCache:false,hasPendingWrites:false},docs:[{
+    id,data:()=>({studentId:uid,createdAt:{toDate:()=>new Date('2026-12-12T01:03:45.123Z')}})
+  }]});
+  assert.equal(await verify.retry('w:'+id),true);
+  assert.equal(receipt.status,'confirmed');
+  assert.match(notices.at(-1),/22:03:45 \(Brasília\)/);
 }
 // The secondary index must use the confirmed recovery ID and do nothing on failure.
 const indexed=[];

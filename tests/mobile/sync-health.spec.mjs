@@ -3,6 +3,9 @@ import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../../modules/sync-health-v10_10_77.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../../styles_v10_10_9.css',import.meta.url),'utf8');
+const storageSource=readFileSync(new URL('../../modules/workflow-storage-v10_10_71.js',import.meta.url),'utf8');
+const draftSource=readFileSync(new URL('../../modules/cloud-drafts-v10_10_77.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../../app_v10_10_9_core.js',import.meta.url),'utf8');
 async function fixture(page,role='student'){
   await page.route('**/*',route=>route.request().isNavigationRequest()
     ?route.fulfill({contentType:'text/html',body:`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -20,14 +23,14 @@ async function fixture(page,role='student'){
       firebase:{firestore:{FieldValue:{serverTimestamp:()=>1234}}},
       showScreen:id=>{for(const screen of document.querySelectorAll('.screen'))screen.classList.toggle('active',screen.id===id);},
       goTrainer:()=>window.showScreen('screen-trainer'),writes:[],reads:[],deletions:[],
-      localFreeMealDbFor:()=>({freeMealLogs:[{pendingSync:true,userId:'student1',photoKey:'private'}, {pendingSync:true,userId:'other'}]}),
-      TeamBullsWorkflowStorage:{owner:()=>CURRENT_USER.uid,ready:async()=>true,list:async()=>[
+      localFreeMealDbFor:()=>({freeMealLogs:[{pendingSync:true,userId:'student1',dataUrl:'data:image/jpeg;base64,YQ=='}, {pendingSync:true,userId:'other'}]}),
+      TeamBullsWorkflowStorage:{owner:()=>CURRENT_USER.uid,listWithStatus:async()=>({available:true,rows:[
         {owner:'student1',kind:'receipt',id:'report:w:1',source:'report',status:'retry-available'},
         {owner:'student1',kind:'delivery',id:'w:1',source:'report-outbox',status:'report-queued',payload:'private'},
         {owner:'student1',kind:'delivery',id:'q:2',source:'report-outbox',status:'report-blocked'},
         {owner:'student1',kind:'receipt',id:'report:q:3',source:'report',status:'confirmed'},
         {owner:'other',kind:'delivery',id:'q:4',source:'report-outbox',status:'report-queued'}
-      ]},
+      ]})},
       TeamBullsCloudDrafts:{summary:async()=>({pending:3,failed:1,answers:'private'})},
       TeamBullsSupportDiagnostics:{syncStats:()=>({sessions:{available:true,pending:2,failed:1},
         workouts:{available:true,pending:999999,failed:0},foods:{available:false,pending:2,failed:2}})}
@@ -102,6 +105,127 @@ test('o envio em andamento é descartado se a conta ou sessão mudar',async({pag
     return TeamBullsSyncHealth.publish();
   })).toBe(false);
   expect(await page.evaluate(()=>writes)).toEqual([]);
+});
+
+test('falha ao consultar metadados não é publicada como filas vazias',async({page})=>{
+  await fixture(page);
+  await page.evaluate(()=>{delete window.TeamBullsWorkflowStorage;delete window.TeamBullsCloudDrafts;});
+  await page.addScriptTag({content:storageSource});
+  await page.addScriptTag({content:draftSource});
+  const [failed,recovered]=await page.evaluate(async()=>{
+    const database=await TeamBullsWorkflowStorage.ready();
+    if(!database)throw Error('Banco de teste indisponível');
+    const transaction=IDBDatabase.prototype.transaction;
+    try{
+      IDBDatabase.prototype.transaction=function(name,...args){
+        if(name==='recordSummaries')throw Error('Falha local');
+        return transaction.call(this,name,...args);
+      };
+      await TeamBullsSyncHealth.publish();
+    }finally{IDBDatabase.prototype.transaction=transaction;}
+    const failed=writes.at(-1).values;
+    await TeamBullsSyncHealth.publish();
+    return [failed,writes.at(-1).values];
+  });
+  expect(failed).toMatchObject({reportsPending:-1,reportsFailed:-1,draftsPending:-1,draftsFailed:-1});
+  expect(recovered).toMatchObject({reportsPending:0,reportsFailed:0,draftsPending:0,draftsFailed:0});
+});
+
+test('a cópia válida mais recente prevalece após falha temporária ao gravar no IndexedDB',async({page})=>{
+  await fixture(page);
+  await page.evaluate(()=>{delete window.TeamBullsWorkflowStorage;});
+  await page.addScriptTag({content:storageSource});
+  const copies=await page.evaluate(async()=>{
+    const storage=TeamBullsWorkflowStorage,scope={owner:'student1',subject:'student1',kind:'draft',id:'modal-weekly-checkin|test'};
+    await storage.put(scope,{revision:'original'});
+    const original=await storage.get(scope),database=await storage.ready();
+    const transaction=IDBDatabase.prototype.transaction,now=Date.now;
+    Date.now=()=>original.updatedAt+100;
+    try{
+      IDBDatabase.prototype.transaction=function(name,mode,...args){
+        if(mode==='readwrite')throw Error('Falha temporária');
+        return transaction.call(this,name,mode,...args);
+      };
+      await storage.put(scope,{revision:'reserva'});
+    }finally{IDBDatabase.prototype.transaction=transaction;}
+    const key='team_bulls_workflow_v1_'+encodeURIComponent(original.key);
+    const fallback=JSON.parse(localStorage.getItem(key));
+    const revisions=async()=>{
+      const item=await storage.get(scope),result=await storage.listWithStatus('draft');
+      return [item.revision,result.available,result.rows.map(row=>row.revision)];
+    };
+    try{
+      const recent=await revisions();
+      localStorage.setItem(key,JSON.stringify({...fallback,updatedAt:original.updatedAt-100}));
+      const older=await revisions();
+      localStorage.setItem(key,JSON.stringify({...fallback,updatedAt:Date.now()+5000}));
+      const invalidFallback=await revisions();
+      localStorage.setItem(key,JSON.stringify(fallback));
+      await new Promise((resolve,reject)=>{
+        const tx=database.transaction(['records','recordSummaries'],'readwrite');
+        for(const name of ['records','recordSummaries'])tx.objectStore(name).put({...original,updatedAt:Date.now()+5000});
+        tx.oncomplete=resolve;tx.onabort=reject;
+      });
+      return [recent,older,invalidFallback,await revisions()];
+    }finally{Date.now=now;}
+  });
+  expect(copies).toEqual(['reserva','original','original','reserva'].map(value=>[value,true,[value]]));
+});
+
+test('refeições verificam só as chaves locais do aluno, sem carregar as fotos',async({page})=>{
+  await fixture(page);
+  await page.addScriptTag({content:core.slice(core.indexOf('const MEDIA_DB_NAME='),core.indexOf('function runWhenIdle('))});
+  const result=await page.evaluate(async()=>{
+    const present='freeMeal/student1/present',missing='freeMeal/student1/missing';
+    if(!await mediaPut(present,new Blob(['private'],{type:'image/jpeg'})))throw Error('Foto não gravada');
+    const photo=await mediaGet(present);
+    if(photo?.type!=='image/jpeg'||await photo.text()!=='private')throw Error('Foto não recuperada');
+    const base={pendingSync:true,userId:'student1'};
+    window.localFreeMealDbFor=()=>({freeMealLogs:[
+      {...base,id:'present',photoKey:present},{...base,id:'missing',photoKey:missing},
+      {...base,id:'inline',dataUrl:'data:image/jpeg;base64,YQ=='},{...base,id:'absent'},
+      {...base,id:'other',userId:'other',photoKey:'freeMeal/other/other'}
+    ]});
+    const getKey=IDBObjectStore.prototype.getKey,get=IDBObjectStore.prototype.get,keys=[],files=[];
+    try{
+      IDBObjectStore.prototype.getKey=function(key){keys.push(key);return getKey.call(this,key);};
+      IDBObjectStore.prototype.get=function(key){files.push(key);return get.call(this,key);};
+      await TeamBullsSyncHealth.publish();
+      const counts=writes.at(-1).values;
+      IDBObjectStore.prototype.getKey=()=>{throw Error('Consulta indisponível');};
+      await TeamBullsSyncHealth.publish();
+      return {keys,files,counts,unavailable:writes.at(-1).values};
+    }finally{IDBObjectStore.prototype.getKey=getKey;IDBObjectStore.prototype.get=get;}
+  });
+  expect(result.keys).toEqual(['freeMeal/student1/present','freeMeal/student1/missing']);
+  expect(result.files).toEqual([]);
+  expect(result.counts).toMatchObject({mealsPending:4,mealsFailed:2});
+  expect(result.unavailable).toMatchObject({mealsPending:4,mealsFailed:-1});
+  expect(JSON.stringify(result.counts)).not.toMatch(/freeMeal|private|student1/);
+});
+
+test('anexo ausente não bloqueia outra refeição nem apaga novas pendências durante o envio',async({page})=>{
+  await fixture(page);
+  await page.addScriptTag({content:core.slice(core.indexOf('const MEDIA_DB_NAME='),core.indexOf('function runWhenIdle('))
+    +core.slice(core.indexOf('function safePhotoDataUrl('),core.indexOf('\n',core.indexOf('function safePhotoDataUrl(')))
+    +'\n'+core.slice(core.indexOf('function normalizeFreeMealLog('),core.indexOf('async function loadFreeMealLogs('))});
+  const result=await page.evaluate(async()=>{
+    const base={pendingSync:true,userId:'student1',date:'2026-12-17'};
+    let local={freeMealLogs:['missing','present'].map(id=>({...base,id,photoKey:'freeMeal/student1/'+id}))};
+    const sent=[];
+    Object.assign(window,{
+      localFreeMealDbFor:()=>structuredClone(local),saveLocalFreeMealDb:(uid,db)=>{local=db;},
+      safePhotoPath:()=>'',cloudGet:async()=>({exists:false}),cloudWrite:async value=>value,
+      uploadCloudPhoto:async(kind,uid,id,data)=>{
+        sent.push([uid,id,data]);local.freeMealLogs.push({...base,id:'added'});return '';
+      },db:{collection:()=>({doc:()=>({set:()=>true})})}
+    });
+    await mediaPut('freeMeal/student1/present',new Blob(['abc'],{type:'image/jpeg'}));
+    await syncPendingFreeMealLogs('student1');
+    return {sent,pending:local.freeMealLogs.map(item=>[item.id,item.pendingSync])};
+  });
+  expect(result.sent).toEqual([['student1','present','data:image/jpeg;base64,YWJj']]);
+  expect(result.pending).toEqual([['missing',true],['present',false],['added',true]]);
 });
 
 test('o treinador distingue falhas, leituras antigas e parciais de filas vazias',async({page})=>{

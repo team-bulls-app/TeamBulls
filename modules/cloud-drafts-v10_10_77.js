@@ -32,19 +32,31 @@
     return db.collection('users').doc(s.subject).collection('draftOwners').doc(s.owner).collection('items').doc(item);
   }
   const changed=()=>window.dispatchEvent(new CustomEvent('team-bulls-draft-sync'));
-  function show(s,text){
+  function show(s,text,retry=false){
     const view=views.get(key(s));
-    if(valid(s)&&view?.current())view.message.textContent=text;
+    if(valid(s)&&view?.current()){
+      view.message.textContent=text;
+      view.retry.hidden=!retry;
+    }
   }
   const saved=s=>s.id.startsWith('modal-feedback|')?'Texto na nuvem · vídeos ficam neste aparelho':'Backup confirmado na nuvem';
-  function schedule(s,delay=1800){
+  function pending(s){
+    if(!conflicts.has(key(s)))show(s,online(s)?'Backup pendente':'Backup pendente · aguardando conexão');
+  }
+  function cancelTimer(id){
+    clearTimeout(timers.get(id)?.handle);timers.delete(id);
+  }
+  function schedule(s,delay=1800,backoff=false){
     if(!valid(s))return;
-    const id=key(s);clearTimeout(timers.get(id));
-    timers.set(id,setTimeout(()=>{timers.delete(id);void sync(s);},delay));
+    const id=key(s);cancelTimer(id);
+    const handle=setTimeout(()=>{timers.delete(id);void sync(s);},delay);
+    timers.set(id,{handle,backoff});
   }
   function queue(s){
     if(!valid(s))return;
-    show(s,'Backup pendente');changed();schedule(s);
+    changed();
+    if(conflicts.has(key(s)))return;
+    pending(s);schedule(s);
   }
   async function prepare(s,record){
     const payload=JSON.stringify({fields:record.fields.map(({key,type,label,value})=>({key,type,label,value})),
@@ -67,7 +79,7 @@
       const snapshot=await tx.get(ref);check(s);
       const old=snapshot.exists?snapshot.data():null;
       if(record&&old?.revision===record.backupRevision)return null;
-      if(old&&old.revision!==base&&(!record||Date.now()-old.updatedAt.toMillis()<=ttl)){
+      if(old&&old.revision!==base){
         // An unobserved revision belongs to another device. Never overwrite or
         // discard it in a background task, even if the client clock is ahead.
         return old;
@@ -115,21 +127,22 @@
         conflicts.delete(key(s));
         const view=views.get(key(s));
         if(view?.current())view.actions.hidden=true;
-        if((await storage().get(local(s)))?.backupRevision===revision)
-          show(s,record.mediaRequired?'Texto na nuvem · confira as fotos':saved(s));
+        if((await storage().get(local(s)))?.backupRevision===revision){
+          if(!view?.dirty())show(s,record.mediaRequired?'Texto na nuvem · confira as fotos':saved(s));
+        }
         else schedule(s);
       }catch(error){
         if(!valid(s))return;
         await storage().put(meta(s),{ack:info?.ack,removing:!!info?.removing,failed:true});
         const permanent=['invalid-photo','too-large','incomplete'].includes(error.message);
-        show(s,permanent?'Backup incompleto · confira o tamanho e as fotos':'Backup pendente · nova tentativa automática');
-        if(!permanent&&online(s))schedule(s,90000);
+        show(s,permanent?'Backup incompleto · confira o tamanho e as fotos':'Backup pendente · nova tentativa automática',!permanent);
+        if(!permanent&&online(s)&&!timers.has(key(s)))schedule(s,90000,true);
       }finally{changed();}
     });
   }
   async function clear(s){
     if(!valid(s))return;
-    const id=key(s);clearTimeout(timers.get(id));timers.delete(id);
+    const id=key(s);cancelTimer(id);
     views.delete(id);conflicts.delete(id);
     // Don't block the form or confirmation on a slow network.
     void serial(s,async()=>{
@@ -139,18 +152,20 @@
     }).catch(()=>{});
   }
   async function recover(s,revision,view){
-    if(!view.current()||!online(s))return;
+    if(!view.current())return;
+    if(!online(s)){show(s,'Reconecte para recuperar a cópia da nuvem.',true);return;}
     if(view.edited()&&!confirm('Substituir as alterações deste aparelho pela cópia da nuvem?'))return;
     const generation=view.generation();view.recover.disabled=true;
     try{
       const ref=await reference(s);
       const snap=await ref.get({source:'server'}),data=snap.data();check(s);
-      if(!data||data.revision!==revision||Date.now()-data.updatedAt.toMillis()>ttl)throw Error('changed');
+      if(!data||data.revision!==revision)throw Error('changed');
       const {fields,shape,mediaRequired,payment}=JSON.parse(data.payload),files=[];
       if(!Array.isArray(fields)||fields.some(f=>typeof f?.key!=='string'||!['string','boolean'].includes(typeof f.value)))throw Error('fields');
       const prefix=s.id.startsWith('modal-weekly-checkin|')?'weekly-photo-':'report-photo-';
       for(const [slot,digest] of Object.entries(data.photos)){
-        if(!view.current()||view.generation()!==generation)return;
+        if(!view.current())return;
+        if(view.generation()!==generation){show(s,'Há alterações novas. Confira antes de recuperar.');return;}
         const image=await ref.collection('media').doc(slot).get({source:'server'});check(s);
         const bytes=image.data()?.photo?.toUint8Array();
         if(!bytes||await hash(bytes)!==digest)throw Error('photo');
@@ -168,7 +183,7 @@
       if(!result.ok)throw Error('local');
       await storage().put(meta(s),{ack:revision});conflicts.delete(key(s));changed();
       if(view.current()){view.actions.hidden=true;show(s,'Recuperado da nuvem · confira antes de enviar');}
-    }catch{show(s,'Não foi possível recuperar esta versão. Reabra o formulário para tentar novamente.');}
+    }catch{show(s,'Não foi possível recuperar esta versão. Verifique a cópia da nuvem novamente.',true);}
     finally{view.recover.disabled=false;}
   }
   function offer(s,remote,conflict=false){
@@ -179,13 +194,17 @@
     view.actions.hidden=false;view.keep.hidden=!conflict;
     view.recover.onclick=()=>void serial(s,()=>recover(s,revision,view));
     view.keep.onclick=async()=>{
-      if(!view.current()||!online(s)||!confirm('Substituir a cópia da nuvem pelo rascunho deste aparelho?'))return;
+      if(!view.current())return;
+      if(!online(s)){show(s,'Reconecte para atualizar a cópia da nuvem.',true);return;}
+      if(!confirm('Substituir a cópia da nuvem pelo rascunho deste aparelho?'))return;
       if(!await view.save())return;
       if(view.current())void sync(s,revision);
     };
   }
   async function inspect(s,view){
-    if(!online(s)||!view.current())return;
+    if(!view.current())return;
+    if(!online(s)){show(s,'Nuvem indisponível · aguardando conexão',true);return;}
+    const id=key(s);
     try{
       const ref=await reference(s),snapshot=await ref.get({source:'server'});
       if(!online(s)||!view.current())return;
@@ -193,36 +212,56 @@
       if(!online(s)||!view.current()||info?.removing)return;
       const remote=snapshot.data();
       if(!remote){
+        conflicts.delete(id);
         view.actions.hidden=true;
         if(info?.ack&&info.ack===record?.backupRevision)show(s,'Cópia local · sem backup atual na nuvem');
-        if(record?.backupRevision&&info?.ack!==record.backupRevision)queue(s);
+        else if(record?.backupRevision){
+          if(!timers.has(id)&&!flights.has(id))queue(s);
+        }else if(!view.dirty())show(s,'');
         return;
       }
-      if(Date.now()-remote.updatedAt.toMillis()>ttl){
-        if(!record)void serial(s,()=>transfer(s,remote.revision,null)).catch(()=>{});
-        return;
-      }
+      // A device clock may be wrong. Never delete another device's backup on read.
+      if(!record&&Date.now()-remote.updatedAt.toMillis()>ttl)return;
       if(record?.backupRevision===remote.revision){
-        if(!view.edited())show(s,saved(s));
-        if(info?.ack!==remote.revision)schedule(s);
+        conflicts.delete(id);view.actions.hidden=true;
+        if(!view.dirty())show(s,record.mediaRequired?'Texto na nuvem · confira as fotos':saved(s));
+        if(info?.ack!==remote.revision&&!flights.has(id))schedule(s);
       }else if(remote.revision!==info?.ack||!record){
         offer(s,remote,!!record||view.edited());
+      }else if(record?.backupRevision&&!flights.has(id)&&!timers.has(id)){
+        conflicts.delete(id);queue(s);
       }
-    }catch{show(s,'Nuvem indisponível · rascunho local');}
+    }catch{if(view.current())show(s,'Não foi possível verificar a nuvem',true);}
+  }
+  async function retry(s,view){
+    if(!view.current()||view.retry.disabled)return;
+    if(!online(s)){show(s,'Aguardando conexão para verificar a nuvem',true);return;}
+    view.retry.disabled=true;
+    try{
+      const id=key(s);
+      if(!conflicts.has(id)){
+        cancelTimer(id);
+        await sync(s);
+      }
+      if(!timers.get(id)?.backoff)await inspect(s,view);
+    }finally{view.retry.disabled=false;}
   }
   function attach(s,bar,controls){
     if(!valid(s)||bar.querySelector('[data-backup]'))return;
     for(const [id,view] of views)if(!view.current())views.delete(id);
     const wrap=document.createElement('span');wrap.dataset.backup='1';
     wrap.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere;';
-    wrap.innerHTML='<span role="status"></span><span hidden><button type="button" data-cloud-recover>RECUPERAR DA NUVEM</button> <button type="button" data-cloud-keep>MANTER DESTE APARELHO</button></span>';
+    wrap.innerHTML='<span role="status"></span><button type="button" data-cloud-retry hidden>TENTAR NOVAMENTE</button><span hidden><button type="button" data-cloud-recover>RECUPERAR DA NUVEM</button> <button type="button" data-cloud-keep>MANTER DESTE APARELHO</button></span>';
     bar.append(wrap);
-    const view={...controls,scope:s,message:wrap.firstElementChild,actions:wrap.lastElementChild,recover:wrap.querySelector('[data-cloud-recover]'),keep:wrap.querySelector('[data-cloud-keep]')};
+    const view={...controls,scope:s,message:wrap.firstElementChild,actions:wrap.lastElementChild,retry:wrap.querySelector('[data-cloud-retry]'),recover:wrap.querySelector('[data-cloud-recover]'),keep:wrap.querySelector('[data-cloud-keep]')};
+    view.retry.onclick=()=>void retry(s,view);
     views.set(key(s),view);void inspect(s,view);
   }
-  async function outstanding(){
-    const store=storage();if(!store?.owner())return[];
-    const [records,infos]=await Promise.all([store.list('draft'),store.list('draft-sync')]);
+  async function outstanding(requireComplete=false){
+    const store=storage();if(!store?.owner())return null;
+    const {available,rows}=await store.listWithStatus();
+    if(requireComplete&&!available)return null;
+    const records=rows.filter(r=>r.kind==='draft'),infos=rows.filter(r=>r.kind==='draft-sync');
     const status=new Map(infos.map(i=>[key(i),i])),pending=new Map();
     for(const item of records){
       if(!valid(item)||!item.backupRevision)continue;
@@ -233,21 +272,24 @@
     return [...pending.values()];
   }
   async function summary(){
-    const list=await outstanding();return{pending:list.length,failed:list.filter(i=>i.failed).length};
+    const list=await outstanding(true);return list?{pending:list.length,failed:list.filter(i=>i.failed).length}:null;
   }
   let wakeTimer;
   function wake(){
     clearTimeout(wakeTimer);
     wakeTimer=setTimeout(async()=>{
       try{
-        for(const item of await outstanding()){
-          if(online(item)&&!timers.has(key(item))&&!flights.has(key(item))&&!conflicts.has(key(item)))await sync(item);
+        for(const item of await outstanding()||[]){
+          const id=key(item);
+          if(!online(item)||flights.has(id)||conflicts.has(id))continue;
+          if(timers.get(id)?.backoff)cancelTimer(id);
+          if(!timers.has(id))await sync(item);
         }
-        for(const view of views.values())if(view.current())void inspect(view.scope,view);
+        for(const view of views.values())if(view.current()&&!timers.get(key(view.scope))?.backoff)void inspect(view.scope,view);
       }catch{}
     },500);
   }
-  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud1',attach,queue,clear,summary,
+  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud2',attach,queue,clear,summary,pending,
     revision:s=>valid(s)?stamp():'',retry:wake});
   for(const name of ['online','pageshow','team-bulls-runtime-ready','team-bulls-student-runtime-ready','team-bulls-intelligence-ready'])window.addEventListener(name,wake);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});

@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate19';
+  const VERSION='10.10.57-submitstate20';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -63,6 +63,8 @@
 
   function restValue(value){
     if(value===null)return{nullValue:null};
+    // A consulta semanal pelo SDK devolve Timestamp em vez do timestampValue REST.
+    if(typeof value?.toDate==='function')return{timestampValue:value.toDate().toISOString()};
     if(Array.isArray(value))return{arrayValue:{values:value.map(restValue)}};
     if(typeof value==='string')return{stringValue:value};
     if(typeof value==='boolean')return{booleanValue:value};

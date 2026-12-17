@@ -174,6 +174,52 @@ test('student and trainer see Brasília time, nonempty answers and six confirmed
   expect(await page.evaluate(()=>metaReads)).toEqual([]);
 });
 
+test('JPEG markers alone cannot confirm a damaged image alongside valid photos',async({page})=>{
+  await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=2;
+    const jpeg=canvas.toDataURL('image/jpeg');
+    const bytes=atob(jpeg.split(',')[1]);
+    const damaged='data:image/jpeg;base64,'+btoa(bytes.slice(0,3)+'\x00'+bytes.slice(-2));
+    const photoIds=['a','b','c','d','e','f'];
+    for(const id of photoIds)fixturePhoto(id,{checkinId:'weekly-a',dataUrl:id==='c'?damaged:jpeg});
+    remote.weeklyCheckins.photoIds=photoIds;
+    await openStoredReport('weekly');
+  });
+  const receipt=page.locator('.tb-delivery-receipt');
+  await expect(receipt).toContainText('6 de 6 fotos vinculadas');
+  await expect(receipt.locator('.tb-report-photo-proof')).toHaveText('5 de 6 arquivos confirmados · Verificação incompleta');
+});
+
+test('student and trainer histories count the same distinct photo links as the receipt',async({page})=>{
+  await page.addScriptTag({content:[
+    'function openFeedbackModal(){}',
+    source('const jsArg=','\n'),
+    source('function renderWeeklyCheckinHistory(','const V102_OPEN_TS_QUEST='),
+    source('function renderQuestList(','async function openTsQuestionnaires('),
+    source('renderQuestList=function(cache,listId,emptyId,fromTrainer){','function cancelQuestionnaireRequest(')
+  ].join('\n')});
+  await page.addScriptTag({content:read('modules/workflow-controls-v10_10_10.js')});
+  await page.addScriptTag({content:read('modules/trainer-student-report-history-v10_10_55.js')});
+  await page.evaluate(async()=>{
+    document.body.insertAdjacentHTML('beforeend','<div id="ts-weekly-checkin-list"></div><div id="my-weekly-checkin-list"></div><div id="my-quest-list"></div><div id="my-quest-empty"></div>');
+    const monthly={...remote.questionnaires,reportType:'monthly',photoIds:['a',' a ','','b','bad/path','b']};
+    window.fetchWeeklyCheckins=async()=>[remote.weeklyCheckins];
+    db.collection=()=>({where(){return this;},limit(){return this;},get:async()=>({docs:[{id:monthly.id,data:()=>monthly}]})});
+    await TeamBullsTrainerStudentReportHistory.refresh();
+    CURRENT_USER={role:'student',uid:'student-a'};auth.currentUser.uid='student-a';
+    renderWeeklyCheckinHistory(WEEKLY_CHECKINS,'my-weekly-checkin-list');
+    MY_QUEST_CACHE=[monthly];
+    renderQuestList(MY_QUEST_CACHE,'my-quest-list','my-quest-empty',false);
+  });
+  const cards=page.locator('#ts-weekly-checkin-list .tb-update-history-card');
+  await expect(cards.filter({hasText:'RELATÓRIO SEMANAL'})).toContainText('0 fotos');
+  await expect(cards.filter({hasText:'ATUALIZAÇÃO MENSAL'})).toContainText('2 fotos');
+  await expect(page.locator('#my-weekly-checkin-list')).toContainText('0 fotos');
+  await expect(page.locator('#my-quest-list')).toContainText('2 fotos');
+  await page.locator('#my-quest-list .quest-card').click();
+  await expect(page.locator('.tb-delivery-receipt')).toContainText('2 de 6 fotos vinculadas');
+});
+
 test('photo proof rejects duplicate, cached, pending, missing and unrelated files while keeping the receipt readable',async({page})=>{
   await page.evaluate(async()=>{
     const ids=['ok','missing','wrong-student','wrong-parent','cached','pending'];

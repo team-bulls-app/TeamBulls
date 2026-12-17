@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerCalendar)return;
-  const VERSION='10.10.77-calendar1',SCREEN='screen-trainer-calendar';
+  const VERSION='10.10.77-calendar2',SCREEN='screen-trainer-calendar';
   const kinds={report:'Relatórios',due:'Vencimentos',payment:'Pagamentos',protocol:'Protocolos'};
   const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
   const html=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -84,29 +84,44 @@
     add(id,day,'report',request.kind==='manual'?'Relatório extra':'Relatório semanal',true);
   }
 
+  function updateDay(view){
+    const date=reportToday();
+    if(date===view.today)return false;
+    if(view.followToday||(!view.day&&view.month===view.today.slice(0,7)))view.month=date.slice(0,7);
+    if(view.followToday)view.day=date;
+    view.today=date;
+    return true;
+  }
+  function resume(){
+    if(document.hidden||!active(state)||!updateDay(state))return;
+    render();
+    void load(state);
+  }
   async function load(view){
     if(!active(view)||view.loading)return false;
+    if(updateDay(view))render();
+    const date=view.today;
     const status=node('[data-tc-status]'),refresh=node('[data-tc-refresh]');
     view.loading=refresh.disabled=true;
     status.textContent='Conferindo alunos e datas…';
     try{
       const roster=await read(db.collection('users').where('trainerId','==',view.uid).where('role','==','student'));
-      if(!active(view))return false;
+      if(!active(view)||date!==view.today)return false;
       const people=[];
       for(const doc of roster.docs){
         const row=doc.data();
-        if(row.trainerId!==view.uid||row.role!=='student'||row.status==='inactive')continue;
+        if(row.trainerId!==view.uid||row.role!=='student'||row.status!=='active')continue;
         const student=window.TeamBullsStudentAdministration?.identity?.({...row,uid:doc.id})||row;
         people.push({id:doc.id,name:String(student.name||'Aluno'),email:row.email||'',status:row.status});
       }
       people.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
-      const students=new Map(people.map(item=>[item.id,item])),events=[],errors=new Set(),date=reportToday();
+      const students=new Map(people.map(item=>[item.id,item])),events=[],errors=new Set();
       const add=(id,day,kind,title,due=false)=>{
         if(valid(day))events.push({id,day,kind,title,due});
       };
       // Revoga imediatamente a visualização de alunos sem vínculo na atualização.
       view.events=view.events.filter(row=>students.has(row.id));
-      view.students=students;view.today=date;
+      view.students=students;
       const select=node('[data-tc-person]'),previous=select.value;
       select.replaceChildren(new Option('Todos os alunos ativos',''),...people.map(person=>new Option(person.name,person.id)));
       if(students.has(previous))select.value=previous;
@@ -115,7 +130,7 @@
         .then(snapshot=>paymentEvents(students,snapshot.docs,view.uid,add)).catch(()=>errors.add('pagamentos'));
       let cursor=0,count=0;
       const worker=async()=>{
-        while(active(view)&&cursor<people.length){
+        while(active(view)&&date===view.today&&cursor<people.length){
           const person=people[cursor++];
           try{await studentEvents(person.id,view.uid,date,add,errors);}
           catch{errors.add('agendas');}
@@ -124,7 +139,7 @@
         }
       };
       await Promise.all([billing,...Array.from({length:Math.min(4,people.length)},worker)]);
-      if(!active(view))return false;
+      if(!active(view)||date!==view.today)return false;
       view.events=events.sort((a,b)=>a.day.localeCompare(b.day)||students.get(a.id).name.localeCompare(students.get(b.id).name,'pt-BR')||a.title.localeCompare(b.title,'pt-BR'));
       view.ready=true;
       status.textContent=errors.size?'Dados incompletos de '+[...errors].join(', ')+'. Toque em Atualizar para conferir novamente.':'';
@@ -136,7 +151,13 @@
         status.textContent='Não foi possível atualizar o calendário. '+(view.ready?'Exibindo a última consulta. ':'')+'Tente novamente em Atualizar.';
       }
       return false;
-    }finally{if(view===state)view.loading=refresh.disabled=false;}
+    }finally{
+      if(view===state){
+        view.loading=refresh.disabled=false;
+        // Uma leitura iniciada na véspera não pode substituir a agenda de hoje.
+        if(active(view)&&date!==view.today)void load(view);
+      }
+    }
   }
 
   function render(){
@@ -201,7 +222,9 @@
       }
       return;
     }
+    if(updateDay(state))void load(state);
     if(day||action==='month'||action==='today'||action==='prev'||action==='next'||action==='late'){
+      state.followToday=action==='today';
       state.day=day||'';
       state.late=action==='late';
       if(action==='prev'||action==='next'){
@@ -254,6 +277,7 @@
   }
 
   function clear(){
+    clearInterval(state?.dayTimer);
     state=null;
     if(!screen)return;
     node('[data-tc-status]').textContent='';
@@ -281,7 +305,7 @@
   }
   function start(uid){
     const today=reportToday();
-    state={uid,today,month:today.slice(0,7),day:'',kind:'',late:false,students:new Map(),events:[],limit:60};
+    state={uid,today,month:today.slice(0,7),day:'',kind:'',late:false,students:new Map(),events:[],limit:60,dayTimer:setInterval(resume,60000)};
     return load(state);
   }
   async function open(){
@@ -306,4 +330,6 @@
   window.TeamBullsTrainerCalendar=Object.freeze({version:VERSION,open});
   install();
   for(const event of ['team-bulls-runtime-state','team-bulls-runtime-ready','team-bulls-intelligence-ready','pageshow'])window.addEventListener(event,install);
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',resume);
 })();

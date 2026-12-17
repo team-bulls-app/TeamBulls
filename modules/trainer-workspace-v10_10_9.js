@@ -366,10 +366,10 @@
     syncReportViewerCaches(weekly,questionnaires);
     const parts=[];
     parts.push('<div class="tb-workspace-section">RELATÓRIOS SEMANAIS</div>');
-    if(weekly.length)parts.push(...weekly.slice(0,12).map(item=>{const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button type="button" class="tb-workspace-report" data-tb-weekly="${safe(item.id)}"><span><strong>${safe(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')}</strong><small>${safe(reportDateCaption(item,'weekly'))} · ${Number(item.weight||0)>0?safe(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${photos} foto(s)</small></span><span class="tb-workspace-status">ABRIR ›</span></button>`;}));
+    if(weekly.length)parts.push(...weekly.slice(0,12).map(item=>{const photos=reportLinkedPhotoIds(item).length;return`<button type="button" class="tb-workspace-report" data-tb-weekly="${safe(item.id)}"><span><strong>${safe(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')}</strong><small>${safe(reportDateCaption(item,'weekly'))} · ${Number(item.weight||0)>0?safe(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${photos} foto(s)</small></span><span class="tb-workspace-status">ABRIR ›</span></button>`;}));
     else parts.push('<div class="tb-workspace-empty">Nenhum relatório semanal enviado por este aluno.</div>');
     parts.push('<div class="tb-workspace-section">RELATÓRIOS SOLICITADOS</div>');
-    if(questionnaires.length)parts.push(...questionnaires.slice(0,12).map(q=>{const answered=!!q.answered,photos=Array.isArray(q.photoIds)?q.photoIds.length:0;return`<button type="button" class="tb-workspace-report" data-tb-questionnaire="${safe(q.id)}" ${answered?'':'disabled'}><span><strong>${safe(questionnaireLabel(q))}</strong><small>${safe(reportDateCaption(q,'questionnaire'))}${answered?` · ${photos} foto(s)`:''}</small></span><span class="tb-workspace-status">${answered?'ABRIR ›':safe(trainerRequestStatusLabel(q._requestState))}</span></button>`;}));
+    if(questionnaires.length)parts.push(...questionnaires.slice(0,12).map(q=>{const answered=!!q.answered,photos=reportReceiptCounts(q,'questionnaire').photos;return`<button type="button" class="tb-workspace-report" data-tb-questionnaire="${safe(q.id)}" ${answered?'':'disabled'}><span><strong>${safe(questionnaireLabel(q))}</strong><small>${safe(reportDateCaption(q,'questionnaire'))}${answered?` · ${photos} foto(s)`:''}</small></span><span class="tb-workspace-status">${answered?'ABRIR ›':safe(trainerRequestStatusLabel(q._requestState))}</span></button>`;}));
     else parts.push('<div class="tb-workspace-empty">Nenhuma solicitação de relatório encontrada.</div>');
     host.innerHTML=parts.join('');
     host.querySelectorAll('[data-tb-weekly]').forEach(button=>button.addEventListener('click',()=>{const id=button.dataset.tbWeekly;if(typeof viewWeeklyCheckin==='function')openExistingReport(()=>viewWeeklyCheckin(id),'modal-weekly-checkin-view');}));
@@ -541,7 +541,7 @@
     window.addEventListener('pageshow',scheduleDockSync,{passive:true});
     window.addEventListener('resize',scheduleDockSync,{passive:true});
     window.addEventListener('team-bulls-runtime-state',scheduleDockSync);
-    window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace9',sync:syncDock,restore:restoreWindow,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});
+    window.TeamBullsTrainerWorkspace=Object.freeze({version:'10.10.9-workspace10',sync:syncDock,restore:restoreWindow,openReports:openQuickReports,openNote:openPrivateNote,openPreviousWorkout,refreshReports:()=>loadQuickReports(true)});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
