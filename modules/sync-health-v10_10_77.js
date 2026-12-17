@@ -2,7 +2,7 @@
 (()=>{
   'use strict';
   if(window.TeamBullsSyncHealth)return;
-  const version='10.10.77-health1',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
+  const version='10.10.77-health2',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
   const day=86400000,retention=30*day,deviceLimit=12;
   const queues=[
     ['reports','Relatórios'],['drafts','Backup de rascunhos'],['sets','Séries'],
@@ -36,10 +36,8 @@
   async function reportStats(uid){
     const storage=window.TeamBullsWorkflowStorage;
     if(storage?.owner?.()!==uid)return;
-    const available=await storage.ready?.();
-    if(storage.owner()!==uid)return;
-    const rows=await storage.list();
-    if(storage.owner()!==uid||!Array.isArray(rows)||(!available&&!rows.length))return;
+    const {available,rows}=await storage.listWithStatus();
+    if(storage.owner()!==uid||!available||!Array.isArray(rows))return;
     // O recibo e a fila de envio podem descrever a mesma entrega. A fila é o estado mais atual.
     const items=new Map();
     for(const row of rows){
@@ -52,29 +50,51 @@
     }
     return {pending:items.size,failed:[...items.values()].filter(Boolean).length};
   }
-  function freeMealStats(uid,fallback){
-    try{
-      if(typeof localFreeMealDbFor!=='function')return fallback;
-      const logs=localFreeMealDbFor(uid)?.freeMealLogs||[];
-      const pending=logs.filter(item=>item?.pendingSync===true&&item.userId===uid);
-      // Não há registro separado de erros de rede nessa fila. Detecta somente anexos ausentes.
-      return {available:true,pending:pending.length,failed:pending.filter(item=>!item.photoKey&&!item.dataUrl).length};
-    }catch{return null;}
+  async function missingMealPhotos(scope,keys){
+    const database=await openMediaDb();
+    if(!database||session('student')?.key!==scope.key)return null;
+    // getKey verifica a existência do anexo sem carregar a foto.
+    return new Promise(resolve=>{
+      const tx=database.transaction(MEDIA_STORE,'readonly'),store=tx.objectStore(MEDIA_STORE);
+      let missing=0;
+      tx.onabort=tx.onerror=()=>resolve(null);
+      tx.oncomplete=()=>resolve(missing);
+      for(const key of keys){
+        const request=store.getKey(key);
+        request.onsuccess=()=>{if(request.result===undefined)missing++;};
+      }
+    });
+  }
+  async function freeMealStats(scope){
+    if(typeof localFreeMealDbFor!=='function')return;
+    const logs=localFreeMealDbFor(scope.uid)?.freeMealLogs||[];
+    const pending=logs.filter(item=>item?.pendingSync===true&&item.userId===scope.uid);
+    const keys=[];
+    let failed=0;
+    for(const item of pending){
+      if(typeof safePhotoDataUrl==='function'?safePhotoDataUrl(item.dataUrl):item.dataUrl)continue;
+      if(item.id&&item.photoKey==='freeMeal/'+scope.uid+'/'+item.id)keys.push(item.photoKey);
+      else failed++;
+    }
+    const missing=keys.length?await bounded(()=>missingMealPhotos(scope,keys),5500).catch(()=>null):0;
+    return {available:true,pending:pending.length,failed:missing===null?-1:failed+missing};
   }
   async function collect(scope){
-    const [reports,drafts,setsReady]=await Promise.all([
+    const [reports,drafts,setsReady,meals]=await Promise.all([
       bounded(()=>reportStats(scope.uid),5500).catch(()=>null),
       bounded(()=>window.TeamBullsCloudDrafts?.summary?.(),5500).catch(()=>null),
-      bounded(async()=>{await window.TeamBullsSessionPerformance?.ready?.(scope.uid);return true;},5500).catch(()=>false)
+      bounded(async()=>{await window.TeamBullsSessionPerformance?.ready?.(scope.uid);return true;},5500).catch(()=>false),
+      freeMealStats(scope).catch(()=>null)
     ]);
     if(session('student')?.key!==scope.key)return null;
     const stats=window.TeamBullsSupportDiagnostics?.syncStats?.()||{};
     const groups={reports,drafts,sets:setsReady&&stats.sessions,workouts:stats.workouts,foods:stats.foods,
-      meals:freeMealStats(scope.uid,stats.freeMeals)};
+      meals:meals===undefined?stats.freeMeals:meals};
     const counters={};
     for(const [name] of queues){
       const group=groups[name];
-      const data=(name==='reports'||name==='drafts'||group?.available===true)?group:null;
+      const available=group?.available??(name==='reports'||name==='drafts');
+      const data=available?group:null;
       counters[name+'Pending']=count(data?.pending);
       counters[name+'Failed']=count(data?.failed);
     }

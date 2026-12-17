@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__)return;
   window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__=true;
 
-  const VERSION='10.10.10-reportphotos4';
+  const VERSION='10.10.10-reportphotos5';
   let photoViewRequest=0;
 
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -46,12 +46,17 @@
   }
 
   async function confirmPhotoFile(record,current){
-    if(!record.serverRecord)return false;
+    if(!record.serverRecord||!current())return false;
     try{
-      // O envio atual grava o JPEG no próprio documento. Confira os marcadores
-      // sem decodificar a foto inteira outra vez nem baixar a versão ampliada.
-      if(record.dataUrl.startsWith('data:image/jpeg;base64,/9j/')&&
-         atob(record.dataUrl.slice(-8)).endsWith('\xff\xd9'))return true;
+      // Os marcadores podem sobreviver mesmo quando o conteúdo está corrompido.
+      if(record.dataUrl){
+        if(!record.dataUrl.startsWith('data:image/jpeg;base64,/9j/')||
+           !atob(record.dataUrl.slice(-8)).endsWith('\xff\xd9'))return false;
+        const image=new Image();
+        image.src=record.dataUrl;
+        await withTimeout(image.decode(),6000,'validar foto do relatório');
+        return image.naturalWidth>0&&image.naturalHeight>0;
+      }
       if(record.photoPath!==`progressPhotos/${record.userId}/${record.id}.jpg`)return false;
       const service=await withTimeout(ensureStorageService(),4500,'consultar armazenamento');
       if(!service||!current())return false;
@@ -62,9 +67,15 @@
 
   async function updatePhotoProof(proof,records,current){
     if(!proof||!current())return;
-    const files=await Promise.all(records.map(record=>confirmPhotoFile(record,current)));
+    // Consulte os metadados em paralelo e decodifique um JPEG por vez no celular.
+    const stored=records.filter(record=>!record.dataUrl).map(record=>confirmPhotoFile(record,current));
+    let count=0;
+    for(const record of records){
+      if(!current())return;
+      if(record.dataUrl&&await confirmPhotoFile(record,current))count++;
+    }
+    count+=(await Promise.all(stored)).filter(Boolean).length;
     if(!current()||!proof.isConnected)return;
-    const count=files.filter(Boolean).length;
     proof.dataset.verified=String(count===6);
     proof.textContent=count+' de 6 arquivos confirmados'+(count<6?' · Verificação incompleta':'');
   }

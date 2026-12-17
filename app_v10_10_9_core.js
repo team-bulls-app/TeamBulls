@@ -54,11 +54,17 @@ function rememberMediaObjectUrl(key,url){
 }
 async function mediaPut(key,value){
   const db=await openMediaDb();if(!db||!key)return false;
+  // Alguns ambientes WebKit permitem gravar bytes no IndexedDB, mas recusam Blob.
+  if(value instanceof Blob&&String(key).startsWith('freeMeal/')){
+    try{value={tbPhotoBytes:await value.arrayBuffer(),type:value.type};}catch{return false;}
+  }
   return new Promise(resolve=>{try{const tx=db.transaction(MEDIA_STORE,'readwrite');tx.objectStore(MEDIA_STORE).put(value,key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>resolve(false);tx.onabort=()=>resolve(false);}catch(error){resolve(false);}});
 }
 async function mediaGet(key){
   const db=await openMediaDb();if(!db||!key)return null;
-  return new Promise(resolve=>{try{const req=db.transaction(MEDIA_STORE,'readonly').objectStore(MEDIA_STORE).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>resolve(null);}catch(error){resolve(null);}});
+  const value=await new Promise(resolve=>{try{const req=db.transaction(MEDIA_STORE,'readonly').objectStore(MEDIA_STORE).get(key);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>resolve(null);}catch(error){resolve(null);}});
+  return value?.tbPhotoBytes instanceof ArrayBuffer&&String(key).startsWith('freeMeal/')
+    ?new Blob([value.tbPhotoBytes],{type:value.type}):value;
 }
 async function mediaDelete(key){
   if(MEDIA_OBJECT_URLS.has(key)){URL.revokeObjectURL(MEDIA_OBJECT_URLS.get(key));MEDIA_OBJECT_URLS.delete(key);}
@@ -3148,41 +3154,61 @@ function normalizeFreeMealLog(log){
   return{...log,id:String(log?.id||uid()),userId:String(log?.userId||''),date:String(log?.date||today()),mealName:String(log?.mealName||'Refeição livre').trim().slice(0,120),catalogItemId:String(log?.catalogItemId||'').slice(0,100),catalogItemName:String(log?.catalogItemName||'').trim().slice(0,100),portion:String(log?.portion||'').trim().slice(0,100),estimatedCalories:calories,notes:String(log?.notes||'').trim().slice(0,2000),dataUrl:safePhotoDataUrl(log?.dataUrl),photoPath:safePhotoPath(log?.photoPath),photoKey:String(log?.photoKey||'').slice(0,300),pendingSync:log?.pendingSync===true,createdAtLocal:Number(log?.createdAtLocal)||Date.now()};
 }
 async function syncPendingFreeMealLogs(userId){
-  if(MODE!=='cloud'||!userId||!navigator.onLine)return;
+  const active=()=>MODE==='cloud'&&userId&&navigator.onLine&&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===userId&&auth?.currentUser?.uid===userId;
+  if(!active())return;
   const localDb=localFreeMealDbFor(userId);
-  const pending=(localDb.freeMealLogs||[]).map(normalizeFreeMealLog).filter(log=>log.pendingSync&&log.userId===userId&&(log.dataUrl||log.photoKey));
+  const originals=new Map((localDb.freeMealLogs||[]).filter(log=>log.pendingSync&&log.userId===userId).map(log=>[log.id,log]));
+  const pending=[...originals.values()].map(normalizeFreeMealLog).filter(log=>log.dataUrl||log.photoKey);
   if(!pending.length)return;
-  let changed=false;
+  const confirmed=new Map();
   for(const log of pending){
     try{
+      if(!active())return;
       let dataUrl=log.dataUrl;
-      if(!dataUrl&&log.photoKey){const blob=await mediaGet(log.photoKey);dataUrl=await blobToDataUrl(blob);}
-      if(!safePhotoDataUrl(dataUrl))throw new Error('Foto local indisponível.');
+      if(!dataUrl&&log.photoKey==='freeMeal/'+userId+'/'+log.id){const blob=await mediaGet(log.photoKey);dataUrl=await blobToDataUrl(blob);}
+      // Anexo indisponível continua pendente sem bloquear as demais refeições.
+      if(!safePhotoDataUrl(dataUrl))continue;
+      if(!active())return;
       const ref=db.collection('freeMealLogs').doc(log.id),existing=await cloudGet(ref,'verificar refeição livre');
+      if(!active())return;
       if(!existing.exists){
         const photoPath=await uploadCloudPhoto('freeMealLogs',userId,log.id,dataUrl);
+        if(!active())return;
         const payload={userId,mealName:log.mealName,catalogItemId:log.catalogItemId,catalogItemName:log.catalogItemName,portion:log.portion,estimatedCalories:log.estimatedCalories,notes:log.notes,date:log.date,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
         if(photoPath)payload.photoPath=photoPath;else payload.dataUrl=dataUrl;
         await cloudWrite(ref.set(payload),'sincronizar refeição livre');log.photoPath=photoPath;log.dataUrl=photoPath?'':dataUrl;
       }
-      log.pendingSync=false;changed=true;
+      confirmed.set(log.id,log);
     }catch(e){console.warn('syncPendingFreeMealLogs',e);break;}
   }
-  if(changed){
-    localDb.freeMealLogs=(localDb.freeMealLogs||[]).map(entry=>{const synced=pending.find(log=>log.id===entry.id);return synced?{...entry,pendingSync:synced.pendingSync,photoPath:synced.photoPath||entry.photoPath||'',dataUrl:synced.photoPath?'':entry.dataUrl}:entry;});
-    saveLocalFreeMealDb(userId,localDb);
+  if(confirmed.size&&active()){
+    // Releia a fila para não apagar novos registros feitos durante o envio.
+    const latest=localFreeMealDbFor(userId);
+    latest.freeMealLogs=(latest.freeMealLogs||[]).map(entry=>{
+      const synced=confirmed.get(entry.id),original=originals.get(entry.id);
+      return synced&&entry.userId===userId&&entry.pendingSync&&entry.photoKey===original?.photoKey&&entry.dataUrl===original?.dataUrl
+        ?{...entry,pendingSync:false,photoPath:synced.photoPath||entry.photoPath||'',dataUrl:synced.photoPath?'':entry.dataUrl}:entry;
+    });
+    saveLocalFreeMealDb(userId,latest);
   }
 }
 async function loadFreeMealLogs(userId){
   const target=String(userId||CURRENT_USER?.uid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER),seq=++FREE_MEAL_LOG_LOAD_SEQ;
   const hydrateLocal=async logs=>{
-    let mutated=false;
+    const migrated=new Map();
     for(const log of logs){
       // Migra fotos antigas do localStorage para IndexedDB em segundo plano.
-      if(log.dataUrl&&!log.photoKey){const key=`freeMeal/${target}/${log.id}`;const blob=dataUrlToBlob(log.dataUrl);if(blob&&await mediaPut(key,blob)){log.photoKey=key;log.dataUrl='';mutated=true;}}
+      if(log.dataUrl&&!log.photoKey){const key=`freeMeal/${target}/${log.id}`;const blob=dataUrlToBlob(log.dataUrl);if(blob&&await mediaPut(key,blob)){migrated.set(log.id,{key,url:log.dataUrl});log.photoKey=key;log.dataUrl='';}}
       if(log.photoKey)log._photoSrc=await mediaObjectUrl(log.photoKey);
     }
-    if(mutated){const localDb=localFreeMealDbFor(target);localDb.freeMealLogs=logs.map(({_photoSrc,...log})=>log);saveLocalFreeMealDb(target,localDb);}
+    if(migrated.size){
+      const localDb=localFreeMealDbFor(target);
+      localDb.freeMealLogs=(localDb.freeMealLogs||[]).map(entry=>{
+        const photo=migrated.get(entry.id);
+        return photo&&!entry.photoKey&&entry.dataUrl===photo.url?{...entry,photoKey:photo.key,dataUrl:''}:entry;
+      });
+      saveLocalFreeMealDb(target,localDb);
+    }
     return logs;
   };
   if(MODE==='local'){
@@ -4687,7 +4713,7 @@ function renderQuestList(cache,listId,emptyId,fromTrainer){
   list.innerHTML=cache.map(q=>{
     const d=esc(reportDateCaption(q,'questionnaire'));
     const tap=q.answered?`viewQuestionnaire('${esc(q.id)}',${fromTrainer})`:(fromTrainer?'':`openAnswerQuestionnaire('${esc(q.id)}')`);
-    const photoCount=Array.isArray(q.photoIds)?q.photoIds.length:0;
+    const photoCount=reportReceiptCounts(q,'questionnaire').photos;
     const photoLabel=q.answered?(photoCount===6?'6 fotos':photoCount?photoCount+' fotos':'histórico sem fotos'):'6 fotos obrigatórias';
     return`<div class="quest-card" onclick="${tap}">
       <div class="quest-card-top"><span class="quest-card-date">${d}</span><span class="quest-status ${q.answered?'answered':'pending'}">${q.answered?'Respondido':'Aguardando'}</span></div>
@@ -4823,7 +4849,7 @@ async function openMyQuestionnaires(){
 async function viewQuestionnaire(qid,fromTrainer){
   const cache=fromTrainer?TS_QUEST_CACHE:MY_QUEST_CACHE;
   const q=cache.find(x=>x.id===qid);if(!q||!q.answered)return;
-  const photoIds=Array.isArray(q.photoIds)?q.photoIds.slice(0,6):[];
+  const photoIds=reportLinkedPhotoIds(q);
   const photoBlock=photoIds.length?`<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid">Carregando as ${photoIds.length} fotos...</div>`:'<div class="no-data-inline">Relatório histórico anterior à obrigatoriedade de seis fotos.</div>';
   const body=document.getElementById('quest-view-body');
   body.innerHTML=photoBlock+reportAnswerRows(q);
@@ -7917,7 +7943,7 @@ async function requestExtraWeeklyCheckin(){
 }
 function renderWeeklyCheckinHistory(items,listId){
   const list=document.getElementById(listId);if(!list)return;if(!items.length){list.innerHTML='<div class="no-data-inline">Nenhum relatório semanal enviado.</div>';return;}
-  list.innerHTML=items.map(item=>{const count=Array.isArray(item.photoIds)?item.photoIds.length:6;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
+  list.innerHTML=items.map(item=>{const count=reportLinkedPhotoIds(item).length;return`<button class="weekly-checkin-history-card" onclick="viewWeeklyCheckin(${jsArg(item.id)})"><div><span>${esc(reportDateCaption(item,'weekly'))}</span><strong>${item.requestKind==='manual'?'Relatório extra':'Relatório semanal'}</strong><small>${Number(item.weight)>0?esc(Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1}))+' kg · ':''}${count} fotos</small></div><span class="exercise-row-arrow">›</span></button>`;}).join('');
 }
 const V102_OPEN_TS_QUEST=openTsQuestionnaires;
 openTsQuestionnaires=async function(){await V102_OPEN_TS_QUEST();if(VIEW_STUDENT){const checkins=await fetchWeeklyCheckins(VIEW_STUDENT.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'ts-weekly-checkin-list');}};
@@ -7926,11 +7952,11 @@ openMyQuestionnaires=async function(){await V102_OPEN_MY_QUEST();if(CURRENT_USER
 async function viewWeeklyCheckin(id){
   const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;
   document.getElementById('weekly-checkin-view-title').textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';
-  const photoCount=Array.isArray(checkin.photoIds)?checkin.photoIds.length:6,host=document.getElementById('weekly-checkin-view-body');
+  const photoIds=reportLinkedPhotoIds(checkin),photoCount=photoIds.length,host=document.getElementById('weekly-checkin-view-body');
   host.innerHTML=`<div class="photo-weight-meta">PESO: ${Number(checkin.weight||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} kg</div><div class="checkin-view-photo-grid" id="checkin-view-photo-grid">Carregando ${photoCount===1?'a foto':`as ${photoCount} fotos`}...</div>`+reportAnswerRows(checkin);
   attachReportDetailDates(host,checkin,'weekly',CURRENT_USER?.role==='trainer');
   openModal('modal-weekly-checkin-view');
-  const photos=await Promise.all((checkin.photoIds||[]).slice(0,6).map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
+  const photos=await Promise.all(photoIds.map(async photoId=>{try{const doc=await cloudGet(db.collection('progressPhotos').doc(photoId),'foto do relatório');if(!doc.exists)return null;const record={...doc.data(),id:doc.id};const src=await resolvePhotoSource(record,{full:CURRENT_USER?.role==='trainer'});return src?{...record,src}:null;}catch(error){return null;}}));
   const grid=document.getElementById('checkin-view-photo-grid');if(!grid)return;grid.innerHTML=photos.filter(Boolean).map((photo,index)=>`<figure><img src="${esc(photo.src)}" alt="${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}"><figcaption>${esc(photo.pose||CHECKIN_POSES[index]||'Foto')}</figcaption></figure>`).join('')||'<div class="no-data-inline">As fotos não estão disponíveis neste momento.</div>';
 }
 
@@ -9790,7 +9816,7 @@ renderQuestList=function(cache,listId,emptyId,fromTrainer){
     const state=report.answered?'answered':monthly?(window.TeamBullsMonthlyReports?.status(report)||'loading'):'pending';
     const label=state==='answered'?'Respondido':state==='scheduled'?'Agendado':state==='superseded'?'Ciclo anterior':state==='loading'?'Atualizando':'Aguardando';
     const date=reportDateCaption(report,'questionnaire');
-    const tap=report.answered?`viewQuestionnaire(${jsArg(report.id)},${fromTrainer})`:(fromTrainer||state!=='pending'?'':`openAnswerQuestionnaire(${jsArg(report.id)})`),photoCount=Array.isArray(report.photoIds)?report.photoIds.length:0;
+    const tap=report.answered?`viewQuestionnaire(${jsArg(report.id)},${fromTrainer})`:(fromTrainer||state!=='pending'?'':`openAnswerQuestionnaire(${jsArg(report.id)})`),photoCount=reportLinkedPhotoIds(report).length;
     const details=[];if(v109ModeRequiresAnswers(mode))details.push(`${report.questions?.length||0} perguntas obrigatórias`);if(v109ModeRequiresPhotos(mode))details.push(report.answered?`${photoCount||0} fotos`:'6 fotos obrigatórias');
     const cancel=fromTrainer&&!report.answered?`<button type="button" class="btn-ghost" style="margin-top:8px" onclick="event.stopPropagation();cancelQuestionnaireRequest(${jsArg(report.id)})">CANCELAR SOLICITAÇÃO</button>`:'';
     return`<div class="quest-card" onclick="${tap}"><div class="quest-card-top"><span class="quest-card-date">${esc(date)} · ${esc(monthly?'Relatório mensal completo':v109ReportModeLabel(mode))}</span><span class="quest-status ${report.answered?'answered':'pending'}">${label}</span></div><div class="quest-card-preview">${details.join(' · ')||'Solicitação registrada'}</div>${cancel}</div>`;
@@ -9873,7 +9899,7 @@ submitQuestionnaireAnswers=async function(){
   finally{endAction('answer-questionnaire','modal-answer-quest');}
 };
 viewQuestionnaire=async function(qid,fromTrainer){
-  const cache=fromTrainer?TS_QUEST_CACHE:MY_QUEST_CACHE,report=cache.find(item=>item.id===qid);if(!report||!report.answered)return;const mode=v109ReportMode(report),photoIds=Array.isArray(report.photoIds)?report.photoIds.slice(0,6):[],parts=[];
+  const cache=fromTrainer?TS_QUEST_CACHE:MY_QUEST_CACHE,report=cache.find(item=>item.id===qid);if(!report||!report.answered)return;const mode=v109ReportMode(report),photoIds=v109ModeRequiresPhotos(mode)?reportLinkedPhotoIds(report):[],parts=[];
   if(v109ModeRequiresPhotos(mode))parts.push(photoIds.length?`<div class="section-header"><span class="section-label">Fotos do relatório</span></div><div class="checkin-view-photo-grid" id="questionnaire-view-photo-grid">Carregando as ${photoIds.length} fotos...</div>`:'<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>');
   if(v109ModeRequiresAnswers(mode))parts.push(reportAnswerRows(report));
   const title=document.getElementById('quest-view-title');if(title)title.textContent=v109ReportModeLabel(mode)+' respondido';

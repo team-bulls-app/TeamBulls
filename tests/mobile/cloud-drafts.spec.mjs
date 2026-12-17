@@ -8,6 +8,7 @@ async function start(page){
     window.remoteDrafts=new Map();
     window.firebase={firestore:{FieldValue:{serverTimestamp:()=>({toMillis:()=>Date.now()})},Blob:{fromUint8Array:bytes=>({toUint8Array:()=>bytes})}}};
     const ref=path=>({path,collection:k=>ref(path+'/'+k),doc:k=>ref(path+'/'+k),get:async()=>{
+      if(window.failRead)throw Error('unavailable');
       const d=remoteDrafts.get(path);return{exists:!!d,data:()=>d};
     }});
     window.db={collection:k=>ref(k),runTransaction:async fn=>{
@@ -70,4 +71,71 @@ test('falha preserva texto e retoma sem sobrescrever versão de outro dispositiv
   await expect(page.locator('textarea')).toHaveValue('nova alteração');
   page.once('dialog',dialog=>dialog.accept());await page.locator('[data-cloud-keep]').click();
   await expect.poll(()=>page.evaluate(()=>[...remoteDrafts.values()][0].payload)).toContain('nova alteração');
+});
+
+test('retoma o último texto após reconectar com o formulário fechado e confirma ao reabrir',async({page})=>{
+  await start(page);
+  await page.locator('textarea').fill('primeira versão');
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(()=>window.refuse=true);
+  await page.locator('textarea').fill('segunda versão após queda');
+  await expect(page.locator('[data-cloud-retry]')).toBeVisible();
+  await page.evaluate(()=>{
+    closeModal('modal-weekly-checkin');window.refuse=false;
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect.poll(()=>page.evaluate(()=>[...remoteDrafts.values()][0].payload)).toContain('segunda versão após queda');
+  await expect.poll(()=>page.evaluate(()=>TeamBullsCloudDrafts.summary())).toEqual({pending:0,failed:0});
+  await page.evaluate(()=>{document.querySelector('textarea').value='';openModal('modal-weekly-checkin');});
+  await expect(page.locator('[data-draft-recover]')).toBeVisible();
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+});
+
+test('recuperar cópia antiga ativa backup e nova tentativa sem redigitar ou misturar fotos',async({page})=>{
+  await start(page);
+  await page.evaluate(async()=>{
+    closeModal('modal-weekly-checkin');
+    const owner=CURRENT_USER.uid;
+    await TeamBullsWorkflowStorage.put({owner,subject:owner,kind:'draft',id:'modal-weekly-checkin|report-A'},
+      {fields:[{key:'id:|weekly:0',type:'textarea',label:'',value:'texto anterior'}],files:[]});
+    window.refuse=true;openModal('modal-weekly-checkin');
+  });
+  await page.locator('[data-draft-recover]').click();
+  await expect(page.locator('textarea')).toHaveValue('texto anterior');
+  await expect(page.locator('[data-cloud-retry]')).toBeVisible();
+  await page.evaluate(()=>window.refuse=false);
+  await page.locator('[data-cloud-retry]').click();
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(()=>{
+    const old=[...remoteDrafts.values()][0];
+    old.revision='e'.repeat(32);old.payload=old.payload.replace('texto anterior','outra versão');
+    WEEKLY_CHECKIN_FILES[4]=new File(['local'],'local.jpg',{type:'image/jpeg'});
+    const preview=document.createElement('img');preview.id='weekly-photo-preview-4';
+    preview.src='data:,';preview.className='active';document.querySelector('.modal-sheet').append(preview);
+  });
+  await page.locator('textarea').fill('nova versão local');
+  await expect(page.locator('[data-cloud-keep]')).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await page.locator('[data-cloud-recover]').click();
+  await expect(page.locator('textarea')).toHaveValue('outra versão');
+  await expect(page.locator('[data-backup]')).toContainText('Recuperado');
+  expect(await page.evaluate(()=>[WEEKLY_CHECKIN_FILES.filter(Boolean).length,document.querySelector('#weekly-photo-preview-4').hasAttribute('src')])).toEqual([0,false]);
+});
+
+test('leitura indisponível permite verificar novamente e preserva cópia de outro aparelho com relógio divergente',async({page})=>{
+  await start(page);
+  await page.locator('textarea').fill('outro aparelho');
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(()=>{
+    const old=[...remoteDrafts.values()][0];
+    old.revision='a'.repeat(32);old.updatedAt={toMillis:()=>Date.now()-91*86400000};
+    window.failRead=true;
+    closeModal('modal-weekly-checkin');openModal('modal-weekly-checkin');
+  });
+  await expect(page.locator('[data-cloud-retry]')).toBeVisible();
+  await page.evaluate(()=>window.failRead=false);
+  await page.locator('[data-cloud-retry]').click();
+  await expect(page.locator('[data-cloud-recover]')).toBeVisible();
+  await page.locator('textarea').fill('texto local');
+  await expect.poll(()=>page.evaluate(()=>TeamBullsCloudDrafts.summary())).toEqual({pending:1,failed:1});
+  expect(await page.evaluate(()=>[...remoteDrafts.values()][0].payload)).toContain('outro aparelho');
 });

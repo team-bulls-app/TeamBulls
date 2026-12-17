@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__)return;
   window.__TEAM_BULLS_TRAINER_STUDENT_REPORT_HISTORY_101055__=true;
 
-  const VERSION='10.10.55-studentreports6';
+  const VERSION='10.10.55-studentreports7';
   const MAX_REPORTS=500;
   const READ_TIMEOUT=6000;
   let installed=false;
@@ -41,7 +41,7 @@
     const date=reportDateCaption(item,'weekly');
     const title=item.requestKind==='manual'?'RELATÓRIO EXTRA':'RELATÓRIO SEMANAL';
     const weight=Number(item.weight)>0?Number(item.weight).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kg · ':'';
-    const photos=Array.isArray(item.photoIds)?item.photoIds.length:6;
+    const photos=reportLinkedPhotoIds(item).length;
     const details=weight+photos+' fotos';
     const feedback=typeof openFeedbackForWeeklyReport==='function'?'<button type="button" class="btn-add-set" onclick="event.stopPropagation();openFeedbackForWeeklyReport('+jsArg(item.id)+')">FEEDBACK EXTENSO</button>':'';
     return'<div class="tb-update-history-row"><button type="button" class="tb-update-history-card" onclick="viewWeeklyCheckin('+jsArg(item.id)+')"><span class="tb-update-history-main"><span class="tb-update-history-kicker"><span>'+date+'</span><span class="tb-update-history-type">'+title+'</span></span><span class="tb-update-history-detail">'+details+'</span></span><span aria-hidden="true">›</span></button>'+(feedback?'<div class="tb-update-history-actions">'+feedback+'</div>':'')+'</div>';
@@ -51,7 +51,7 @@
     const state=monthlyStatus(report),answered=report?.answered===true;
     const date=reportDateCaption(report,'questionnaire');
     const statusLabel=state==='answered'?'ENVIADO':state==='scheduled'?'AGENDADO':state==='superseded'?'CICLO ANTERIOR':state==='loading'?'ATUALIZANDO':'AGUARDANDO ALUNO';
-    const photos=Array.isArray(report.photoIds)?report.photoIds.length:0;
+    const photos=reportReceiptCounts(report,'questionnaire').photos;
     const questions=Array.isArray(report.questions)?report.questions.length:0;
     const detail=answered?questions+' perguntas · '+photos+' fotos'+(iso(report.dueDate)?' · vencimento '+fmtDate(report.dueDate):''):questions+' perguntas · 6 fotos obrigatórias';
     const action=answered&&typeof openFeedbackForQuestionnaireReport==='function'

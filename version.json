@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121603,
-  "revision": "health-delivery-drafts-calendar-1",
-  "publishedAt": "2026-12-16T19:31:41Z",
+  "build": 2026121701,
+  "revision": "four-tools-recovery-1",
+  "publishedAt": "2026-12-17T15:29:33Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Central de sincronização e calendário do treinador, comprovantes de entrega e recuperação de rascunhos privados pela conta."
+  "message": "Os backups retomam ao reconectar. A central indica leituras indisponíveis, os comprovantes verificam as fotos e o calendário atualiza os prazos na virada do dia."
 }

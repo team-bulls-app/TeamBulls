@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts6',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts7',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -96,7 +96,45 @@
     }catch{}
     return record;
   }
-  function schedule(state){if(state.restoring)return;state.revision++;keepQuick(state);state.dirty=true;status(state,'Guardando rascunho…');clearTimeout(state.timer);state.timer=setTimeout(()=>void save(state),300);}
+  function schedule(state){
+    if(state.restoring)return;
+    state.revision++;keepQuick(state);state.dirty=true;
+    status(state,'Guardando rascunho…');
+    window.TeamBullsCloudDrafts?.pending?.(state.scope);
+    clearTimeout(state.timer);state.timer=setTimeout(()=>void save(state),300);
+  }
+  function resetReportSlots(state){
+    const weekly=state.id==='modal-weekly-checkin';
+    if(!weekly&&state.id!=='modal-answer-quest')return;
+    // Also invalidate previews still being decoded on a slow device.
+    const files=weekly?value(()=>WEEKLY_CHECKIN_FILES):value(()=>QUESTIONNAIRE_REPORT_FILES);
+    if(Array.isArray(files))files.fill(null);
+    if(weekly&&typeof clearWeeklyCheckinPreviews==='function')clearWeeklyCheckinPreviews();
+    if(!weekly&&typeof resetQuestionnaireReportPhotos==='function')resetQuestionnaireReportPhotos();
+    const prefix=weekly?'weekly-photo-':'report-photo-',bulk=weekly?'tb-weekly-bulk-':'tb-questionnaire-bulk-';
+    for(let i=0;i<6;i++){
+      const input=state.modal.querySelector('#'+prefix+i),preview=state.modal.querySelector('#'+prefix+'preview-'+i);
+      if(input)input.value='';
+      if(preview){preview.removeAttribute('src');preview.classList.remove('active');delete preview.dataset.tbPhotoPreparing;}
+    }
+    const picker=state.modal.querySelector('#'+bulk+'input'),label=state.modal.querySelector('#'+bulk+'status');
+    if(picker)picker.value='';
+    if(label)label.textContent='Confira as fotos recuperadas abaixo.';
+  }
+  function restoreFile(state,item){
+    const input=document.getElementById(item.id);
+    if(!input||!state.modal.contains(input)||!(item.blob instanceof Blob))return false;
+    const file=new File([item.blob],item.name,{type:item.blob.type||'image/jpeg'});
+    try{
+      const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;
+      if(input.files?.length===1){input.dispatchEvent(new Event('change',{bubbles:true}));return true;}
+    }catch{}
+    // WebKit versions that cannot assign FileList can still use the normal preview handler.
+    const match=/^(weekly|report)-photo-([0-5])$/.exec(input.id);
+    const preview=match?.[1]==='weekly'?value(()=>previewWeeklyCheckinPhoto):value(()=>previewQuestionnaireReportPhoto);
+    if(!match||typeof preview!=='function')return false;
+    preview(Number(match[2]),{target:{files:[file]}});return true;
+  }
   async function restore(state,record){
     if(!same(state.scope,scope(state.id))||!state.modal.classList.contains('open'))return false;state.restoring=true;let skipped=0;
     try{
@@ -115,17 +153,34 @@
       apply();
       if(record.shape?.sets&&['modal-session','modal-edit-session'].includes(state.id)&&typeof addSetRow==='function'){for(let i=state.modal.querySelectorAll('.performed-set-row').length;i<Math.min(60,record.shape.sets);i++)(state.id==='modal-edit-session'?addEditSetRow:addSetRow)('','');apply();}
       if(record.shape?.prescription&&state.id==='modal-prescription'&&typeof addPrescriptionSetRow==='function'){for(let i=state.modal.querySelectorAll('.plan-set-row').length;i<Math.min(60,record.shape.prescription);i++)addPrescriptionSetRow();apply();}
-      for(const file of record.files||[]){if(!same(state.scope,scope(state.id)))return false;const input=document.getElementById(file.id);if(!input||!state.modal.contains(input))continue;try{const transfer=new DataTransfer();transfer.items.add(new File([file.blob],file.name,{type:file.blob.type||'image/jpeg'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));}catch{skipped++;}}
+      if(!same(state.scope,scope(state.id)))return false;
+      resetReportSlots(state);
+      for(const file of record.files||[]){try{if(!restoreFile(state,file))skipped++;}catch{skipped++;}}
       if(record.route?.payment)window.TeamBullsTrainerHub?.restorePaymentDraft?.(record.route.payment);
       state.bar.querySelector('[data-draft-recover]').hidden=true;status(state,skipped||record.mediaRequired?'Rascunho recuperado. Confira os campos atualizados e as seis fotos antes de enviar.':'Rascunho recuperado. Confira antes de salvar ou enviar.');return true;
     }finally{state.restoring=false;}
+  }
+  async function recoverLocal(state,record){
+    if(state.dirty||state.closed||states.get(state.id)!==state)return;
+    const generation=++state.revision;
+    if(!await restore(state,record)||state.revision!==generation)return;
+    state.bar.querySelector('[data-draft-discard]').hidden=true;
+    // Drafts saved before cloud backups were introduced have no revision.
+    // Preserve their original field keys and files even when the form changed.
+    if(record.backupRevision||!same(state.scope,scope(state.id)))return;
+    const backupRevision=window.TeamBullsCloudDrafts?.revision(state.scope);
+    if(!backupRevision)return;
+    const result=await store().put(state.scope,{...record,backupRevision});
+    if(result.ok&&generation===state.revision&&same(state.scope,scope(state.id))){
+      clearQuick(state);window.TeamBullsCloudDrafts.queue(state.scope);
+    }
   }
   function connect(state){
     const {scope:context,id,bar,modal}=state;
     const current=()=>!state.closed&&states.get(id)===state&&bar.isConnected&&modal.classList.contains('open')&&same(context,scope(id));
     if(!current())return;
     window.TeamBullsCloudDrafts?.attach(context,bar,{
-      current,edited:()=>state.dirty||!!state.hasDraft||state.revision>0,
+      current,dirty:()=>state.dirty,edited:()=>state.dirty||!!state.hasDraft||state.revision>0,
       generation:()=>state.revision,
       save:()=>state.dirty?save(state):Promise.resolve(!!state.hasDraft),
       apply:async record=>{
@@ -155,7 +210,8 @@
     }
     status(state,'Há um rascunho de '+new Date(record.updatedAt).toLocaleString('pt-BR')+'. Confira antes de recuperar.');
     const recover=bar.querySelector('[data-draft-recover]'),discard=bar.querySelector('[data-draft-discard]');recover.hidden=discard.hidden=false;
-    recover.onclick=()=>void restore(state,record);discard.onclick=async()=>{if(!same(context,scope(id))||!confirm(record.backupRevision?'Descartar o rascunho deste aparelho e a cópia correspondente na nuvem? Os envios confirmados serão mantidos.':'Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;await confirmed(id);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
+    recover.onclick=()=>void recoverLocal(state,record);
+    discard.onclick=async()=>{if(!same(context,scope(id))||!confirm(record.backupRevision?'Descartar o rascunho deste aparelho e a cópia correspondente na nuvem? Os envios confirmados serão mantidos.':'Descartar somente este rascunho do aparelho? Os registros salvos na conta serão mantidos.'))return;await confirmed(id);recover.hidden=discard.hidden=true;status(state,'Rascunho descartado.');};
   }
   async function confirmed(id){
     const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;
