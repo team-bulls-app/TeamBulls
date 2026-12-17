@@ -164,7 +164,8 @@
       if(!Array.isArray(fields)||fields.some(f=>typeof f?.key!=='string'||!['string','boolean'].includes(typeof f.value)))throw Error('fields');
       const prefix=s.id.startsWith('modal-weekly-checkin|')?'weekly-photo-':'report-photo-';
       for(const [slot,digest] of Object.entries(data.photos)){
-        if(!view.current()||view.generation()!==generation)return;
+        if(!view.current())return;
+        if(view.generation()!==generation){show(s,'Há alterações novas. Confira antes de recuperar.');return;}
         const image=await ref.collection('media').doc(slot).get({source:'server'});check(s);
         const bytes=image.data()?.photo?.toUint8Array();
         if(!bytes||await hash(bytes)!==digest)throw Error('photo');

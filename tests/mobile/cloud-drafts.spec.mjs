@@ -9,6 +9,7 @@ async function start(page){
     window.firebase={firestore:{FieldValue:{serverTimestamp:()=>({toMillis:()=>Date.now()})},Blob:{fromUint8Array:bytes=>({toUint8Array:()=>bytes})}}};
     const ref=path=>({path,collection:k=>ref(path+'/'+k),doc:k=>ref(path+'/'+k),get:async()=>{
       if(window.failRead)throw Error('unavailable');
+      if(window.holdPhoto&&path.includes('/media/'))await new Promise(resolve=>window.releasePhoto=resolve);
       const d=remoteDrafts.get(path);return{exists:!!d,data:()=>d};
     }});
     window.db={collection:k=>ref(k),runTransaction:async fn=>{
@@ -138,4 +139,34 @@ test('leitura indisponível permite verificar novamente e preserva cópia de out
   await page.locator('textarea').fill('texto local');
   await expect.poll(()=>page.evaluate(()=>TeamBullsCloudDrafts.summary())).toEqual({pending:1,failed:1});
   expect(await page.evaluate(()=>[...remoteDrafts.values()][0].payload)).toContain('outro aparelho');
+});
+
+test('salvar ao perder o foco permite recuperar uma foto lenta, mas digitar durante a leitura preserva o novo texto',async({page})=>{
+  await start(page);
+  await page.evaluate(()=>WEEKLY_CHECKIN_FILES=[new File(['foto'],'foto.jpg',{type:'image/jpeg'})]);
+  await page.locator('textarea').fill('primeira resposta');
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(()=>{
+    const data=[...remoteDrafts.values()][0];data.revision='b'.repeat(32);
+    data.payload=data.payload.replace('primeira resposta','outro celular');
+  });
+  await page.locator('textarea').fill('neste celular');
+  await expect(page.locator('[data-cloud-keep]')).toBeVisible();
+  for(const typing of [true,false]){
+    page.once('dialog',dialog=>dialog.accept());
+    await page.evaluate(()=>{
+      window.holdPhoto=true;window.releasePhoto=null;
+      document.querySelector('textarea').dispatchEvent(new Event('change',{bubbles:true}));
+      document.querySelector('[data-cloud-recover]').click();
+    });
+    await page.waitForFunction(()=>typeof window.releasePhoto==='function');
+    if(typing)await page.locator('textarea').fill('alteração durante o download');
+    await page.evaluate(()=>TeamBullsWorkflowDrafts.flush());
+    await expect(page.locator('[data-draft-status]')).toContainText('guardado');
+    await page.evaluate(()=>{window.holdPhoto=false;window.releasePhoto();});
+    await expect(page.locator('[data-cloud-recover]')).toBeEnabled();
+    await expect(page.locator('textarea')).toHaveValue(typing?'alteração durante o download':'outro celular');
+  }
+  await expect(page.locator('[data-backup]')).toContainText('Recuperado');
+  expect(await page.evaluate(()=>document.getElementById('weekly-photo-0').files.length)).toBe(1);
 });

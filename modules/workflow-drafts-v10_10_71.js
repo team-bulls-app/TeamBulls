@@ -98,7 +98,7 @@
   }
   function schedule(state){
     if(state.restoring)return;
-    state.revision++;keepQuick(state);state.dirty=true;
+    state.generation++;state.revision++;keepQuick(state);state.dirty=true;
     status(state,'Guardando rascunho…');
     window.TeamBullsCloudDrafts?.pending?.(state.scope);
     clearTimeout(state.timer);state.timer=setTimeout(()=>void save(state),300);
@@ -162,6 +162,7 @@
   }
   async function recoverLocal(state,record){
     if(state.dirty||state.closed||states.get(state.id)!==state)return;
+    state.generation++;
     const generation=++state.revision;
     if(!await restore(state,record)||state.revision!==generation)return;
     state.bar.querySelector('[data-draft-discard]').hidden=true;
@@ -181,11 +182,13 @@
     if(!current())return;
     window.TeamBullsCloudDrafts?.attach(context,bar,{
       current,dirty:()=>state.dirty,edited:()=>state.dirty||!!state.hasDraft||state.revision>0,
-      generation:()=>state.revision,
+      // Salvar após perder o foco não é uma nova edição. Só alterações no
+      // formulário devem interromper a recuperação de fotos em andamento.
+      generation:()=>state.generation,
       save:()=>state.dirty?save(state):Promise.resolve(!!state.hasDraft),
       apply:async record=>{
         if(!current())return false;
-        clearTimeout(state.timer);
+        clearTimeout(state.timer);state.revision++;
         if(!await restore(state,record))return false;
         clearQuick(state);state.dirty=false;state.hasDraft=true;
         bar.querySelector('[data-draft-discard]').hidden=true;
@@ -198,7 +201,7 @@
     const modal=document.getElementById(id),context=scope(id);if(!modal?.classList.contains('open')||!context)return;
     const previous=states.get(id);if(previous&&!previous.closed&&same(previous.scope,context)&&previous.bar?.isConnected){connect(previous);return;}
     if(previous){clearTimeout(previous.timer);previous.bar?.remove();}
-    const state={id,modal,scope:context,revision:0,dirty:false,restoring:false};states.set(id,state);
+    const state={id,modal,scope:context,revision:0,generation:0,dirty:false,restoring:false};states.set(id,state);
     const bar=document.createElement('section');bar.dataset.workflowDraftBar='1';bar.className='tb-workflow-draft';bar.innerHTML='<span data-draft-status role="status">Rascunho automático neste aparelho</span><button type="button" data-draft-recover hidden>RECUPERAR</button><button type="button" data-draft-discard hidden>DESCARTAR</button>';state.bar=bar;
     (modal.querySelector('.modal-title')||modal.querySelector('.modal-sheet')?.firstElementChild)?.insertAdjacentElement('afterend',bar);
     const record=latestDraft(state,await store()?.get(context));if(!same(context,scope(id))||states.get(id)!==state)return;
@@ -215,7 +218,7 @@
   }
   async function confirmed(id){
     const state=states.get(id);if(!state||state.scope.owner!==store()?.owner())return;
-    clearTimeout(state.timer);state.revision++;state.dirty=false;state.hasDraft=false;clearQuick(state);
+    clearTimeout(state.timer);state.generation++;state.revision++;state.dirty=false;state.hasDraft=false;clearQuick(state);
     await store().remove(state.scope);void window.TeamBullsCloudDrafts?.clear(state.scope);
     state.bar.querySelector('[data-backup]')?.remove();
   }
