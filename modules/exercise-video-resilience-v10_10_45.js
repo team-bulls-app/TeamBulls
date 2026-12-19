@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_EXERCISE_VIDEO_RESILIENCE_101045__)return;
   window.__TEAM_BULLS_EXERCISE_VIDEO_RESILIENCE_101045__=true;
 
-  const VERSION='10.10.45-video1';
+  const VERSION='10.10.45-video2';
   const STYLE_ID='tb-exercise-video-resilience-style';
   const HOSTS=['https://www.youtube.com','https://www.youtube-nocookie.com'];
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -20,6 +20,7 @@
       .tb-video-resilient .tb-video-actions>span{margin-right:auto}
       .tb-video-resilient .tb-video-open{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
       .tb-video-resilient .tb-video-state{padding:18px;text-align:center;color:#8f8580;font:700 9px/1.45 'DM Mono',monospace}
+      .tb-video-resilient [data-care-play]{min-height:46px;padding:10px 16px;font-weight:700;border-color:#aa3e49;color:#fff;background:#851f29}
     `;document.head.appendChild(style);
   }
 
@@ -79,6 +80,20 @@
     el.innerHTML=`<div class="video-box tb-video-resilient"><div class="tb-video-stage" data-tb-video-stage data-tb-video-host="0"><div class="tb-video-state">Preparando vídeo...</div></div><div class="video-box-link tb-video-actions"><span>${safe(label||'Vídeo do exercício')}</span><button class="video-box-edit-btn" type="button" data-tb-video-retry>↻ RECARREGAR</button><a class="video-box-edit-btn tb-video-open" href="${safe(directUrl(id))}" target="_blank" rel="noopener noreferrer">↗ ABRIR NO YOUTUBE</a>${editable?`<button class="video-box-edit-btn" type="button" onclick="openExerciseVideoModal(${typeof jsArg==='function'?jsArg(exerciseId):JSON.stringify(String(exerciseId))},${typeof jsArg==='function'?jsArg(resolvedUrl):JSON.stringify(String(resolvedUrl))})">EDITAR</button>`:''}</div></div>`;
     bindRetry(el,id,title);
     const stage=el.querySelector('[data-tb-video-stage]');
+    if(window.TeamBullsCareTools?.economy?.()){
+      const load=document.createElement('button');
+      load.type='button';load.className='video-box-edit-btn';load.dataset.carePlay='1';
+      load.textContent='CARREGAR VÍDEO';
+      const owner=CURRENT_USER?.uid;
+      load.addEventListener('click',()=>{
+        const allowed=CURRENT_USER?.role==='trainer'?MODE==='cloud':typeof canUseCatalogVideos==='function'&&canUseCatalogVideos();
+        if(!stage.isConnected||!allowed||owner!==CURRENT_USER?.uid)return;
+        load.disabled=true;
+        scheduleMount(stage,id,title);
+      });
+      stage.replaceChildren(load);
+      return;
+    }
     scheduleMount(stage,id,title);
   }
 

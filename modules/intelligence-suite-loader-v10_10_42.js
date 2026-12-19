@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite29';
+  const VERSION='10.10.58-intelsuite30';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -46,6 +46,11 @@
   for(const value of Object.values(specs))value.push(...workflowSpecs);
   const backup=['./modules/cloud-drafts-v10_10_77.js?v=10.10.77-cloud2',()=>window.TeamBullsCloudDrafts?.version==='10.10.77-cloud2'];
   for(const list of Object.values(specs))list.push(backup);
+  for(const list of Object.values(specs)){
+    list.push(['./modules/session-monitor-v10_10_78.js?v=10.10.78-monitor1',()=>window.TeamBullsSessionMonitor?.version==='10.10.78-monitor1']);
+    list.push(['./modules/templates-economy-v10_10_78.js?v=10.10.78-tools1',()=>window.TeamBullsCareTools?.version==='10.10.78-tools1']);
+  }
+  specs.trainer.push(['./modules/plan-history-v10_10_78.js?v=10.10.78-history1',()=>window.TeamBullsPlanHistory?.version==='10.10.78-history1']);
   for(const list of [specs.trainer,specs.student]){
     list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health2',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health2']);
   }

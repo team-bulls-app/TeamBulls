@@ -2,7 +2,7 @@
 'use strict';
 (function(){
   const TB=window.TeamBulls107;if(!TB)return;
-  let activeTab='overview',templateCache=[],versionCache=[],inviteCache=[],noticeCache=[];
+  let activeTab='overview',templateCache=[],inviteCache=[],noticeCache=[];
   const STUDENT_ALLOWED_TABS=new Set(['notices','sync']);
   const isTrainer=()=>CURRENT_USER?.role==='trainer';
   const studentCanOpen=tab=>STUDENT_ALLOWED_TABS.has(String(tab||''));
@@ -85,29 +85,20 @@
   }
   window.v107Undo=()=>TB.undo().then(()=>v107SelectTab('overview')).catch(error=>alert(error.message));
   window.v107Redo=()=>TB.redo().then(()=>v107SelectTab('overview')).catch(error=>alert(error.message));
+  async function historyFor(studentId){
+    if(!window.TeamBullsPlanHistory)await window.TeamBullsIntelligenceSuiteLoader?.load?.();
+    if(!window.TeamBullsPlanHistory||requireTrainerStudent()!==studentId)throw new Error('Histórico indisponível. Abra novamente o arquivo do aluno.');
+    return window.TeamBullsPlanHistory;
+  }
   window.v107CreateManualVersion=async function(){
-    const label=window.prompt('Nome deste ponto de restauração:','Versão manual — '+new Date().toLocaleDateString('pt-BR'));if(!label)return;
-    loading('Salvando versão completa...');try{const snapshot=await completeSnapshot();await TB.saveVersion(label,'manual',snapshot);showToast('✓ Versão completa salva');await renderVersions();}catch(error){alert(error.message);await renderOverview();}
+    try{const id=requireTrainerStudent(),history=await historyFor(id);if(await history.manual()&&VIEW_STUDENT?.uid===id)await v107SelectTab('versions');}
+    catch(error){alert(error.message);}
   };
-
-  async function loadVersions(){
-    const local=TB.getLocalVersions().map(item=>({...item,origin:'local'}));
-    if(CURRENT_USER?.role!=='trainer'||!VIEW_STUDENT?.uid||!await TB.ensureCloud())return local;
-    let cloud=[];try{
-      const snap=await cloudGet(db.collection('planVersions').where('trainerId','==',CURRENT_USER.uid).limit(180),'histórico de versões');
-      cloud=snap.docs.filter(doc=>String(doc.data().studentId||'')===String(VIEW_STUDENT.uid)).map(doc=>{const data=doc.data();return{...data,id:doc.id,createdAt:data.createdAt?.toDate?data.createdAt.toDate().toISOString():String(data.createdAt||''),origin:'cloud'};});
-    }catch(error){console.warn(error);}
-    const seen=new Set();return[...cloud,...local].sort((a,b)=>ms(b.createdAt)-ms(a.createdAt)).filter(item=>{const key=(item.snapshot?TB.snapshotHash(item.snapshot):'')+'_'+item.label+'_'+Math.floor(ms(item.createdAt)/60000);if(seen.has(key))return false;seen.add(key);return true;}).slice(0,60);
-  }
   async function renderVersions(token){
-    requireTrainerStudent();versionCache=await loadVersions();if(!renderIsCurrent(token,'versions'))return;const el=host();
-    const rows=versionCache.map((item,index)=>`<article class="v107-list-card"><div><strong>${escHtml(item.label||'Versão')}</strong><span>${TB.formatDateTime(item.createdAt)} · ${escHtml(item.source||'manual')} · ${item.origin==='cloud'?'nuvem':'aparelho'}</span><small>${item.snapshot?.workouts?.length||0} protocolos · hash ${escHtml(item.snapshot?TB.snapshotHash(item.snapshot):'—')}</small></div><button onclick="v107RestoreVersion(${index})">RESTAURAR</button></article>`).join('');
-    el.innerHTML=`<div class="v107-section-head"><div><h2>HISTÓRICO DE VERSÕES</h2><p>Restaura treinos e dietas. Registros de sessões, relatórios e fotos não são apagados.</p></div><button class="btn-primary" onclick="v107CreateManualVersion()">+ SALVAR VERSÃO</button></div>${rows||empty('Nenhuma versão salva','Faça uma alteração ou salve um ponto manual.')}`;
+    const studentId=requireTrainerStudent(),history=await historyFor(studentId);
+    const current=()=>renderIsCurrent(token,'versions')&&isTrainer()&&VIEW_STUDENT?.uid===studentId&&document.getElementById('screen-v107-operations')?.classList.contains('active');
+    if(current())await history.render(host(),current);
   }
-  window.v107RestoreVersion=function(index){
-    const item=versionCache[index];if(!item?.snapshot)return;
-    showConfirm('Restaurar versão',`Restaurar “${item.label}”? A estrutura atual será guardada para permitir desfazer.`,async()=>{loading('Restaurando versão e preservando históricos...');try{await TB.restoreSnapshot(item.snapshot,{label:item.label});await renderVersions();}catch(error){alert(error.message);await renderVersions();}});
-  };
 
   function renewAllIds(value){
     const data=TB.clone(value),map=new Map();

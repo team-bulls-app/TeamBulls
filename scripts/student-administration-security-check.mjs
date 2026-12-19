@@ -3,9 +3,14 @@ const read=p=>fs.readFileSync(p,'utf8');const digest=p=>createHash('sha256').upd
 const rulesPath='firebase/firestore_28_compacto.rules',rules=read(rulesPath).replace(/\r\n/g,'\n');
 const start=rules.indexOf('    // Only counters'),end=rules.indexOf('    function signedIn()');
 assert(start>0&&end>start);
-const original=rules.slice(0,start)+rules.slice(end);
+// Only the same-owner exercise creation path may change in this release.
+const withAtomicRestore="        && request.resource.data.workoutId is string\n        // Na restauração, o protocolo e os exercícios podem nascer juntos.\n        && ((workoutExists(request.resource.data.workoutId)\n          && workoutData(request.resource.data.workoutId).userId == request.resource.data.userId)\n          || (!workoutExists(request.resource.data.workoutId)\n          && getAfter(/databases/$(database)/documents/workouts/$(request.resource.data.workoutId)).data.userId == request.resource.data.userId))\n";
+const previousCondition="        && request.resource.data.workoutId is string\n        && workoutExists(request.resource.data.workoutId)\n        && workoutData(request.resource.data.workoutId).userId == request.resource.data.userId\n";
+assert(rules.includes(withAtomicRestore));
+const previous=rules.replace(withAtomicRestore,previousCondition);
+const original=previous.slice(0,start)+previous.slice(end);
 assert.equal(createHash('sha256').update(original).digest('hex'),'f162ac9c56ea44e38365441a4026885aa477a89238e124921363cd8b57865234','Rules 28 must retain approved access, including the written report date');
-assert.equal(digest(rulesPath),'2848ad0aa51245a54f4d643b8a291090ec932bd77a051bb2483f24693cb0f17b','Review access to private draft media and sync counts before changing the rules');
+assert.equal(createHash('sha256').update(previous).digest('hex'),'2848ad0aa51245a54f4d643b8a291090ec932bd77a051bb2483f24693cb0f17b','Review access to private draft media and sync counts before changing the rules');
 const additions=rules.slice(start,end);
 assert(additions.includes('match /users/{studentId}/syncHealth/{deviceId}')&&additions.includes('allow get, list: if activeOwner(studentId) || trainerOwns(studentId);'));
 assert(additions.includes('match /users/{subject}/draftOwners/{owner}/items/{item}')&&additions.includes('request.auth.uid == owner'));

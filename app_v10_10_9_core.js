@@ -1122,6 +1122,7 @@ function hydrateSecureImages(root=document,findRecord){
   const nodes=[...root.querySelectorAll('img[data-photo-record]')];
   const uid=CURRENT_USER?.uid;
   const load=async img=>{
+    if(globalThis.TeamBullsCareTools?.deferImage?.(img))return;
     if(!img.isConnected||CURRENT_USER?.uid!==uid||img.dataset.loaded==='1')return;
     img.dataset.loaded='1';
     const bucket=img.dataset.photoRecord==='progress'?PHOTOS_CACHE:FREE_MEAL_LOGS;
@@ -1602,6 +1603,7 @@ function ensureProfileGuard(userId){
   const receive=async snapshot=>{
     if(PROFILE_GUARD_STATE!==state)return;
     state.snapshot=snapshot;
+    globalThis.TeamBullsSessionMonitor?.check?.();
     if(trustedProfileSnapshot(snapshot)){
       if(!state.firstSettled){
         if(snapshot.exists)settleFirst(snapshot);
@@ -1748,6 +1750,7 @@ async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
     bootToAuth(isNetworkLikeError(error)?'O servidor não respondeu. Treinadores precisam de conexão; alunos podem usar o acesso offline já validado.':'Não foi possível validar este perfil. Entre novamente.');
   }finally{
     if(revision===AUTH_STATE_REVISION&&AUTH_PROCESSING_UID===user.uid)AUTH_PROCESSING_UID='';
+    globalThis.TeamBullsSessionMonitor?.check?.();
   }
 }
 function startAuthListener(){
@@ -1799,6 +1802,7 @@ function resetScreenScroll(target){
   }
 }
 function showScreen(id,expectedToken=null){
+  if(globalThis.TeamBullsSessionMonitor?.allow?.(id)===false)return false;
   if(/^(?:screen-trainer(?:-|$)|screen-ts-)/.test(id)&&CURRENT_USER?.role!=='trainer')return false;
   if(id!=='screen-ts-workout')closeModal('modal-training-recommendations');
   if(!['screen-trainer-student','screen-ts-workout','screen-ts-day','screen-ts-exercise'].includes(id))closeTrainerProgress();
@@ -1820,7 +1824,7 @@ function showScreen(id,expectedToken=null){
   display('fab-ts-workout',id==='screen-trainer-student');
   display('fab-ts-day-folder',id==='screen-ts-workout');
   display('fab-ts-exercise',id==='screen-ts-day');
-  display('fab-meals',id==='screen-meals'&&MODE==='local');
+  display('fab-meals',id==='screen-meals'&&canSelfManagePlan());
   display('fab-ts-meals',id==='screen-ts-meals');
   display('fab-photos',id==='screen-photos'&&!isReadonly);
   display('fab-free-meals',id==='screen-free-meals'&&CURRENT_USER?.role!=='trainer');
@@ -5128,6 +5132,7 @@ async function deleteTsExercise(eid){
    MODALS
 ══════════════════════════════════════════════════ */
 function openModal(id){
+  if(globalThis.TeamBullsSessionMonitor?.allow?.(id)===false)return false;
   if(id==='modal-exercise'){const button=document.getElementById('tb-progress-edit-access');if(button)button.hidden=!(CURRENT_USER?.role==='trainer'&&MODAL_TARGET==='student'&&VIEW_STUDENT?.uid);}
   document.getElementById(id).classList.add('open');
   if(id==='modal-workout'){document.getElementById(id).__tbWorkoutSaveToken=null;setWorkoutSaveStatus('');}
@@ -6132,6 +6137,7 @@ async function renderTrainerStudent(s){
   try{
     const structure=await fetchCloudStructure(studentUid);
     if(!current())return;
+    if(structure.source==='server')globalThis.TeamBullsPlanHistory?.observeWorkouts?.(studentUid,structure.workouts);
     const previous=VIEW_STUDENT.workouts||[];
     const selected=structure.source==='server'||!previous.length?structure.workouts:previous;
     const archived=loadSessionArchive(studentUid),workouts=hydrateWorkoutSessions(normalizeWorkoutCollection(selected),archived);
@@ -6601,7 +6607,7 @@ function setMusicPanelVisible(visible){
   APP_SETTINGS.musicDock=!!visible;saveAppSettings();applyAppSettings();
   if(visible){initLocalMusic();updateMusicUi();}
 }
-function resetAppSettings(){APP_SETTINGS={...SETTINGS_DEFAULTS};try{localStorage.removeItem(LIGHT_BACKGROUND_DEFAULT_MIGRATION_KEY);localStorage.removeItem(LIGHT_BACKGROUND_DEFAULT_MIGRATION_KEY_V2);}catch(e){}saveAppSettings();applyAppSettings();showToast('Configurações restauradas');}
+function resetAppSettings(){APP_SETTINGS={...SETTINGS_DEFAULTS};try{localStorage.removeItem(LIGHT_BACKGROUND_DEFAULT_MIGRATION_KEY);localStorage.removeItem(LIGHT_BACKGROUND_DEFAULT_MIGRATION_KEY_V2);}catch(e){}saveAppSettings();applyAppSettings();globalThis.TeamBullsCareTools?.resetEconomy?.();showToast('Configurações restauradas');}
 // Para adicionar novas músicas, inclua outro objeto nesta lista; a fila aleatória se adapta automaticamente.
 const MUSIC_TRACKS=[
   {id:'option-screen',url:'team-bulls-music-01-option-screen.mp3',title:'OPTION SCREEN — EXTENDED'},
@@ -6813,6 +6819,7 @@ function startMusicMonitor(){
   },delay);
 }
 function scheduleMusicOfflineCache(url){
+  if(globalThis.TeamBullsCareTools?.economy?.())return;
   if(!url||MUSIC_CACHE_REQUESTED.has(url)||!('serviceWorker' in navigator))return;
   const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
   if(connection?.saveData||/2g/.test(connection?.effectiveType||''))return;
@@ -7583,7 +7590,7 @@ function normalizeDietDocument(source){
 }
 function currentDiet(){return DIET_DOCUMENT.plans.find(plan=>String(plan.id)===String(CURRENT_DIET_ID))||null;}
 function dietCanEdit(context=DIET_CONTEXT){
-  if(context?.local)return MODE==='local'&&CURRENT_USER?.role!=='trainer';
+  if(context?.local)return MODE==='local'&&CURRENT_USER?.role!=='trainer'&&canSelfManagePlan();
   return MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&context?.trainer===true&&
     !!context.targetUid&&VIEW_STUDENT?.uid===context.targetUid;
 }
@@ -7603,6 +7610,7 @@ async function loadDietDocument(targetUid=null){
   try{
     const doc=await cloudGet(db.collection('mealPlans').doc(uidTarget),'dietas e suplementos');
     const normalized=normalizeDietDocument(doc.exists?doc.data():{});
+    if(doc.metadata?.fromCache!==true&&!doc.metadata?.hasPendingWrites)globalThis.TeamBullsPlanHistory?.observeDiet?.(uidTarget,normalized);
     cacheOwnDietDocument(uidTarget,normalized);
     return normalized;
   }catch(error){
@@ -7623,6 +7631,7 @@ async function persistNormalizedDietDocument(document,contextValue){
   const targetUid=context.targetUid;
   if(!targetUid)throw new Error('Aluno não identificado.');
   await cloudWrite(db.collection('mealPlans').doc(targetUid).set({plans:document.plans,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true}),'salvar dieta e suplementos');
+  globalThis.TeamBullsPlanHistory?.dietSaved?.(targetUid,document);
   return document;
 }
 async function persistDietDocumentDraft(source,context){
@@ -7649,9 +7658,9 @@ async function openMeals(){
   const owner=CURRENT_USER?.uid||LOCAL_OWNER_UID;
   const diet=await loadDietDocument(targetUid);
   if(!isNavigationCurrent(navigation)||(CURRENT_USER?.uid||LOCAL_OWNER_UID)!==owner||cloud!==(MODE==='cloud'))return;
-  DIET_CONTEXT={targetUid,trainer:false,local:!cloud};DIET_DOCUMENT=diet;
-  document.getElementById('meals-readonly-note').style.display=cloud?'block':'none';
-  document.getElementById('meals-empty-hint').textContent=cloud?'Seu treinador ainda não montou sua dieta':'Toque em + NOVA DIETA para começar';
+  DIET_CONTEXT={targetUid,trainer:false,local:!cloud&&canSelfManagePlan()};DIET_DOCUMENT=diet;
+  document.getElementById('meals-readonly-note').style.display=!DIET_CONTEXT.local?'block':'none';
+  document.getElementById('meals-empty-hint').textContent=!DIET_CONTEXT.local?'Seu treinador ainda não montou sua dieta':'Toque em + NOVA DIETA para começar';
   renderDietList('meals-list','meals-empty',false);showScreen('screen-meals',navigation);
 }
 async function openTsMeals(){
@@ -7664,6 +7673,7 @@ async function openTsMeals(){
   renderDietList('ts-meals-list','ts-meals-empty',true);showScreen('screen-ts-meals',navigation);
 }
 async function openDietDetail(id,trainerMode=false){
+  if(trainerMode&&(!DIET_CONTEXT.trainer||!dietCanEdit()))return false;
   const plan=DIET_DOCUMENT.plans.find(item=>String(item.id)===String(id));if(!plan)return;
   CURRENT_DIET_ID=plan.id;
   const targetUid=DIET_CONTEXT.targetUid;
@@ -7676,7 +7686,7 @@ async function openDietDetail(id,trainerMode=false){
     document.getElementById('ts-diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Plano atual do aluno</span>':'<span>Dieta anterior preservada</span>');
     renderMealsList();renderDietSupportTables('ts-diet-support-tables',plan,true);showScreen('screen-ts-diet-detail');
   }else{
-    const canEdit=DIET_CONTEXT.local;
+    const canEdit=DIET_CONTEXT.local&&canSelfManagePlan();
     MEAL_CTX={listId:'diet-meals-list',emptyId:'diet-meals-empty',canEditContent:canEdit,canToggleDone:true,targetUid};
     document.getElementById('diet-detail-title').textContent=plan.name.toUpperCase();
     document.getElementById('diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Siga este plano como dieta atual</span>':'<span>Dieta anterior disponível para consulta</span>');
@@ -7748,7 +7758,7 @@ const V102_SHOW_SCREEN=showScreen;
 showScreen=function(id,expectedToken=null){
   const result=V102_SHOW_SCREEN(id,expectedToken);if(!result)return result;
   const set=(elementId,visible)=>{const element=document.getElementById(elementId);if(element)element.style.display=visible?'flex':'none';};
-  set('fab-diet-meal',id==='screen-diet-detail'&&DIET_CONTEXT.local);
+  set('fab-diet-meal',id==='screen-diet-detail'&&DIET_CONTEXT.local&&canSelfManagePlan());
   set('fab-ts-diet-meal',id==='screen-ts-diet-detail'&&DIET_CONTEXT.trainer);
   return result;
 };
@@ -8293,7 +8303,7 @@ openDietDetail=async function(id,trainerMode=false){
   MEAL_COMPLETIONS_TODAY=completions;
   const cycle=`<span>INÍCIO <b>${esc(fmt(plan.startDate))}</b></span><span>ATUALIZAÇÃO <b>${esc(fmt(plan.updateDate))}</b></span><span>SEMANA <b>${v104CycleWeek(plan.startDate,today())}/8</b></span>`;
   if(trainerMode){MEAL_CTX={listId:'ts-diet-meals-list',emptyId:'ts-diet-meals-empty',canEditContent:true,canToggleDone:false,targetUid};document.getElementById('ts-diet-detail-title').textContent=plan.name.toUpperCase();document.getElementById('ts-diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Plano atual do aluno</span>':'<span>Dieta anterior preservada</span>');document.getElementById('ts-diet-cycle-summary').innerHTML=cycle;renderDietVariantTabs(true);v104ActivateVariantMeals(true);renderDietSupportTables('ts-diet-support-tables',plan,true);showScreen('screen-ts-diet-detail');}
-  else{const canEdit=DIET_CONTEXT.local;MEAL_CTX={listId:'diet-meals-list',emptyId:'diet-meals-empty',canEditContent:canEdit,canToggleDone:true,targetUid};document.getElementById('diet-detail-title').textContent=plan.name.toUpperCase();document.getElementById('diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Siga este plano como dieta atual</span>':'<span>Dieta anterior disponível para consulta</span>');document.getElementById('diet-cycle-summary').innerHTML=cycle;renderDietVariantTabs(false);v104ActivateVariantMeals(false);renderDietSupportTables('diet-support-tables',plan,canEdit);showScreen('screen-diet-detail');}
+  else{const canEdit=DIET_CONTEXT.local&&canSelfManagePlan();MEAL_CTX={listId:'diet-meals-list',emptyId:'diet-meals-empty',canEditContent:canEdit,canToggleDone:true,targetUid};document.getElementById('diet-detail-title').textContent=plan.name.toUpperCase();document.getElementById('diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Siga este plano como dieta atual</span>':'<span>Dieta anterior disponível para consulta</span>');document.getElementById('diet-cycle-summary').innerHTML=cycle;renderDietVariantTabs(false);v104ActivateVariantMeals(false);renderDietSupportTables('diet-support-tables',plan,canEdit);showScreen('screen-diet-detail');}
 };
 openAddDietModal=function(){if(!dietCanEdit())return;EDIT_DIET_PLAN_ID='';document.getElementById('modal-diet-title').textContent='Nova dieta';document.getElementById('input-diet-name').value='';document.getElementById('input-diet-active').value=DIET_DOCUMENT.plans.length?'false':'true';const start=today();document.getElementById('input-diet-start-date').value=start;document.getElementById('input-diet-update-date').value=addDaysIso(start,28);document.getElementById('btn-delete-diet').style.display='none';openModal('modal-diet');};
 openEditDietModal=function(id=CURRENT_DIET_ID){if(!dietCanEdit())return;const plan=DIET_DOCUMENT.plans.find(item=>String(item.id)===String(id));if(!plan)return;EDIT_DIET_PLAN_ID=plan.id;document.getElementById('modal-diet-title').textContent='Editar dieta';document.getElementById('input-diet-name').value=plan.name;document.getElementById('input-diet-active').value=String(plan.isActive);document.getElementById('input-diet-start-date').value=v104DateOr(plan.startDate,today());document.getElementById('input-diet-update-date').value=v104DateOr(plan.updateDate,addDaysIso(plan.startDate,28));document.getElementById('btn-delete-diet').style.display='block';openModal('modal-diet');};

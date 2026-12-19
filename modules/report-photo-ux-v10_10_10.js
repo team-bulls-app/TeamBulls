@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__)return;
   window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__=true;
 
-  const VERSION='10.10.10-reportphotos5';
+  const VERSION='10.10.10-reportphotos6';
   let photoViewRequest=0;
 
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -106,6 +106,8 @@
     const current=()=>grid.isConnected&&grid.closest('.modal-backdrop')?.classList.contains('open')&&CURRENT_USER?.uid===viewer&&NAVIGATION_SEQ===navigation;
     if(!ids.length){grid.innerHTML='<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>';return;}
     const proof=grid.parentElement?.querySelector('.tb-report-photo-proof');
+    const help=grid.parentElement?.querySelector('.tb-report-photo-help');
+    if(help&&window.TeamBullsCareTools?.economy?.())help.textContent='Conexão econômica ativa. Toque na posição desejada para abrir a foto.';
     if(proof){proof.setAttribute('aria-live','polite');proof.textContent='Conferindo arquivos…';}
     grid.innerHTML=ids.map(()=>'<div class="tb-report-photo-skeleton" aria-hidden="true"></div>').join('');
     const records=await fetchMissingRecords(uid,ids);
@@ -173,7 +175,7 @@
       const deleteButton=document.getElementById('btn-delete-photo');if(deleteButton)deleteButton.style.display=(readonly||p.checkinId||p.reportId||p.questionnaireId)?'none':'block';
       if(!document.getElementById('modal-photo-view')?.classList.contains('open'))openModal('modal-photo-view');
       let fullReady=false;const context=capturePhotoReadContext(p),result=base.apply(this,arguments),viewerRequest=PHOTO_VIEW_REQUEST;
-      if(!p.hasLegacyProgressImage)Promise.resolve(resolvePhotoSource(p,{full:false})).then(src=>{
+      if(!p.hasLegacyProgressImage&&!window.TeamBullsCareTools?.economy?.())Promise.resolve(resolvePhotoSource(p,{full:false})).then(src=>{
         if(!fullReady&&request===photoViewRequest&&viewerRequest===PHOTO_VIEW_REQUEST&&photoReadContextCurrent(context)&&String(CUR_PHOTO_ID)===String(pid)&&document.getElementById('modal-photo-view')?.classList.contains('open')&&src&&img)img.src=src;
       }).catch(()=>{});
       try{const opened=await result;fullReady=opened===true;return opened;}

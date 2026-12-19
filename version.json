@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121701,
-  "revision": "four-tools-recovery-1",
-  "publishedAt": "2026-12-17T15:29:33Z",
+  "build": 2026121801,
+  "revision": "care-history-permissions-1",
+  "publishedAt": "2026-12-19T19:32:54Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Os backups retomam ao reconectar. A central indica leituras indisponíveis, os comprovantes verificam as fotos e o calendário atualiza os prazos na virada do dia."
+  "message": "Histórico de dietas e treinos, adesão semanal, comparação de relatórios, modelos de feedback, monitoramento de acesso e conexão econômica."
 }

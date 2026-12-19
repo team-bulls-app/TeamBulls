@@ -2,8 +2,9 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerEvolution)return;
-  const VERSION='10.10.75-evolution2',SCREEN='screen-trainer-evolution';
-  const POSES=['Frente','Costas','Lado direito','Lado esquerdo','Frente contraída','Costas contraída'];
+  const VERSION='10.10.75-evolution3',SCREEN='screen-trainer-evolution';
+  const POSES=['Frente','Costas','Lado direito','Lado esquerdo','Lado direito braços estendidos','Lado esquerdo braços estendidos'];
+  const economy=()=>window.TeamBullsCareTools?.economy?.()===true;
   const number=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
   const safeId=/^[A-Za-z0-9_-]{1,190}$/;
   const dateOk=value=>/^\d{4}-\d{2}-\d{2}$/.test(value||'');
@@ -34,13 +35,42 @@
       return data?.[field]===uid?[{...data,id:doc.id}]:[];
     });
   }
+  function questionKey(text){
+    return String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+      .replace(/^\s*\d+[.)]\s+/,'').replace(/[.:?]+$/,'').trim().replace(/\s+/g,' ');
+  }
+  function answersFor(item){
+    const answers=new Map(),seen=new Map();
+    if(!Array.isArray(item.questions)||!Array.isArray(item.answers))return answers;
+    item.questions.forEach((label,index)=>{
+      if(typeof label!=='string'||!label.trim()||isReportDateQuestion(label))return;
+      const text=typeof item.answers[index]==='string'?item.answers[index].trim():'';
+      const key=questionKey(label),order=(seen.get(key)||0)+1;
+      seen.set(key,order);
+      answers.set(key+'#'+order,{label,text});
+    });
+    return answers;
+  }
+  function comparisonWeight(item,answers){
+    if(typeof item.weight==='number'&&item.weight>=20&&item.weight<=500)return item.weight;
+    // Monthly reports may only have the current weight in the answer itself.
+    for(const {label,text} of answers.values()){
+      if(!/^peso atual(?: \(?em jejum,? ao acordar\)?)?(?: \(kg\))?$/.test(questionKey(label)))continue;
+      const match=/^(\d{1,3}(?:[,.]\d{1,2})?)\s*(?:kg)?$/i.exec(text);
+      if(!match)continue;
+      const value=Number(match[1].replace(',','.'));
+      if(value>=20&&value<=500)return value;
+    }
+    return null;
+  }
   function report(type,item){
     const date=reportDeliveryDate(item,type);
     const title=type==='weekly'?(item.requestKind==='manual'?'Relatório extra':'Relatório semanal')
       :item.reportType==='monthly'?'Relatório mensal':'Outro relatório';
-    const weight=typeof item.weight==='number'&&Number.isFinite(item.weight)&&item.weight>=20&&item.weight<=500?item.weight:null;
-    const photos=Array.isArray(item.photoIds)?item.photoIds.slice(0,6).map(id=>safeId.test(String(id||''))?String(id):''):[];
-    return {id:type+':'+item.id,reportId:item.id,date:dateOk(date)?date:'',title,weight,photos};
+    const answers=answersFor(item),weight=comparisonWeight(item,answers);
+    const photos=Array.isArray(item.photoIds)?item.photoIds.slice(0,6).map((id,i,list)=>typeof id==='string'&&safeId.test(id)&&list.indexOf(id)===i?id:''):[];
+    const stamp=reportTimestampMillis(type==='weekly'?item.createdAt:item.answeredAt);
+    return {id:type+':'+item.id,reportId:item.id,date:dateOk(date)?date:'',stamp:Number.isFinite(stamp)?stamp:0,title,weight,photos,answers};
   }
   function chart(values,label,unit){
     const points=values.filter(item=>dateOk(item.date)&&Number.isFinite(Date.parse(item.date))&&Number.isFinite(item.value));
@@ -78,7 +108,8 @@
       '.tev-controls label,.tev-panel label{display:block;color:var(--text-dim);font-size:13px;min-width:0}',
       '.tev-content .form-input{display:block;width:100%;min-height:44px;margin-top:5px}',
       '.tev-content button{min-height:44px}',
-      '.tev-tabs{grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 12px}',
+      '.tev-tabs{grid-template-columns:repeat(5,minmax(0,1fr));margin:16px 0 12px}',
+      '@media(max-width:580px){.tev-tabs{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}.tev-tab{grid-column:span 2}.tev-tab:nth-child(n+4){grid-column:span 3}}',
       '.tev-tab{padding:7px 5px;color:var(--text);white-space:normal;border-radius:var(--radius-sm,8px)}',
       '.tev-tab[aria-pressed=true]{background:var(--accent-dim,#41151c);border-color:var(--accent)}',
       '.tev-panel{min-width:0;background:var(--card);border:1px solid var(--border-l,var(--border));border-radius:var(--radius,12px);padding:clamp(12px,3vw,24px);margin-top:10px}',
@@ -105,7 +136,16 @@
       '.tev-photo-pair{grid-template-columns:repeat(var(--tev-images,1),minmax(0,1fr))}',
       '.tev-photo-pair figure{min-width:0;margin:0;background:var(--surface);padding:5px;border-radius:var(--radius-sm,8px)}',
       '.tev-photo-pair img{display:block;width:100%;height:clamp(140px,42vw,440px);object-fit:contain;object-position:center}',
-      '.tev-photo-pair figcaption{margin:6px 4px;font-size:12px;overflow-wrap:anywhere;color:var(--text-dim)}'
+      '.tev-photo-pair figcaption{margin:6px 4px;font-size:12px;overflow-wrap:anywhere;color:var(--text-dim)}',
+      '.tev-note,.tev-change small{font-size:13px;line-height:1.5;color:var(--text-dim);margin:8px 0}',
+      '.tev-panel h3{font-size:16px;margin:16px 0 9px}.tev-panel summary{padding-block:7px;line-height:1.4}',
+      '.tev-week,.tev-performance{display:grid;align-items:center;grid-template-columns:minmax(95px,1.45fr) repeat(3,minmax(0,1fr));gap:5px;padding:11px 0;border-top:1px solid var(--border);font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}',
+      '.tev-week>*:not(:first-child),.tev-performance>*:not(:first-child){text-align:center}.tev-week small{display:block;font-size:12px;color:var(--text-dim)}',
+      '.tev-head{font-size:12px;color:var(--text-dim);line-height:1.4}.tev-week:first-of-type{border-top:0}',
+      '.tev-edit{color:var(--accent);font-weight:700}.tev-change{border-radius:var(--radius-sm,8px);background:var(--surface);padding:12px;margin-block:9px;overflow-wrap:anywhere;font-size:14px;line-height:1.45}',
+      '.tev-change p{margin:4px 0 0;white-space:pre-wrap}.tev-change strong{display:block;margin-bottom:8px}',
+      '.tev-pair-action{width:100%;margin-bottom:14px;white-space:normal}.tev-panel select{min-width:0;max-width:100%}',
+      '@media(max-width:480px){.tev-week,.tev-performance{font-size:12px;grid-template-columns:minmax(74px,1.4fr) repeat(3,minmax(0,1fr))}.tev-photo-controls.tev-compare-controls{grid-template-columns:1fr}.tev-perf-caption{font-size:11px}}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -118,7 +158,8 @@
     screen.className='screen';
     screen.innerHTML='<header class="header"><button class="btn-icon" type="button" data-tev-back aria-label="Voltar">←</button><h1 class="header-title">EVOLUÇÃO DOS ALUNOS</h1></header>'+
       '<main class="content tev-content"><div class="tev-controls"><label>Aluno<select class="form-input" data-tev-student></select></label><button class="btn-ghost" type="button" data-tev-reload>Atualizar</button></div>'+
-      '<nav class="tev-tabs" aria-label="Indicadores da evolução"><button class="btn-ghost tev-tab" type="button" data-tev-tab="weight">Peso</button><button class="btn-ghost tev-tab" type="button" data-tev-tab="training">Treino</button><button class="btn-ghost tev-tab" type="button" data-tev-tab="photos">Fotos</button></nav><div data-tev-output></div></main>';
+      '<nav class="tev-tabs" aria-label="Indicadores da evolução"><button class="btn-ghost tev-tab" type="button" data-tev-tab="weight">Peso</button><button class="btn-ghost tev-tab" type="button" data-tev-tab="training">Treino</button><button class="btn-ghost tev-tab" type="button" data-tev-tab="photos">Fotos</button>'+
+      '<button class="btn-ghost tev-tab" type="button" data-tev-tab="adherence">Adesão</button><button class="btn-ghost tev-tab" type="button" data-tev-tab="compare">Comparar</button></nav><div data-tev-output></div></main>';
     home.parentElement.appendChild(screen);
     node('[data-tev-back]').addEventListener('click',back);
     node('[data-tev-reload]').addEventListener('click',()=>{
@@ -131,9 +172,20 @@
       const tab=event.target.closest('[data-tev-tab]')?.dataset.tevTab;
       if(tab&&current(view)){view.tab=tab;showTab();void loadTab(view);}
       if(event.target.closest('[data-tev-more]')&&current(view)){view.trainingLimit+=50;updateTraining(view);}
+      if(event.target.closest('[data-tev-pair-photos]')&&current(view)&&view.tab==='compare'){
+        const pair=chosenReports(view).filter(report=>report.photos.some(Boolean));
+        if(!pair.length)return;
+        view.photoA=pair[0].id;view.photoB=pair[1]?.id||'';
+        view.tab='photos';showTab(true);
+      }
+      if(event.target.closest('[data-tev-load-photos]')&&current(view)&&view.tab==='photos')void gallery(view,true);
     });
     screen.addEventListener('change',event=>{
       if(!current(view))return;
+      if(event.target.matches('[data-tev-compare]')&&view.tab==='compare'){
+        view[event.target.dataset.tevCompare]=event.target.value;
+        renderPair(view);
+      }
       if(event.target.matches('[data-tev-exercise]')){
         view.exercise=event.target.value;view.trainingLimit=50;updateTraining(view);
       }
@@ -220,6 +272,7 @@
   async function selectStudent(uid,tab='weight',previous=null){
     if(!visible()||actor()!==owner)return;
     view=findStudent(uid)?{uid,tab,weekly:null,questionnaires:null,training:null,trainingLimit:50,exercise:previous?.exercise||'',photoA:previous?.photoA||'',photoB:previous?.photoB||'',
+      compareA:previous?.compareA||'',compareB:previous?.compareB||'',periods:new Map(),
       photos:new Map(),galleryRun:0,pending:new Map(),errors:new Set(),verified:false,verifying:true}:null;
     node('[data-tev-student]').value=view?.uid||'';
     showTab();
@@ -256,7 +309,7 @@
       if(current(selected))selected.errors.add(key);
     }).finally(()=>{
       selected.pending.delete(key);
-      if(current(selected)&&(key==='training')===(selected.tab==='training'))showTab();
+      if(current(selected)&&selected.tab!=='adherence'&&(key==='training')===(selected.tab==='training'))showTab();
     });
     selected.pending.set(key,run);
     showTab();
@@ -264,6 +317,7 @@
   }
   function loadTab(selected){
     const uid=selected.uid,trainerUid=owner;
+    if(selected.tab==='adherence')return;
     if(selected.tab==='training')return once(selected,'training',async()=>{
       const structure=Promise.all([
         scoped('workouts','userId',uid,'treinos para evolução'),
@@ -282,7 +336,8 @@
     });
     const weekly=once(selected,'weekly',async()=>{
       const snap=await scoped('weeklyCheckins','studentId',uid,'pesagens e relatórios semanais');
-      return records(snap,'studentId',uid).map(item=>report('weekly',item));
+      const rows=records(snap,'studentId',uid).filter(item=>!item.trainerId||item.trainerId===trainerUid);
+      return (window.TeamBullsWeeklyReportIntegrity?.dedupe?.(rows)||rows).map(item=>report('weekly',item));
     });
     const questionnaires=once(selected,'questionnaires',async()=>{
       const query=db.collection('questionnaires').where('studentId','==',uid).where('answered','==',true);
@@ -350,6 +405,178 @@
       }).join('<br>')+'</td></tr>').join('')+'</tbody></table></div>'+
       (rows.length>selected.trainingLimit?'<button class="btn-ghost" type="button" data-tev-more>Ver mais sessões</button>':'')+'</details>';
   }
+  // Only read the requested windows, from the server, after verifying the link.
+  // Failures remain unknown instead of producing a zero or an apparent drop.
+  function period(selected,start,end){
+    const key=start+'|'+end;
+    if(selected.periods.has(key))return selected.periods.get(key);
+    for(const [range,ready] of selected.periods){
+      const [from,to]=range.split('|');
+      if(from<=start&&to>=end)return ready;
+    }
+    const uid=selected.uid;
+    const query=async(name,field,dateField,project)=>{
+      if(!current(selected)||!selected.verified)return null;
+      try{
+        const ref=db.collection(name).where(field,'==',uid).where(dateField,'>=',start).where(dateField,'<=',end);
+        const snap=await read(ref,'atividade semanal');
+        if(!current(selected)||snap.metadata?.fromCache||snap.metadata?.hasPendingWrites)return null;
+        const rows=records(snap,field,uid).filter(row=>parseCivilDate(row[dateField])&&row[dateField]>=start&&row[dateField]<=end);
+        return project(rows);
+      }catch{return null;}
+    };
+    const result=Promise.all([
+      query('workoutCompletions','studentUid','completedDate',rows=>{
+        const done=new Map();
+        for(const row of rows){
+          if(!row.workoutId||!row.dayId)continue;
+          const key=JSON.stringify([row.workoutId,row.startDate,row.week,row.dayId]);
+          if(!done.has(key)||row.completedDate<done.get(key))done.set(key,row.completedDate);
+        }
+        return [...done.values()];
+      }),
+      query('mealCompletions','studentUid','date',rows=>{
+        const done=new Map();
+        for(const row of rows){
+          if(row.recordType==='food_choice'||typeof row.mealId!=='string'||!row.mealId.trim())continue;
+          done.set(row.date+'|'+row.mealId,row.date);
+        }
+        return [...done.values()];
+      }),
+      selected.training?selected.training.filter(row=>row.date>=start&&row.date<=end):
+        query('sessions','userId','date',rows=>trainerProgressRows(rows.map(row=>sanitizeHistorySession(row,row.id)).filter(Boolean),[]))
+    ]).then(([workouts,meals,series])=>({workouts,meals,series}));
+    selected.periods.set(key,result);
+    if(selected.periods.size>5)selected.periods.delete(selected.periods.keys().next().value);
+    return result;
+  }
+  function week(data,end){
+    const start=addDaysIso(end,-6);
+    const inside=date=>date>=start&&date<=end;
+    const workouts=data.workouts?.filter(inside),meals=data.meals?.filter(inside);
+    const series=data.series?.filter(row=>inside(row.date));
+    const exercises=new Map();
+    for(const row of series||[]){
+      if(!row.name||row.name==='Exercício sem identificação')continue;
+      if(!exercises.has(row.group))exercises.set(row.group,{name:row.name,mode:row.mode,unit:row.unit,load:0,sets:0,reps:0});
+      const exercise=exercises.get(row.group);
+      exercise.load=Math.max(exercise.load,row.max);
+      exercise.sets+=row.count;exercise.reps+=row.reps;
+    }
+    return {
+      start,end,exercises,days:workouts?new Set(workouts).size:null,workouts:workouts?.length??null,
+      meals:meals?.length??null,mealDays:meals?new Set(meals).size:null,
+      sets:series?.reduce((total,row)=>total+row.count,0)??null,
+      seriesDays:series?new Set(series.map(row=>row.date)).size:null
+    };
+  }
+  const weeklySpan=row=>dateText(row.start)+' a '+dateText(row.end);
+  const valueOrDash=(value,unit)=>Number.isFinite(value)?amount(value,unit):'—';
+  function variation(before,after,unit){
+    if(!Number.isFinite(before)||!Number.isFinite(after))return '—';
+    const delta=Math.round((after-before)*100)/100;
+    return delta===0?'Igual':signed(delta,unit);
+  }
+  const incomplete=list=>list.some(row=>[row.workouts,row.meals,row.sets].includes(null))?
+    message('Alguns dados não puderam ser consultados. O traço indica leitura indisponível. Toque em Atualizar para tentar de novo.'):'';
+  async function adherence(selected){
+    const host=node('[data-tev-adherence]'),today=reportToday();
+    if(!host||!current(selected))return;
+    const data=await period(selected,addDaysIso(today,-27),today);
+    if(!host.isConnected||!current(selected)||selected.tab!=='adherence')return;
+    const weeks=[0,7,14,21].map(offset=>week(data,addDaysIso(today,-offset)));
+    const [now,prev]=weeks;
+    const change=key=>{
+      const delta=variation(prev[key],now[key]);
+      return delta==='—'?'Sem comparação':delta+' em relação aos 7 dias anteriores';
+    };
+    host.innerHTML='<p class="tev-note">Últimos 7 dias · '+weeklySpan(now)+'</p>'+incomplete(weeks)+
+      '<div class="tev-metrics">'+metric('Dias com treino concluído',now.days===null?'—':now.days+' / 7',change('days'))+
+      metric('Refeições concluídas',valueOrDash(now.meals),change('meals'))+
+      metric('Séries registradas',valueOrDash(now.sets),change('sets'))+'</div>'+
+      '<h3>Evolução semanal</h3><div class="tev-week tev-head"><span>Período</span><span>Treinos</span><span>Refeições</span><span>Séries</span></div>'+
+      weeks.map(row=>{
+        const cell=(count,days)=>'<span><b>'+valueOrDash(count)+'</b>'+(days===null?'':'<small>'+days+(days===1?' dia':' dias')+'</small>')+'</span>';
+        return '<div class="tev-week"><span>'+dateText(row.start)+'<small>até '+dateText(row.end)+'</small></span>'+
+          cell(row.workouts,row.days)+cell(row.meals,row.mealDays)+cell(row.sets,row.seriesDays)+'</div>';
+      }).join('')+
+      '<p class="tev-note">Cada coluna mostra o total e em quantos dias houve registro. Treinos e refeições contam ao concluir. As séries são contabilizadas mesmo se o treino ainda estiver aberto. Apenas dados sincronizados aparecem aqui.</p>';
+  }
+  const reportOrder=(a,b)=>a.date.localeCompare(b.date)||a.stamp-b.stamp||a.id.localeCompare(b.id);
+  function comparable(selected){
+    return reports(selected).filter(row=>parseCivilDate(row.date)).sort((a,b)=>reportOrder(b,a));
+  }
+  function chosenReports(selected){
+    return comparable(selected).filter(row=>row.id===selected.compareA||row.id===selected.compareB).reverse();
+  }
+  function comparePanel(selected){
+    if(selected.pending.has('weekly')||selected.pending.has('questionnaires'))return message('Carregando relatórios…');
+    if(comparable(selected).length<2)return message(reportStatus(selected,'É preciso ter dois relatórios entregues com datas confirmadas para comparar.'));
+    return reportWarning(selected)+'<div class="tev-photo-controls tev-compare-controls"><label>Relatório A<select class="form-input" data-tev-compare="compareA"></select></label>'+
+      '<label>Relatório B<select class="form-input" data-tev-compare="compareB"></select></label></div><div data-tev-comparison></div>';
+  }
+  function answerChanges(first,last){
+    if(!first.answers.size||!last.answers.size)return message('Pelo menos um relatório não tem respostas escritas para comparar.');
+    const changed=[],other=[],same=[];
+    const answer=(label,value)=>'<small>'+html(label)+'</small><p>'+html(value||'Sem resposta')+'</p>';
+    for(const key of new Set([...first.answers.keys(),...last.answers.keys()])){
+      const a=first.answers.get(key),b=last.answers.get(key);
+      const different=a&&b&&a.text.normalize('NFKC').replace(/\s+/g,' ')!==b.text.normalize('NFKC').replace(/\s+/g,' ');
+      const bucket=(!a||!b)?other:different?changed:same;
+      const detail=different?answer(dateText(first.date),a.text)+answer(dateText(last.date),b.text):
+        answer(a&&b?'Nos dois relatórios':'Apenas em '+dateText(a?first.date:last.date),(b||a).text);
+      bucket.push('<div class="tev-change"><strong>'+html((b||a).label)+'</strong>'+detail+'</div>');
+    }
+    return '<details open><summary>Respostas alteradas ('+changed.length+')</summary>'+changed.join('')+'</details>'+
+      (other.length?'<details><summary>Perguntas de um único relatório ('+other.length+')</summary>'+other.join('')+'</details>':'')+
+      (same.length?'<details><summary>Sem alteração ('+same.length+')</summary>'+same.join('')+'</details>':'');
+  }
+  function performance(first,last){
+    const row=(label,a,b)=>'<div class="tev-performance"><span>'+html(label)+'</span><b>'+valueOrDash(a)+'</b><b>'+valueOrDash(b)+'</b><strong>'+variation(a,b)+'</strong></div>';
+    const common=[];
+    for(const [key,old] of first.exercises){
+      const recent=last.exercises.get(key);
+      if(!recent)continue;
+      const describe=item=>amount(item.load,'kg')+' · '+amount(item.sets)+(item.sets===1?' série':' séries')+
+        (['reps','seg'].includes(item.unit)?' · '+amount(item.reps,item.unit):'');
+      const diff=variation(old.load,recent.load,'kg');
+      const heading=recent.name+(recent.mode==='não informado'?'':' · '+recent.mode);
+      common.push('<div class="tev-change"><strong>'+html(heading)+' · '+html(diff)+'</strong><small>'+dateText(first.end)+'</small><p>'+html(describe(old))+'</p>'+
+        '<small>'+dateText(last.end)+'</small><p>'+html(describe(recent))+'</p></div>');
+    }
+    return incomplete([first,last])+'<h3>Desempenho nos 7 dias até cada entrega</h3>'+
+      '<p class="tev-note">'+weeklySpan(first)+' · '+weeklySpan(last)+(first.end>=last.start?' · Os períodos têm dias em comum.':'')+'</p>'+
+      '<div class="tev-performance tev-head"><span>Registros</span><span>Antes</span><span>Depois</span><span>Variação</span></div>'+
+      row('Dias de treino',first.days,last.days)+row('Treinos concluídos',first.workouts,last.workouts)+row('Refeições',first.meals,last.meals)+row('Séries',first.sets,last.sets)+
+      (common.length?'<details><summary>Exercícios em comum ('+common.length+')</summary><p class="tev-note">Maior carga e totais de séries e execução em cada período, com a mesma técnica e unidade.</p>'+common.join('')+'</details>':
+        first.sets!==null&&last.sets!==null?message('Ainda não há exercícios em comum para comparar a carga.'):'');
+  }
+  async function renderPair(selected){
+    const host=node('[data-tev-comparison]');
+    if(!host||!current(selected)||selected.tab!=='compare')return;
+    const rows=comparable(selected);
+    if(rows.length<2)return;
+    if(!rows.some(row=>row.id===selected.compareA))selected.compareA=rows[1].id;
+    const alternatives=rows.filter(row=>row.id!==selected.compareA);
+    if(!alternatives.some(row=>row.id===selected.compareB))selected.compareB=alternatives[0].id;
+    const labels=list=>list.map(row=>({id:row.id,label:dateText(row.date)+' · '+row.title}));
+    const firstPicker=node('[data-tev-compare="compareA"]');
+    if(!firstPicker.options.length)firstPicker.innerHTML=options(labels(rows),selected.compareA);
+    node('[data-tev-compare="compareB"]').innerHTML=options(labels(alternatives),selected.compareB);
+    const [a,b]=chosenReports(selected);
+    const photoA=a.photos.filter(Boolean).length,photoB=b.photos.filter(Boolean).length;
+    const weightChange=variation(a.weight,b.weight,'kg');
+    host.innerHTML='<p class="tev-note">Da entrega mais antiga à mais recente, pela data do app.</p>'+
+      '<div class="tev-metrics">'+metric(dateText(a.date),valueOrDash(a.weight,'kg'),a.title)+metric(dateText(b.date),valueOrDash(b.weight,'kg'),b.title)+
+      metric('Variação de peso',weightChange,weightChange==='—'?'Peso indisponível':'Peso informado')+'</div>'+
+      '<div data-tev-performance>'+message('Conferindo os registros das duas semanas…')+'</div>'+
+      '<h3>Fotos vinculadas</h3><p class="tev-note">'+dateText(a.date)+' · '+photoA+' de 6 &nbsp; '+dateText(b.date)+' · '+photoB+' de 6</p>'+
+      (photoA||photoB?'<button type="button" class="btn-ghost tev-pair-action" data-tev-pair-photos>'+(photoA&&photoB?'Comparar fotos por posição':'Ver fotos disponíveis')+'</button>':'')+
+      '<h3>Respostas</h3>'+answerChanges(a,b);
+    const target=host.querySelector('[data-tev-performance]');
+    const weeks=await Promise.all([a,b].map(async row=>week(await period(selected,addDaysIso(row.date,-6),row.date),row.date)));
+    if(target.isConnected&&current(selected)&&selected.tab==='compare')target.innerHTML=performance(...weeks);
+  }
   const photoOptions=selected=>reports(selected).filter(item=>item.photos.some(Boolean)).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id))
     .map(item=>({id:item.id,label:dateText(item.date)+' · '+item.title}));
   const comparisonOptions=(selected,available)=>'<option value="">Ver apenas um</option>'+
@@ -368,7 +595,7 @@
     return reportWarning(selected)+'<div class="tev-photo-controls"><label>Relatório<select class="form-input" data-tev-photo="photoA"><option value="">Selecione um relatório</option>'+options(available,selected.photoA)+'</select></label>'+
       '<label>Comparar com<select class="form-input" data-tev-photo="photoB"'+(!hasA?' disabled':'')+'>'+comparisonOptions(selected,available)+'</select></label></div><div data-tev-gallery></div>';
   }
-  function showTab(){
+  function showTab(loadPhotos=false){
     if(!visible()||actor()!==owner)return;
     const host=node('[data-tev-output]'),selected=view;
     screen.querySelectorAll('[data-tev-tab]').forEach(button=>{
@@ -383,33 +610,52 @@
       host.innerHTML=message(selected.verifying?'Confirmando vínculo com o aluno…':'Não foi possível confirmar o vínculo. Toque em Atualizar.');
       return;
     }
-    const body=selected.tab==='training'?trainingPanel(selected):selected.tab==='photos'?photosPanel(selected):weightPanel(selected);
-    const heading={weight:'Peso corporal',training:'Evolução por exercício',photos:'Fotos de evolução'}[selected.tab];
+    const body={training:trainingPanel,photos:photosPanel,weight:weightPanel,compare:comparePanel,
+      adherence:()=>'<div data-tev-adherence>'+message('Conferindo treinos e refeições…')+'</div>'}[selected.tab](selected);
+    const heading={weight:'Peso corporal',training:'Evolução por exercício',photos:'Fotos de evolução',adherence:'Adesão individual',compare:'Comparação de relatórios'}[selected.tab];
     host.innerHTML='<section class="tev-panel" aria-label="'+heading+'"><h2>'+heading+'</h2>'+body+'</section>';
-    if(selected.tab==='photos')void gallery(selected);
+    if(selected.tab==='photos')void gallery(selected,loadPhotos);
+    if(selected.tab==='adherence')void adherence(selected);
+    if(selected.tab==='compare')void renderPair(selected);
   }
   function photoList(selected,source){
     if(selected.photos.has(source.id))return selected.photos.get(source.id);
     const uid=selected.uid;
     const ownedPath=(path,folder,id)=>path===folder+'/'+uid+'/'+id+'.jpg'?path:'';
-    const task=Promise.all(source.photos.map(async id=>{
+    async function fetchOne(id){
       if(!id||!current(selected))return null;
       try{
         const snap=await read(db.collection('progressPhotos').doc(id),'foto do relatório');
         if(!current(selected)||!snap.exists)return null;
         const data=snap.data();
         if(data.userId!==uid)return null;
-        const link=source.id.startsWith('weekly:')?data.checkinId:data.reportId||data.questionnaireId;
-        if(link&&link!==source.reportId)return null;
+        const isWeekly=source.id.startsWith('weekly:');
+        if(isWeekly&&(data.reportId||data.questionnaireId)||!isWeekly&&data.checkinId)return null;
+        if([data.checkinId,data.reportId,data.questionnaireId].some(link=>link&&link!==source.reportId))return null;
         const url=await resolvePhotoSource({dataUrl:data.dataUrl,photoPath:ownedPath(data.photoPath,'progressPhotos',id),thumbPath:ownedPath(data.thumbPath,'progressPhotoThumbs',id)});
         return current(selected)&&url?{url,pose:String(data.pose||'')}:null;
       }catch(error){return null;}
-    }));
+    }
+    // A report contains up to six full JPEG documents. Keep only one request
+    // per report in flight on an economical connection.
+    const photos=Array(source.photos.length).fill(null);
+    let next=0;
+    const worker=async()=>{
+      while(next<source.photos.length){
+        if(!current(selected)||selected.tab!=='photos'||![selected.photoA,selected.photoB].includes(source.id)){
+          selected.photos.delete(source.id);return;
+        }
+        const index=next++;
+        photos[index]=await fetchOne(source.photos[index]);
+      }
+    };
+    const limited=economy();
+    const task=Promise.all(Array.from({length:limited?1:2},worker)).then(()=>photos);
     selected.photos.set(source.id,task);
-    if(selected.photos.size>4)selected.photos.delete(selected.photos.keys().next().value);
+    while(selected.photos.size>(limited?2:4))selected.photos.delete(selected.photos.keys().next().value);
     return task;
   }
-  async function gallery(selected){
+  async function gallery(selected,explicit=false){
     const host=node('[data-tev-gallery]');
     if(!host||!current(selected))return;
     const run=++selected.galleryRun;
@@ -417,6 +663,10 @@
     if(!selected.photoA)return;
     const available=reports(selected),chosen=[selected.photoA,selected.photoB].filter(Boolean).map(id=>available.find(item=>item.id===id)).filter(Boolean);
     if(!chosen.length)return;
+    if(economy()&&!explicit&&chosen.some(item=>!selected.photos.has(item.id))){
+      host.innerHTML='<p class="tev-note">Conexão econômica ativa. As fotos só serão carregadas ao tocar no botão.</p><button type="button" class="btn-ghost tev-pair-action" data-tev-load-photos>Carregar fotos selecionadas</button>';
+      return;
+    }
     host.innerHTML=message('Carregando as fotos selecionadas…');
     const photos=await Promise.all(chosen.map(item=>photoList(selected,item)));
     if(!host.isConnected||!current(selected)||selected.tab!=='photos'||selected.galleryRun!==run)return;
@@ -430,7 +680,8 @@
       const positions=new Map(),remaining=[];
       group.forEach((photo,index)=>{
         if(!photo)return;
-        const position=poses.indexOf(normalize(photo.pose));
+        const normalized=normalize(photo.pose);
+        const position=normalized==='frente contraida'?4:normalized==='costas contraida'?5:poses.indexOf(normalized);
         if(position>=0&&!positions.has(position))positions.set(position,photo);
         else remaining.push({photo,index});
       });
