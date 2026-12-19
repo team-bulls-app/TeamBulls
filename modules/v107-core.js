@@ -34,7 +34,7 @@
     if(Array.isArray(value))return value.map(stripFirestoreValue);
     if(typeof value==='object'){
       if(typeof value.toDate==='function')return value.toDate().toISOString();
-      if(Number.isFinite(value.seconds))return new Date(value.seconds*1000).toISOString();
+      if(Number.isFinite(value.seconds)&&Number.isFinite(value.nanoseconds)&&Object.keys(value).length===2)return new Date(value.seconds*1000).toISOString();
       const out={};
       Object.keys(value).forEach(key=>{if(!key.startsWith('_'))out[key]=stripFirestoreValue(value[key]);});
       return out;
@@ -155,42 +155,13 @@
       await cloudWrite(batch.commit(),label);
     }
   }
-  function workoutCloudData(workout,studentId,index){
-    const data=clone(workout)||{};delete data.id;delete data.exercises;delete data.sessions;delete data.createdAt;delete data.userId;
-    return{...data,userId:studentId,order:Number.isFinite(Number(data.order))?Number(data.order):index,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
-  }
-  function exerciseCloudData(exercise,studentId,workoutId,index){
-    const data=clone(exercise)||{};delete data.id;delete data.sessions;delete data.createdAt;delete data.userId;delete data.workoutId;
-    return{...data,userId:studentId,workoutId,order:Number.isFinite(Number(data.order))?Number(data.order):index,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
-  }
-  TB.replaceCloudPlan=async function(studentId,snapshot){
-    if(CURRENT_USER?.role!=='trainer')throw new Error('Somente o treinador pode restaurar planos na nuvem.');
-    if(!studentId||!await ensureCloud())throw new Error('Conexão com o Firebase indisponível.');
-    const [workoutsSnap,exercisesSnap]=await Promise.all([
-      cloudGet(db.collection('workouts').where('userId','==',studentId),'treinos atuais'),
-      cloudGet(db.collection('exercises').where('userId','==',studentId),'exercícios atuais')
-    ]);
-    const remove=[];
-    exercisesSnap.docs.forEach(doc=>remove.push(batch=>batch.delete(doc.ref)));
-    workoutsSnap.docs.forEach(doc=>remove.push(batch=>batch.delete(doc.ref)));
-    await commitOperations(remove,'remover estrutura anterior');
-    const add=[];
-    (snapshot.workouts||[]).forEach((workout,wIndex)=>{
-      const workoutId=String(workout.id||uid());
-      add.push(batch=>batch.set(db.collection('workouts').doc(workoutId),workoutCloudData(workout,studentId,wIndex)));
-      (workout.exercises||[]).forEach((exercise,eIndex)=>{
-        const exerciseId=String(exercise.id||uid());
-        add.push(batch=>batch.set(db.collection('exercises').doc(exerciseId),exerciseCloudData(exercise,studentId,workoutId,eIndex)));
-      });
-    });
-    await commitOperations(add,'restaurar estrutura do plano');
-    if(snapshot.diet&&typeof snapshot.diet==='object'){
-      await cloudWrite(db.collection('mealPlans').doc(studentId).set({plans:clone(snapshot.diet.plans||[]),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true}),'restaurar dieta');
-    }
-    return true;
+  TB.replaceCloudPlan=async function(studentId,snapshot,remember){
+    if(!window.TeamBullsPlanHistory||snapshot?.targetUid!==studentId)throw new Error('Histórico indisponível ou aluno diferente. Abra Versões novamente.');
+    return TeamBullsPlanHistory.restore(snapshot,undefined,undefined,remember);
   };
-  TB.restoreSnapshot=async function(snapshot,{label='Restauração',recordCurrent=true}={}){
-    if(!snapshot||!Array.isArray(snapshot.workouts))throw new Error('Versão inválida ou incompleta.');
+  TB.restoreSnapshot=async function(snapshot,{label='Restauração',recordCurrent=true,remember}={}){
+    if(MODE==='cloud')return TB.replaceCloudPlan(snapshot?.targetUid,snapshot,remember);
+    if(!canSelfManagePlan()||!snapshot||!Array.isArray(snapshot.workouts))throw new Error('Versão inválida ou incompleta.');
     if(TB.state.restoring)throw new Error('Já existe uma restauração em andamento.');
     TB.state.restoring=true;window.dispatchEvent(new CustomEvent('team-bulls-v107-state'));
     try{
@@ -201,28 +172,25 @@
         LOCAL_DB={...LOCAL_DB,workouts:normalizeWorkoutCollection(clone(snapshot.workouts)||[]),mealPlan:clone(snapshot.diet||LOCAL_DB.mealPlan||{plans:[]})};
         if(!localSave()){LOCAL_DB=previous;throw new Error('Não foi possível salvar a restauração no aparelho.');}
         renderHome();
-      }else{
-        const studentId=snapshot.targetUid||targetUid();
-        if(!studentId)throw new Error('Aluno não identificado.');
-        await TB.replaceCloudPlan(studentId,snapshot);
-        if(VIEW_STUDENT?.uid===studentId)await renderTrainerStudent({...VIEW_STUDENT});
-        else if(CURRENT_USER?.uid===studentId)await loadCloudHome();
       }
       await TB.audit('Plano restaurado',{entity:'versão',summary:label,metadata:{snapshotHash:TB.snapshotHash(snapshot)}});
       showToast('✓ Plano restaurado. As sessões históricas foram preservadas.');
       return true;
     }finally{TB.state.restoring=false;window.dispatchEvent(new CustomEvent('team-bulls-v107-state'));}
   };
-  TB.undo=async function(){
-    const undo=stackRead('undo');if(!undo.length){showToast('Nenhuma alteração disponível para desfazer.',true);return false;}
-    const item=undo.pop(),current=TB.snapshot(),redo=stackRead('redo');redo.push({id:uid(),label:'Refazer '+item.label,createdAt:nowIso(),hash:TB.snapshotHash(current),snapshot:current});
-    stackWrite('undo',undo);stackWrite('redo',redo);await TB.restoreSnapshot(item.snapshot,{label:'desfazer '+item.label,recordCurrent:false});return true;
-  };
-  TB.redo=async function(){
-    const redo=stackRead('redo');if(!redo.length){showToast('Nenhuma alteração disponível para refazer.',true);return false;}
-    const item=redo.pop(),current=TB.snapshot(),undo=stackRead('undo');undo.push({id:uid(),label:'Antes de refazer',createdAt:nowIso(),hash:TB.snapshotHash(current),snapshot:current});
-    stackWrite('redo',redo);stackWrite('undo',undo);await TB.restoreSnapshot(item.snapshot,{label:item.label,recordCurrent:false});return true;
-  };
+  async function replay(from,to,action){
+    const source=stackRead(from),scope=contextKey(from);
+    if(!source.length){showToast('Nenhuma alteração disponível para '+action+'.',true);return false;}
+    const item=source.pop();
+    let previous=MODE==='local'?TB.snapshot():null;
+    if(!await TB.restoreSnapshot(item.snapshot,{label:action+' '+item.label,recordCurrent:false,remember:snap=>{previous=snap;}}))return false;
+    if(!previous||scope!==contextKey(from)||item.snapshot.targetUid!==targetUid())return true;
+    const destination=stackRead(to);
+    destination.push({id:uid(),label:item.label,createdAt:nowIso(),hash:TB.snapshotHash(previous),snapshot:previous});
+    stackWrite(from,source);stackWrite(to,destination);return true;
+  }
+  TB.undo=()=>replay('undo','redo','desfazer');
+  TB.redo=()=>replay('redo','undo','refazer');
   TB.undoCount=()=>stackRead('undo').length;
   TB.redoCount=()=>stackRead('redo').length;
 
@@ -410,21 +378,22 @@
     clearTimeout(entry.timer);pendingMutationSync.delete(key);
     const labels=[...entry.labels],entities=[...entry.entities];
     const label=labels.length===1?labels[0]:'Atualização consolidada do plano';
-    TB.saveLocalVersion(entry.snapshot,label,'automatic');
+    if(entry.actor!==actorUid()||entry.studentId!==entry.snapshot?.targetUid)return;
+    if(!window.TeamBullsPlanHistory&&targetUid()===entry.studentId)TB.saveLocalVersion(entry.snapshot,label,'automatic');
     if(CURRENT_USER?.role!=='trainer'||!entry.studentId)return;
     await Promise.allSettled([
       TB.audit(label,{studentId:entry.studentId,entity:entities.length===1?entities[0]:'plano',summary:labels.join(' · ').slice(0,500),metadata:{beforeHash:entry.beforeHash,afterHash:entry.afterHash,actions:labels.length}}),
-      TB.saveCloudVersion(entry.snapshot,label,'automatic'),
+      window.TeamBullsPlanHistory?Promise.resolve():TB.saveCloudVersion(entry.snapshot,label,'automatic'),
       entry.notice?TB.createNotification({studentId:entry.studentId,title:'Plano atualizado',body:entry.notice,type:entities.length===1?entities[0]:'plano',dedupeMinutes:2}):Promise.resolve(false)
     ]);
   }
   function queueMutationSync(meta,{studentId,beforeHash,afterHash,snapshot}){
-    const key=mutationQueueKey(studentId),existing=pendingMutationSync.get(key)||{studentId,labels:new Set(),entities:new Set(),beforeHash,afterHash,snapshot,notice:'',timer:null};
+    const key=mutationQueueKey(studentId),existing=pendingMutationSync.get(key)||{actor:actorUid(),studentId,labels:new Set(),entities:new Set(),beforeHash,afterHash,snapshot,notice:'',timer:null};
     existing.labels.add(meta.label);existing.entities.add(meta.entity);existing.afterHash=afterHash;existing.snapshot=snapshot;if(meta.notice)existing.notice=meta.notice;
     clearTimeout(existing.timer);existing.timer=setTimeout(()=>flushMutationSync(key),900);pendingMutationSync.set(key,existing);
   }
   TB.flushPendingMutationSync=async function(){await Promise.allSettled([...pendingMutationSync.keys()].map(flushMutationSync));};
-  window.addEventListener('pagehide',()=>{for(const entry of pendingMutationSync.values())TB.saveLocalVersion(entry.snapshot,[...entry.labels].at(-1)||'Atualização automática','automatic');});
+  window.addEventListener('pagehide',()=>{for(const entry of pendingMutationSync.values())if(!window.TeamBullsPlanHistory&&entry.actor===actorUid()&&entry.studentId===targetUid())TB.saveLocalVersion(entry.snapshot,[...entry.labels].at(-1)||'Atualização automática','automatic');});
 
   const mutationMap={
     saveWorkout:{label:'Salvar protocolo',entity:'treino',modal:'modal-workout',notice:'Seu protocolo de treino foi atualizado.'},
@@ -449,14 +418,17 @@
     const original=window[name];wrapped.add(name);
     window[name]=async function(){
       const trainer=CURRENT_USER?.role==='trainer'&&!!targetUid();
-      const before=trainer?TB.snapshot():null,beforeHash=before?TB.snapshotHash(before):'';
+      const actor=actorUid(),before=trainer?TB.snapshot():null,beforeHash=before?TB.snapshotHash(before):'';
       let result;
       try{result=original.apply(this,arguments);if(result&&typeof result.then==='function')result=await result;}
       catch(error){throw error;}
       if(!trainer){if(MODE==='local')markPlanDraftDirty();return result;}
       await sleep(24);
+      if(actor!==actorUid()||CURRENT_USER?.role!=='trainer'||targetUid()!==before.targetUid)return result;
       const after=TB.snapshot(),afterHash=TB.snapshotHash(after);
       if(afterHash===beforeHash)return result;
+      before.section=meta.entity==='dieta'?'diet':'workouts';
+      if(before.section==='workouts')window.TeamBullsPlanHistory?.workoutChanged?.(before,after,meta.label);
       TB.pushUndo(before,meta.label);markPlanDraftDirty();
       if(meta.modal)storageRemove(PREFIX+draftKey(meta.modal));
       queueMutationSync(meta,{studentId:targetUid(),beforeHash,afterHash,snapshot:after});

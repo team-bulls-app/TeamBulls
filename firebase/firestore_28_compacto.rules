@@ -270,8 +270,11 @@ service cloud.firestore {
         || activeOwner(resource.data.get('userId', ''));
       allow create: if trainerOwns(request.resource.data.userId)
         && request.resource.data.workoutId is string
-        && workoutExists(request.resource.data.workoutId)
-        && workoutData(request.resource.data.workoutId).userId == request.resource.data.userId
+        // Na restauração, o protocolo e os exercícios podem nascer juntos.
+        && ((workoutExists(request.resource.data.workoutId)
+          && workoutData(request.resource.data.workoutId).userId == request.resource.data.userId)
+          || (!workoutExists(request.resource.data.workoutId)
+          && getAfter(/databases/$(database)/documents/workouts/$(request.resource.data.workoutId)).data.userId == request.resource.data.userId))
         && requiredText(request.resource.data.name, 180)
         && text(request.resource.data.get('instructions', ''), 5000)
         && request.resource.data.get('techniqueIds', []) is list

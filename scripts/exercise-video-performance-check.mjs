@@ -23,9 +23,9 @@ for(const path of [files.video,files.config]){
 }
 
 const video=read(files.video),config=read(files.config),core=read(files.core),index=read(files.index),sw=read(files.sw),quality=read(files.quality);
-const videoUrl='./modules/exercise-video-resilience-v10_10_45.js?v=10.10.45-video1';
+const videoUrl='./modules/exercise-video-resilience-v10_10_45.js?v=10.10.45-video2';
 
-has(video,"const VERSION='10.10.45-video1'",'Módulo de vídeo não possui revisão própria.');
+has(video,"const VERSION='10.10.45-video2'",'Módulo de vídeo não possui revisão própria.');
 has(video,"HOSTS=['https://www.youtube.com','https://www.youtube-nocookie.com']",'Vídeo precisa ter dois hosts de embed para recuperação manual.');
 has(video,"frame.loading='eager'",'Iframe visível não pode continuar dependendo de lazy loading criado enquanto a tela está oculta.');
 has(video,'playsinline=1','Embed móvel precisa solicitar reprodução inline.');
