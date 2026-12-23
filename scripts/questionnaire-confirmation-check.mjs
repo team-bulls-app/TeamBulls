@@ -150,14 +150,24 @@ for(const mismatch of [false,true]){
  assert.equal(diagnostics.at(-1)[2],false);
  assert.equal(e.context.QUESTIONNAIRE_REPORT_FILES.length,6);
 }
-// The receipt can still be checked after reopening with only the ID stored locally.
+// An older receipt may contain only an ID. Check the server, but do not claim
+// another device's response, close the form or clear the six local photos.
 {
- const e=environment();let commits=0;
+ const e=environment(),states=[],reads=[];let commits=0;
  const receipt={owner:'student-a',source:'report',status:'pending',reportKind:'q',recordId:'report-a',updatedAt:Date.now()};
- e.context.window.TeamBullsWorkflowStorage={list:async()=>[receipt],get:async()=>receipt,put:async()=>{}};
- e.context.window.configure(async()=>{commits++;},async()=>({...e.fresh,fields:{...e.fresh.fields,answered:{booleanValue:true}}}));
- await e.context.window.testSubmit();
+ e.context.window.TeamBullsWorkflowStorage={list:async()=>[receipt],get:async()=>receipt,put:async(_scope,value)=>states.push(value.status)};
+ e.context.window.configure(async()=>{commits++;},async(collection,id)=>{
+   reads.push([collection,id]);
+   return {...e.fresh,fields:{...e.fresh.fields,answered:{booleanValue:true}}};
+ });
+ const files=e.context.QUESTIONNAIRE_REPORT_FILES.slice();
+ assert.equal(await e.context.window.testSubmit(),false);
  assert.equal(commits,0);
- assert.deepEqual(e.closed,['modal-answer-quest']);
+ assert.deepEqual(reads,[['questionnaires','report-a']]);
+ assert.deepEqual(states,['report-blocked']);
+ assert.deepEqual(e.closed,[]);
+ assert.equal(e.context.CUR_ANSWER_QUEST_ID,'report-a');
+ assert.equal(e.context.QUESTIONNAIRE_REPORT_FILES.length,6);
+ assert.ok(files.every((photo,i)=>photo===e.context.QUESTIONNAIRE_REPORT_FILES[i]));
 }
 console.log('APROVADO — mensal/questionário confirma conteúdo, 6 fotos, versão do documento, ciclo e sessão.');
