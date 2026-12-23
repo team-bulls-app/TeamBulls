@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate20';
+  const VERSION='10.10.57-submitstate21';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -318,7 +318,7 @@
   function sameRestValue(a,b){
     if(!a||!b)return false;
     if('integerValue' in a||'doubleValue' in a)return Number(a.integerValue??a.doubleValue)===Number(b.integerValue??b.doubleValue);
-    if(a.arrayValue)return (a.arrayValue.values||[]).length===(b.arrayValue?.values||[]).length&&(a.arrayValue.values||[]).every((v,i)=>sameRestValue(v,b.arrayValue?.values?.[i]));
+    if(a.arrayValue)return !!b.arrayValue&&(a.arrayValue.values||[]).length===(b.arrayValue.values||[]).length&&(a.arrayValue.values||[]).every((v,i)=>sameRestValue(v,b.arrayValue.values?.[i]));
     if(a.mapValue)return sameRestFields(a.mapValue.fields,b.mapValue?.fields);
     return JSON.stringify(a)===JSON.stringify(b);
   }
@@ -366,20 +366,14 @@
     if(kind==='q'&&!restAnswered(parent))return 'absent';
     if(!expected||!sameRestFields(expected.fields,parent.fields))return 'registered';
     attempt.confirmedAt=parent.fields?.[kind==='q'?'answeredAt':'createdAt']?.timestampValue;
-    try{
-      const verified=await Promise.all(writes.slice(0,-1).map(async write=>{
-        const photoId=write.update.name.split('/').at(-1);
-        const doc=await restGet('progressPhotos',photoId,headers);
-        return doc?.name===write.update.name&&sameRestFields(write.update.fields,doc.fields);
-      }));
+    // Uma falha de leitura não confirma nem invalida o envio. A fila tenta de novo.
+    for(const write of writes.slice(0,-1)){
+      const photoId=write.update.name.split('/').at(-1);
+      const doc=await restGet('progressPhotos',photoId,headers);
       assertReportScope(scope);
-      return verified.every(Boolean)?'confirmed':'registered';
-    }catch(error){
-      assertReportScope(scope);
-      // O relatório canônico está entregue. Se a leitura das fotos falhar,
-      // reportamos apenas a entrega, sem atribuir as fotos a esta tentativa.
-      return 'registered';
+      if(doc?.name!==write.update.name||!sameRestFields(write.update.fields,doc.fields))return 'registered';
     }
+    return 'confirmed';
   }
   function receiptScope(attempt){return{owner:attempt.scope.uid,kind:'receipt',subject:attempt.scope.uid,id:'report:'+attempt.kind+':'+attempt.id};}
   async function rememberAttempt(attempt,status='pending'){
@@ -416,7 +410,7 @@
   const attemptKey=(kind,id,uid)=>kind+':'+uid+':'+id;
   const questionnaireOpen=id=>typeof CUR_ANSWER_QUEST_ID!=='undefined'&&CUR_ANSWER_QUEST_ID===id;
   function attemptButton(attempt){
-    if(!attempt.scope.current()||(attempt.kind==='q'?!questionnaireOpen(attempt.id):!attempt.viewCurrent()))return null;
+    if(!attempt.scope.current()||(attempt.kind==='q'?!questionnaireOpen(attempt.id):!attempt.viewCurrent?.()))return null;
     return document.getElementById(attempt.kind==='q'?'questionnaire-submit-button':'weekly-checkin-submit-button');
   }
   function showVerification(attempt){
@@ -444,7 +438,6 @@
     if(!scope.current())return false;
     await rememberAttempt(attempt,'confirmed');
     if(!scope.current())return false;
-    attempt.deliveryRegistered=true;
     const activeForm=!attempt.background&&(kind==='q'?questionnaireOpen(id):attempt.viewCurrent?.());
     if(activeForm){
       if(outcome==='confirmed')await window.TeamBullsWorkflowDrafts?.confirmed?.(kind==='q'?'modal-answer-quest':'modal-weekly-checkin');
@@ -476,7 +469,7 @@
       }
       void refreshWeeklyAfterDelivery();
     }
-    const notice=outcome==='registered'?'O relatório já consta como enviado. Confira a entrega no histórico.':deliveryNotice(attempt,previous);
+    const notice=deliveryNotice(attempt,previous);
     scope.deliveryNotice={id,kind,notice};
     notify(notice);
     return outcome==='confirmed';
@@ -499,7 +492,19 @@
       try{if(navigator.onLine!==false)result=await confirmReportAttempt(attempt);}catch(error){verificationError=error;}
       attempt.lookupError=verificationError;
       if(!attempt.scope.current())return false;
-      if(result==='confirmed'||result==='registered'){
+      if(result==='registered'){
+        // O ID também pode ter sido usado em outro aparelho. Não limpe o formulário
+        // nem registre um comprovante para conteúdo que não foi conferido.
+        uncertain.delete(attempt.key);
+        attempt.conflict=true;
+        await rememberAttempt(attempt,'report-blocked');
+        if(!attempt.scope.current())return false;
+        const button=attemptButton(attempt);
+        if(button&&attempt.sendLabel)button.textContent=attempt.sendLabel;
+        if(!quiet)reportStatus(attempt.kind,conflictMessage());
+        return false;
+      }
+      if(result==='confirmed'){
         uncertain.delete(attempt.key);
         return settleDelivery(attempt,result,{previous:true});
       }
@@ -550,7 +555,9 @@
       attempt.until=Date.now()+UNCERTAIN_RETRY_DELAY;
       uncertain.set(attempt.key,attempt);
       showVerification(attempt);
-      return checkAttempt(attempt,{quiet:attempt.background});
+      const confirmed=await checkAttempt(attempt,{quiet:attempt.background});
+      if(attempt.conflict&&attempt.background)throw deliveryConflict();
+      return confirmed;
     }
     return settleDelivery(attempt,'confirmed');
   }
@@ -615,10 +622,8 @@
       if(!current())return false;
       if(!fresh)throw Object.assign(new Error('Este relatório não está mais disponível.'),{definite:true});
       const attempt={kind:'q',id:reportId,key,scope,background,startedAt,draftId:reportId,sendLabel:document.getElementById('questionnaire-submit-button')?.textContent};
-      if(fresh.fields?.studentId?.stringValue===uid&&restAnswered(fresh)){
-        const result=await settleDelivery(attempt,'registered');
-        return background?'confirmed':result;
-      }
+      if(fresh.fields?.studentId?.stringValue===uid&&restAnswered(fresh))
+        return await confirmExisting(attempt,fresh,{report,answers,requiresPhotos},files,current);
       if(!fresh.updateTime||!sameRestFields(restFields({studentId:uid,trainerId:report.trainerId,questions:report.questions}),fresh.fields))throw new Error('O relatório mudou. Feche e abra novamente antes de enviar.');
       if(background){
         const data=decodeRestReportFields(fresh.fields);
@@ -726,12 +731,36 @@
   robustWeeklySubmit.__tbRestCanonical101057=true;
   robustWeeklySubmit.__tbWeeklyAttempt6=true;
 
-  function matchesSavedWeeklyAnswers(document,payload){
-    if(!document||!payload?.request)return false;
-    return sameRestFields(restFields({
-      studentId:payload.request.studentId,requestKey:payload.request.requestKey,dueDate:payload.request.dueDate,
-      weight:Math.round(Number(payload.weight)*10)/10,questions:payload.questions,answers:payload.answers
-    }),document.fields);
+  const conflictMessage=()=>outbox()?.failureText('duplicate')||'Existe outra entrega para este pedido. Confira as respostas e as fotos antes de fechar.';
+  const deliveryConflict=()=>Object.assign(new Error(conflictMessage()),{code:'team-bulls/report-conflict'});
+  // A fila pode ter sobrevivido à perda do comprovante local. Reconfira o conteúdo
+  // já entregue sem efetuar nova gravação nem manter seis imagens decodificadas.
+  async function confirmExisting(attempt,parent,payload,files,current){
+    const {kind,id,scope}=attempt,weekly=kind==='w',uid=scope.uid;
+    const collection=weekly?'weeklyCheckins':'questionnaires';
+    const photoIds=Array.from({length:weekly||payload.requiresPhotos?6:0},(_,i)=>(id+(weekly?'-p':'-r')+(i+1)).slice(0,190));
+    const expected=restFields({studentId:uid,answers:payload.answers,photoIds,...(weekly?{
+      requestKey:payload.request.requestKey,requestKind:payload.request.kind,dueDate:payload.request.dueDate,
+      weight:Math.round(Number(payload.weight)*10)/10,questions:payload.questions
+    }:{trainerId:payload.report.trainerId,answered:true,questions:payload.report.questions})});
+    if(parent?.name!==documentName(collection,id)||!sameRestFields(expected,parent.fields)||files.length!==photoIds.length)throw deliveryConflict();
+    const headers=photoIds.length?await authHeaders():null;
+    for(const [i,photoId] of photoIds.entries()){
+      assertReportScope(scope);
+      if(!current())return false;
+      const extra=weekly?{checkinId:id}:{reportId:id,questionnaireId:id};
+      const prepared=await prepareReportPhoto(files[i],{userId:uid,extra:{...extra,pose:CHECKIN_POSES[i]}},i);
+      assertReportScope(scope);
+      const row=await restGet('progressPhotos',photoId,headers);
+      assertReportScope(scope);
+      if(row?.name!==documentName('progressPhotos',photoId)||!sameRestFields(restFields({
+        userId:uid,...extra,pose:CHECKIN_POSES[i],dataUrl:prepared.data.dataUrl
+      }),row.fields))throw deliveryConflict();
+    }
+    if(!current())return false;
+    attempt.confirmedAt=parent.fields[weekly?'createdAt':'answeredAt']?.timestampValue;
+    attempt.writes=[{update:{fields:expected}}];
+    return settleDelivery(attempt,'confirmed',{previous:true});
   }
   async function sendQueued(job){
     const scope=reportScope(),uid=scope.uid,{reportKind:kind,reportId:id,payload}=job;
@@ -762,11 +791,8 @@
         pending.background=true;
         const result=await checkAttempt(pending,{quiet:true});
         if(result===true)return finish(pending.scope.deliveryNotice);
-        if(pending.deliveryRegistered){
-          if(kind==='w'&&!matchesSavedWeeklyAnswers(await readWeeklyReceipt(id,scope,await authHeaders()),payload))return hold('duplicate');
-          return finish();
-        }
-        if(!pending.retryAvailable){
+        if(pending.conflict&&pending.writes?.length)return hold('duplicate');
+        if(!pending.conflict&&!pending.retryAvailable){
           if(pending.lookupError?.status===403||String(pending.lookupError?.code||'').includes('permission-denied'))return hold('permission',pending.lookupError);
           return 'retry';
         }
@@ -784,9 +810,8 @@
         stage='report-confirmation';
         const previous=await readWeeklyReceipt(id,scope,await authHeaders());
         if(previous?.fields?.studentId?.stringValue===uid){
-          if(!matchesSavedWeeklyAnswers(previous,payload))return hold('duplicate');
-          await settleDelivery({kind,id,key,scope,background:true},'registered');
-          return finish();
+          const attempt={kind,id,key,scope,background:true,startedAt:payload.startedAt,draftId:request.documentKey||request.requestKey};
+          return await confirmExisting(attempt,previous,payload,files,scope.current)?finish():'retry';
         }
         stage='report-delivery';
         result=await sendWeekly({...payload,files,checkinId:id},scope,true);
@@ -799,6 +824,7 @@
     }catch(error){
       if(!scope.current())return 'retry';
       const code=String(error?.code||'');
+      if(code==='team-bulls/report-conflict')return hold('duplicate',error);
       const transient=navigator.onLine===false||[0,401,408,409,429,500,502,503,504].includes(error?.status)
         ||/unavailable|aborted|unauthenticated|timeout|offline|network|connection|conexão/.test(code+' '+String(error?.message||'').toLowerCase());
       if(transient)return 'retry';

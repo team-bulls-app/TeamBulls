@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices14',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices15',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
   const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),interactedRows=new Set(),diagnosticCache=new Map();
   let loaded='',loading=null,epoch=0,loadErrorKey='',loadErrorMessage='';
@@ -564,7 +564,11 @@
           verified=true;
         }
       }catch(error){
-        loadErrorKey=key;loadErrorMessage='Não foi possível confirmar as escolhas e opções de alimentos no servidor. As escolhas deste aparelho continuam visíveis; tente novamente antes de alterar.';
+        if(token!==epoch||scopeKey(context()||{})!==key)return false;
+        loadErrorKey=key;
+        loadErrorMessage=loaded===key
+          ?'Exibindo os dados já carregados. Você pode continuar escolhendo e guardar neste aparelho. Tente atualizar novamente quando a conexão melhorar.'
+          :'As escolhas deste aparelho continuam visíveis. Tente novamente antes de alterar.';
         console.warn('[Team Bulls] Não foi possível confirmar escolhas de alimentos.',error?.code||error?.message);
       }
       if(token!==epoch||scopeKey(context()||{})!==key)return false;
@@ -604,7 +608,12 @@
     renderMealsList=function(...args){const result=base.apply(this,args);const own=context();if(own&&scopeKey(own)!==loadErrorKey)refresh().catch(()=>{});return result;};
     renderMealsList.__tbFoodChoices=true;
     const open=openDietDetail;
-    openDietDetail=async function(...args){loaded='';const result=await open.apply(this,args);if(context())await refresh();return result;};
+    openDietDetail=async function(...args){
+      if(typeof dietViewAllowed==='function'&&!dietViewAllowed(args[1]))return false;
+      loaded='';const result=await open.apply(this,args);
+      if(result!==false&&context())await refresh();
+      return result;
+    };
     const style=document.createElement('style');style.id='tb-food-choices-style';style.textContent='.meal-card-items .tb-food-choice{list-style:none;margin:10px 0;padding:12px;border:1px solid var(--border,#333);border-radius:10px;display:grid;gap:8px}.tb-food-choice label{display:grid;gap:5px}.tb-food-choice select{width:100%;min-height:44px;background:var(--bg,#161616);color:var(--text,#eee);border:1px solid var(--border,#555);border-radius:8px;padding:8px;font-size:16px}.tb-food-quantity{font-weight:700;font-size:20px;color:var(--accent,#d4af37)}.tb-food-choice small{font-size:12px;line-height:1.5}.tb-food-save{min-height:44px;border-radius:8px;background:var(--accent,#d4af37);color:#111;font-weight:700;border:0;padding:10px}.tb-food-save:disabled{opacity:.5;cursor:default}';document.head.appendChild(style);
     style.textContent+='.meal-card-items .tb-food-choice-compact{margin:6px 0;padding:8px 10px;gap:4px}.tb-food-summary-line{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;min-width:0}.tb-food-choice-compact .tb-food-prescription{display:block;font-size:11px;color:var(--text-dim,#888)}.tb-food-choice-compact select{flex:1;width:auto;min-width:100px;max-width:100%}.tb-food-choice-compact .tb-food-quantity{font-size:15px;line-height:1.35;white-space:nowrap}.tb-food-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.tb-food-small-btn{min-height:44px;padding:6px 10px;background:transparent;border:1px solid var(--border,#555);border-radius:8px;color:var(--text,#eee);font:inherit;font-size:12px;cursor:pointer}.tb-food-small-btn:disabled{opacity:.5;cursor:default}.tb-food-small-btn:focus-visible{outline:2px solid var(--accent,#e11d48);outline-offset:2px}';
     style.textContent+=`\n      .meal-card-items .tb-food-choice-accordion{display:block!important;margin:6px 0!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;gap:0!important}

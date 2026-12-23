@@ -7594,6 +7594,10 @@ function dietCanEdit(context=DIET_CONTEXT){
   return MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&context?.trainer===true&&
     !!context.targetUid&&VIEW_STUDENT?.uid===context.targetUid;
 }
+function dietViewAllowed(trainerMode){
+  if(trainerMode)return DIET_CONTEXT?.trainer===true&&dietCanEdit()&&auth?.currentUser?.uid===CURRENT_USER?.uid;
+  return !DIET_CONTEXT?.trainer&&CURRENT_USER?.role!=='trainer'&&(!DIET_CONTEXT?.targetUid||DIET_CONTEXT.targetUid===CURRENT_USER?.uid);
+}
 function cacheOwnDietDocument(targetUid,documentData){
   if(!targetUid||CURRENT_USER?.uid!==targetUid||CURRENT_USER?.role==='trainer')return;
   try{
@@ -7673,11 +7677,12 @@ async function openTsMeals(){
   renderDietList('ts-meals-list','ts-meals-empty',true);showScreen('screen-ts-meals',navigation);
 }
 async function openDietDetail(id,trainerMode=false){
-  if(trainerMode&&(!DIET_CONTEXT.trainer||!dietCanEdit()))return false;
+  if(!dietViewAllowed(trainerMode))return false;
   const plan=DIET_DOCUMENT.plans.find(item=>String(item.id)===String(id));if(!plan)return;
   CURRENT_DIET_ID=plan.id;
   const targetUid=DIET_CONTEXT.targetUid;
   const completions=MODE==='cloud'&&targetUid?await fetchCompletionsToday(targetUid):new Set();
+  if(!dietViewAllowed(trainerMode)||targetUid!==DIET_CONTEXT.targetUid)return false;
   MEAL_COMPLETIONS_TODAY=completions;
   MEAL_PLAN_CACHE.meals=plan.meals;
   if(trainerMode){
@@ -8148,14 +8153,23 @@ openLogSessionModal=function(){
     window.TeamBullsWeekSelectionFix?.editorWeek?.(workout,CUR_EX)||v104CycleWeek(workout?.startDate);
   return V104_OPEN_LOG_SESSION.apply(this,arguments);
 };
-function syncSessionWeekFromDate(explicit=false){
+function syncSessionWeekFromDate(explicit=false,preview=false){
   const workout=getW(SESSION_WID||CUR_WORKOUT),date=document.getElementById('input-session-date')?.value;
   if(!parseCivilDate(workout?.startDate)||!parseCivilDate(date)){
     if(explicit)showToast('Para calcular a semana, confira a data da sessão e a data de início do treino.',true);
     return;
   }
   const week=v104CycleWeek(workout.startDate,date);
-  if(week!==SESSION_EDITOR_WEEK&&sessionEditorHasData()&&!confirm(`A data corresponde à semana ${week}. Ajustar a prescrição exibida?`))return;
+  // No WebKit, change pode ocorrer ao tocar na carga. Prepare as linhas antes
+  // desse toque e só confirme a semana do treino quando a data for concluída.
+  if(preview){
+    if(week===SESSION_EDITOR_WEEK||sessionEditorHasData())return;
+    SESSION_EDITOR_WEEK=week;
+    document.getElementById('input-session-week').value=String(week);
+    populateSessionEditorForWeek(week);
+    return;
+  }
+  if(week!==SESSION_EDITOR_WEEK&&sessionEditorHasData()&&!confirm(`A data corresponde à semana ${week}. Trocar de semana e substituir as séries preenchidas?`))return;
   applySessionWeek(week,true);
 };
 
@@ -8288,18 +8302,20 @@ function renderDietVariantTabs(trainerMode=false){
   const d=v104DietDistribution(plan);if(distribution){const todayVariant=!trainerMode&&plan.isActive?dietVariantForDate(plan,today()):null;const hasSpecificDays=plan.variants.some(item=>(item.weekdays||[]).length||(item.restWeekdays||[]).length);distribution.innerHTML=`<span>Distribuição semanal: <b>${plan.variants.map(item=>`${esc(item.name)} ${item.daysPerWeek}×`).join(' · ')}</b></span><span class="${d.total===7?'ok':'warn'}">${d.total===7?'✓ 7 dias programados':d.total<7?`Faltam ${7-d.total} dia(s)`:`Excedeu em ${d.total-7} dia(s)`}</span>${!trainerMode&&hasSpecificDays?`<span class="${todayVariant?'ok':'warn'}">${todayVariant?'Hoje: '+esc(todayVariant.name):'Hoje sem divisão definida; confirme com o treinador.'}</span>`:''}`;}
   renderDietEnergySummary(trainerMode?'ts-diet-energy-summary':'diet-energy-summary',plan,trainerMode&&dietCanEdit());
 }
-function v104ActivateVariantMeals(trainerMode){const plan=currentDiet(),variant=currentDietVariant();if(!plan||!variant)return;variant.meals=Array.isArray(variant.meals)?variant.meals:[];plan.meals=variant.meals;MEAL_PLAN_CACHE.meals=variant.meals;MEAL_CTX.listId=trainerMode?'ts-diet-meals-list':'diet-meals-list';MEAL_CTX.emptyId=trainerMode?'ts-diet-meals-empty':'diet-meals-empty';const label=document.getElementById(trainerMode?'ts-diet-meals-section-label':'diet-meals-section-label');if(label)label.textContent='Refeições — '+variant.name;renderMealsList();}
-function selectDietVariant(id,trainerMode=false){CURRENT_DIET_VARIANT_ID=String(id||'');renderDietVariantTabs(trainerMode);v104ActivateVariantMeals(trainerMode);}
+function v104ActivateVariantMeals(trainerMode){if(!dietViewAllowed(trainerMode))return false;const plan=currentDiet(),variant=currentDietVariant();if(!plan||!variant)return;variant.meals=Array.isArray(variant.meals)?variant.meals:[];plan.meals=variant.meals;MEAL_PLAN_CACHE.meals=variant.meals;MEAL_CTX.listId=trainerMode?'ts-diet-meals-list':'diet-meals-list';MEAL_CTX.emptyId=trainerMode?'ts-diet-meals-empty':'diet-meals-empty';const label=document.getElementById(trainerMode?'ts-diet-meals-section-label':'diet-meals-section-label');if(label)label.textContent='Refeições — '+variant.name;renderMealsList();}
+function selectDietVariant(id,trainerMode=false){if(!dietViewAllowed(trainerMode))return false;CURRENT_DIET_VARIANT_ID=String(id||'');renderDietVariantTabs(trainerMode);v104ActivateVariantMeals(trainerMode);}
 renderDietList=function(listId,emptyId,trainerMode){
   const list=document.getElementById(listId),empty=document.getElementById(emptyId);if(!list)return;DIET_DOCUMENT=normalizeDietDocument(DIET_DOCUMENT);const plans=DIET_DOCUMENT.plans;if(!plans.length){list.innerHTML='';if(empty)empty.style.display='block';return;}if(empty)empty.style.display='none';
   list.innerHTML=plans.map((plan,index)=>{const openCall=trainerMode?`openDietDetail(${jsArg(plan.id)},true)`:`openDietDetail(${jsArg(plan.id)},false)`,d=v104DietDistribution(plan),controls=dietCanEdit()?`<div class="diet-card-controls"><button class="order-btn" ${index===0?'disabled':''} onclick="event.stopPropagation();moveDietPlan(${jsArg(plan.id)},-1)">↑</button><button class="order-btn" ${index===plans.length-1?'disabled':''} onclick="event.stopPropagation();moveDietPlan(${jsArg(plan.id)},1)">↓</button>${plan.isActive?'':`<button class="activate-workout-btn" onclick="event.stopPropagation();activateDietPlan(${jsArg(plan.id)})">ATIVAR</button>`}<button class="btn-icon ghost" onclick="event.stopPropagation();openEditDietModal(${jsArg(plan.id)})">✎</button></div>`:'';return`<div class="diet-folder-card ${plan.isActive?'is-active':'is-inactive'}" onclick="${openCall}"><div class="diet-folder-main">${dietStatusBadge(plan)}<div class="diet-folder-name">${esc(plan.name)}</div><div class="diet-folder-meta">${plan.variants.length} divisões · ${d.total}/7 dias · atualização ${esc(fmt(plan.updateDate))}</div><div class="diet-folder-variants">${plan.variants.map(item=>`<span>${esc(item.name)} ${item.daysPerWeek}×</span>`).join('')}</div></div>${controls}<span class="exercise-row-arrow">›</span></div>`;}).join('');
 };
 openDietDetail=async function(id,trainerMode=false){
-  const user=CURRENT_USER?.uid,navigation=beginAsyncNavigation();
+  if(!dietViewAllowed(trainerMode))return false;
+  const user=CURRENT_USER?.uid,revision=AUTH_STATE_REVISION,navigation=beginAsyncNavigation();
   DIET_DOCUMENT=normalizeDietDocument(DIET_DOCUMENT);const plan=DIET_DOCUMENT.plans.find(item=>String(item.id)===String(id));if(!plan)return;CURRENT_DIET_ID=plan.id;if(!plan.variants.some(item=>item.id===CURRENT_DIET_VARIANT_ID))CURRENT_DIET_VARIANT_ID=plan.variants[0]?.id||'';
   if(!trainerMode&&plan.isActive){const todayVariant=dietVariantForDate(plan,today());if(todayVariant)CURRENT_DIET_VARIANT_ID=todayVariant.id;}
   const targetUid=DIET_CONTEXT.targetUid,completions=MODE==='cloud'&&targetUid?await fetchCompletionsToday(targetUid):new Set();
-  if(!isNavigationCurrent(navigation)||user!==CURRENT_USER?.uid||targetUid!==DIET_CONTEXT.targetUid)return false;
+  if(!isNavigationCurrent(navigation)||user!==CURRENT_USER?.uid||targetUid!==DIET_CONTEXT.targetUid||
+     revision!==AUTH_STATE_REVISION||!dietViewAllowed(trainerMode))return false;
   MEAL_COMPLETIONS_TODAY=completions;
   const cycle=`<span>INÍCIO <b>${esc(fmt(plan.startDate))}</b></span><span>ATUALIZAÇÃO <b>${esc(fmt(plan.updateDate))}</b></span><span>SEMANA <b>${v104CycleWeek(plan.startDate,today())}/8</b></span>`;
   if(trainerMode){MEAL_CTX={listId:'ts-diet-meals-list',emptyId:'ts-diet-meals-empty',canEditContent:true,canToggleDone:false,targetUid};document.getElementById('ts-diet-detail-title').textContent=plan.name.toUpperCase();document.getElementById('ts-diet-detail-status').innerHTML=dietStatusBadge(plan)+(plan.isActive?'<span>Plano atual do aluno</span>':'<span>Dieta anterior preservada</span>');document.getElementById('ts-diet-cycle-summary').innerHTML=cycle;renderDietVariantTabs(true);v104ActivateVariantMeals(true);renderDietSupportTables('ts-diet-support-tables',plan,true);showScreen('screen-ts-diet-detail');}
@@ -9139,7 +9155,7 @@ saveDietPlan=async function(){
 };
 const V10513_BASE_OPEN_DIET_DETAIL=openDietDetail;
 openDietDetail=async function(id,trainerMode=false){
-  await V10513_BASE_OPEN_DIET_DETAIL(id,trainerMode);
+  if(await V10513_BASE_OPEN_DIET_DETAIL(id,trainerMode)===false)return false;
   const plan=currentDiet();if(plan)renderDietFreeMealPolicy(trainerMode?'ts-diet-free-meal-policy':'diet-free-meal-policy',plan,trainerMode&&dietCanEdit());
 };
 
@@ -10365,7 +10381,7 @@ saveDietPlan=async function(){
   }catch(error){DIET_DOCUMENT=normalizeDietDocument(JSON.parse(snapshot));alert(cloudWriteError(error,'salvar a dieta'));}finally{endAction('save-diet','modal-diet');}
 };
 const V1010_OPEN_DIET_DETAIL_BASE=openDietDetail;
-openDietDetail=async function(id,trainerMode=false){await V1010_OPEN_DIET_DETAIL_BASE(id,trainerMode);const plan=currentDiet();if(plan)renderDietEnergySummary(trainerMode?'ts-diet-energy-summary':'diet-energy-summary',plan,trainerMode&&dietCanEdit());};
+openDietDetail=async function(id,trainerMode=false){if(await V1010_OPEN_DIET_DETAIL_BASE(id,trainerMode)===false)return false;const plan=currentDiet();if(plan)renderDietEnergySummary(trainerMode?'ts-diet-energy-summary':'diet-energy-summary',plan,trainerMode&&dietCanEdit());};
 
 const V1010_SUPPLEMENT_SECTIONS=new Set(['importantSupplements','optionalSupplements']);
 let TRAINER_SUPPLEMENT_CATALOG={items:[]},TRAINER_SUPPLEMENT_CATALOG_UID='',EDIT_TRAINER_SUPPLEMENT_ID='';

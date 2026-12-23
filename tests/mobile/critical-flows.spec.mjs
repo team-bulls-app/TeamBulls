@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 
 test.beforeEach(async({page})=>{await page.route('https://**',route=>route.abort());page.on('dialog',dialog=>dialog.accept());});
 test('student preview is read-only and activation preflight exposes empty days before writing',async({page})=>{
@@ -8,6 +9,42 @@ test('student preview is read-only and activation preflight exposes empty days b
   await page.evaluate(()=>{closeModal('modal-prescription-preview');void activateTrainerWorkout('w');});await expect(page.locator('#modal-activation-preflight')).toContainText('Dia vazio');expect(await page.evaluate(()=>activations)).toBe(0);
   await page.getByRole('button',{name:'ATIVAR APÓS CONFERÊNCIA',exact:true}).click();expect(await page.evaluate(()=>activations)).toBe(1);expect(await page.evaluate(()=>errors)).toEqual([]);
 });
+test('registro retroativo mantém o primeiro toque na carga e protege as séries já digitadas',async({page})=>{
+  const read=name=>readFileSync(new URL('../../'+name,import.meta.url),'utf8');
+  const core=read('app_v10_10_9_core.js');
+  const field=read('index.html').match(/<input [^>]*id="input-session-date"[^>]*>/)[0];
+  const functions=['parseCivilDate','v104DateDiffDays','v104CycleWeek','syncSessionWeekFromDate'].map(name=>{
+    const start=core.indexOf('function '+name+'(');
+    return core.slice(start,core.indexOf('\n}',start)+2);
+  });
+  await page.goto('/');
+  await page.addScriptTag({content:"const getW=()=>({startDate:'2026-11-01'});\n"+functions.join('\n')});
+  await page.evaluate(field=>{
+    document.getElementById('input-session-week').before(document.createRange().createContextualFragment(field));
+    exercise.weeks={1:[],2:[]};
+    exercise.sets=[{targetMin:8,targetMax:12,ger:2}];
+    openLogSessionModal();
+    document.getElementById('input-session-date').value='2026-11-10';
+  },field);
+  const date=page.locator('#input-session-date'),week=page.locator('#input-session-week');
+  const load=page.locator('#sets-editor [data-f="w"]').first();
+  await week.selectOption('2');
+  await date.fill('2026-11-02');
+  await load.tap();
+  await expect(load).toBeFocused();
+  await expect(week).toHaveValue('1');
+  await load.fill('55');
+  await page.locator('#sets-editor [data-f="r"]').first().fill('13');
+  await page.evaluate(()=>{window.confirm=()=>false;});
+  await date.fill('2026-11-09');
+  await date.blur();
+  await expect(week).toHaveValue('1');
+  await expect(load).toHaveValue('55');
+  await page.getByRole('button',{name:'SALVAR REGISTRO',exact:true}).tap();
+  expect(await page.evaluate(()=>saved.at(-1)[0])).toMatchObject({weight:55,reps:13});
+  expect(await page.evaluate(()=>errors)).toEqual([]);
+});
+
 test('isometry timer measures each set, captures early stop and explicit save with load',async({page})=>{
   await page.clock.install({time:new Date('2026-11-18T12:00:00Z')});await page.goto('/');await page.clock.pauseAt(new Date('2026-11-18T12:01:00Z'));
   await page.evaluate(()=>openLogSessionModal());const row=page.locator('#sets-editor .performed-set-row').first();
