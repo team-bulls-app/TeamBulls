@@ -45,13 +45,14 @@ window.fetch=async (url,options)=>{
 };
 `;
 
-async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWeekly=false}={}){
+async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWeekly=false,existing,afterCommit}={}){
   const remote=new Map(),commits=[];
   const path='projects/report-fixture/databases/(default)/documents/';
   const question=path+'questionnaires/written-report';
   remote.set(question,{name:question,updateTime:'2026-12-12T12:00:00Z',fields:{
     studentId:{stringValue:'student-a'},trainerId:{stringValue:'trainer-a'},requestMode:{stringValue:'written'},questions:{arrayValue:{values:[{stringValue:'Como foi?'}]}},answered:{booleanValue:false}
   }});
+  existing?.(remote,path,question);
   if(legacyWeekly){
     const schedule=path+'checkinSchedules/student-a';
     remote.set(schedule,{name:schedule,fields:{studentId:{stringValue:'student-a'},nextDueDate:{stringValue:'2026-12-16'},intervalDays:{integerValue:'7'},enabled:{booleanValue:true}}});
@@ -75,6 +76,7 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWee
           remote.set(name,{name,fields:{...previous?.fields,...fields,[at]:{timestampValue:'2026-12-12T12:01:00Z'}},updateTime:'2026-12-12T12:01:00Z'});
         }
       }
+      afterCommit?.(remote,path,question);
       if(commits.length===1&&!legacyWeekly)return alreadyReceived?{status:200,interrupted:true}:{status:503,data:{}};
       return {status:200,data:{writeResults:writes.map(()=>({})),commitTime:'2026-12-12T12:01:00Z'}};
     }
@@ -96,6 +98,62 @@ async function fixture(page,{alreadyReceived=false,interruptedReads=[],legacyWee
   await page.goto('/report-outbox/');
   return commits;
 }
+
+async function pendingCopy(page){
+  return page.evaluate(async()=>{
+    const [row]=await TeamBullsReportOutbox.list();
+    if(!row)return null;
+    const entry=await TeamBullsWorkflowStorage.get(row);
+    if(!entry)return null; // O envio foi confirmado entre a listagem e a leitura.
+    return {status:entry.status,reason:entry.reason,answers:entry.payload.answers,
+      photos:await Promise.all(entry.files.map(file=>file.blob.text()))};
+  });
+}
+
+test('uma entrega escrita diferente na nuvem mantém a cópia local após reabrir, sem sobrescrever nenhuma delas',async({page})=>{
+  const commits=await fixture(page,{existing:(remote,path,question)=>{
+    const fields=remote.get(question).fields;
+    fields.answered={booleanValue:true};
+    fields.answers={arrayValue:{values:[{stringValue:'Outra resposta'}]}};
+    fields.photoIds={arrayValue:{}};
+  }});
+  await page.evaluate(()=>submitQuestionnaireAnswers());
+  await page.reload();
+  await page.evaluate(()=>setReportOnline(true));
+  await expect.poll(()=>pendingCopy(page)).toEqual({status:'report-blocked',reason:'duplicate',answers:['Resposta escrita'],photos:[]});
+  await expect(page.locator('#student-report-outbox')).toContainText('entrega diferente');
+  expect(commits).toHaveLength(0);
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+});
+
+test('sem confirmação de rede, uma foto divergente não valida as outras cinco nem apaga a fila semanal',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true,afterCommit:remote=>{
+    const photo=[...remote.values()].find(row=>row.name.endsWith('-p4'));
+    photo.fields.dataUrl={stringValue:'data:image/jpeg;base64,b3V0cmE='};
+  }});
+  await page.evaluate(async()=>{seedPhotos();await submitWeeklyCheckin();setReportOnline(true);});
+  await expect.poll(()=>pendingCopy(page),{timeout:14000}).toEqual({
+    status:'report-blocked',reason:'duplicate',answers:['Resposta semanal','73.4'],
+    photos:['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']
+  });
+  expect(commits).toHaveLength(1);
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+  await expect(page.locator('#weekly-checkin-send-status')).not.toContainText('confirmado');
+});
+
+test('uma entrega escrita igual já recebida é reconhecida sem reenviar',async({page})=>{
+  const commits=await fixture(page,{existing:(remote,path,question)=>{
+    const fields=remote.get(question).fields;
+    fields.answered={booleanValue:true};
+    fields.answeredAt={timestampValue:'2026-12-12T12:01:00Z'};
+    fields.answers={arrayValue:{values:[{stringValue:'Resposta escrita'}]}};
+    fields.photoIds={arrayValue:{}};
+  }});
+  await page.evaluate(async()=>{await submitQuestionnaireAnswers();setReportOnline(true);});
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  expect(commits).toHaveLength(0);
+  await expect(page.locator('#questionnaire-send-status')).toContainText('09:01:00 (Brasília) · 1 resposta');
+});
 
 test('a formerly blocked weekly report ships on reopening with its original period, answers and six photos',async({page})=>{
   const commits=await fixture(page,{legacyWeekly:true});

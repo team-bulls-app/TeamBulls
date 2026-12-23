@@ -63,6 +63,40 @@ export function foodApp(options={}){
 }
 
 export async function checkFoodChoices(){
+  // The active override must reject stale trainer opens before changing the student's meal context.
+  const scope=vm.createContext({
+    MODE:'cloud',CURRENT_USER:{uid:'student-a',role:'student'},auth:{currentUser:{uid:'student-a'}},AUTH_STATE_REVISION:1,
+    DIET_CONTEXT:{targetUid:'student-a',trainer:false,local:false},VIEW_STUDENT:null,
+    MEAL_CTX:{listId:'diet-meals-list',canEditContent:false,canToggleDone:true},
+    DIET_DOCUMENT:{plans:[{id:'diet-a',variants:[{id:'variant-a'}]}]},CURRENT_DIET_ID:'diet-a',CURRENT_DIET_VARIANT_ID:'variant-a',
+    normalizeDietDocument:value=>value,beginAsyncNavigation:()=>1,isNavigationCurrent:()=>true
+  });
+  const portion=(from,to)=>core.slice(core.indexOf(from),core.indexOf(to,core.indexOf(from)));
+  vm.runInContext([
+    portion('function dietCanEdit(','function cacheOwnDietDocument('),
+    portion('function v104ActivateVariantMeals(','renderDietList=function('),
+    'let openDietDetail;',portion('openDietDetail=async function(id,trainerMode=false){','openAddDietModal=function('),
+    'globalThis.openDiet=openDietDetail;'
+  ].join('\n'),scope);
+  assert.equal(await scope.openDiet('diet-a',true),false);
+  assert.equal(scope.selectDietVariant('variant-b',true),false);
+  assert.equal(scope.v104ActivateVariantMeals(true),false);
+  assert.equal(scope.CURRENT_DIET_VARIANT_ID,'variant-a');
+  assert.equal(scope.MEAL_CTX.canEditContent,false);
+  assert.equal(scope.MEAL_CTX.canToggleDone,true);
+  scope.MODE='local';scope.DIET_CONTEXT.targetUid=null;
+  assert.equal(scope.dietViewAllowed(false),true);
+  scope.CURRENT_USER=null;scope.DIET_CONTEXT.local=true;
+  assert.equal(scope.dietViewAllowed(false),true);
+  assert.equal(scope.dietViewAllowed(true),false);
+  scope.MODE='cloud';scope.CURRENT_USER={uid:'coach',role:'trainer'};scope.auth.currentUser.uid='coach';
+  scope.VIEW_STUDENT={uid:'student-a'};scope.DIET_CONTEXT={targetUid:'student-a',trainer:true,local:false};
+  assert.equal(scope.dietViewAllowed(true),true);
+  let completeRead;scope.fetchCompletionsToday=()=>new Promise(resolve=>{completeRead=resolve;});
+  const pendingOpen=scope.openDiet('diet-a',true);
+  scope.VIEW_STUDENT={uid:'student-b'};completeRead(new Set());
+  assert.equal(await pendingOpen,false);
+  assert.equal(scope.MEAL_CTX.canEditContent,false);
   const a=foodApp();await a.ready();
   vm.runInContext(portionSource,a.context);
   const presets=a.context.window.TeamBullsDietPortions.presets.filter(item=>['carbo','proteina','gordura','fruta'].includes(item.group));
@@ -116,13 +150,27 @@ export async function checkFoodChoices(){
   const race=foodApp({remote:a.remote,readFailure:true,date:'2026-10-10'});await race.ready();await race.api.save(race.ctx(),race.chicken().id);
   assert.equal([...race.remote.values()][0].date,'2026-10-08');assert.equal(race.writes.length,1);
 
-  const failedReadOptions={local:a.local,remote:a.remote,readFailure:true},unverified=foodApp(failedReadOptions);await unverified.api.refresh(true);
+  const failedReadOptions={local:new Map(a.local),remote:new Map(a.remote),readFailure:true},unverified=foodApp(failedReadOptions);await unverified.api.refresh(true);
   assert.ok(unverified.api.status().loadError,'A failed online read must be visible to the diet screen.');
   assert.ok(unverified.list.innerHTML.includes('Não foi possível confirmar seus alimentos salvos.'),'The student must see a retry banner for an unconfirmed server read.');
   assert.ok(unverified.list.innerHTML.includes('100 g'),'A failed read must keep the last locally saved choice visible after reopening.');
   assert.match(unverified.list.innerHTML,/disabled/,'Food changes must stay blocked until saved choices are confirmed.');
   failedReadOptions.readFailure=false;assert.equal(await unverified.api.refresh(true),true);
   assert.equal(unverified.api.status().loadError,'');assert.ok(unverified.list.innerHTML.includes('100 g'),'A successful retry must restore the server choice.');
+  // A refresh failure after a successful load keeps the known choices editable.
+  failedReadOptions.readFailure=true;assert.equal(await unverified.api.refresh(true),false);
+  assert.equal(unverified.api.status().loaded,true);
+  assert.match(unverified.api.status().loadError,/dados já carregados/);
+  assert.doesNotMatch(unverified.list.innerHTML,/<select data-tb-food-select[^>]*disabled/);
+  unverified.context.navigator.onLine=false;
+  assert.equal(await unverified.api.save(unverified.ctx(),unverified.fish().id),true);
+  assert.equal(unverified.api.diagnostics().pending,1);
+  assert.ok(unverified.list.innerHTML.includes('120 g'));
+  failedReadOptions.readFailure=false;unverified.context.navigator.onLine=true;
+  assert.equal(await unverified.api.refresh(true),true);await settle();
+  assert.equal(unverified.api.diagnostics().pending,0);
+  assert.equal(unverified.api.status().loadError,'');
+  assert.ok(unverified.list.innerHTML.includes('120 g'));
   const catalogFailed=foodApp({remote:a.remote});catalogFailed.context.FOOD_OPTIONS_LOAD_ERROR='catalogue unavailable';
   await catalogFailed.api.refresh(true);assert.ok(catalogFailed.api.status().loadError,'A cached catalog must not be mistaken for a server-confirmed catalog.');
 
@@ -160,7 +208,11 @@ export async function checkFoodChoices(){
   compact.emit('change',{target:compactSelect});assert.ok(first().includes('120 g</span>'));assert.ok(first().includes('>Guardar</button>'));assert.equal(compact.writes.length,1);
   compact.context.renderMealsList();assert.ok(first().includes('120 g</span>'));
   compact.emit('click',{target:cancel,preventDefault(){}});assert.ok(first().includes('100 g</span>'));assert.ok(!first().includes('>Guardar</button>'));assert.equal(compact.writes.length,1);
-  compact.emit('change',{target:compactSelect});compact.emit('click',{target:compactSave,preventDefault(){}});await settle();
+  compact.emit('change',{target:compactSelect});compact.emit('click',{target:compactSave,preventDefault(){}});
+  // A gravação usa Web Crypto assíncrono. Aguarde o resultado, inclusive em máquinas ocupadas.
+  const deadline=Date.now()+2500;
+  while([...compact.remote.values()][0]?.foodId!==compact.fish().id&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  await settle();
   assert.ok(first().includes('120 g</span>'));assert.ok(!first().includes('>Guardar</button>'));assert.equal([...compact.remote.values()][0].foodId,compact.fish().id);
 
   // Choice records cannot become completion marks or inflate adherence.
@@ -168,7 +220,7 @@ export async function checkFoodChoices(){
   vm.runInNewContext(core.slice(core.indexOf('async function fetchCompletionsToday('),core.indexOf('function isMealDoneToday(')),completionContext);
   assert.deepEqual([...await completionContext.fetchCompletionsToday('student-a')],['done']);
   assert.ok(fs.readFileSync('modules/v107-operations.js','utf8').includes("filter(item=>item.recordType!=='food_choice')"));
-  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices14';
+  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices15';
   for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes(src),file);
   assert.ok(!source.includes('setInterval('));assert.ok(!source.includes("collection('mealPlans')"));
   console.log('APROVADO — escolhas por porção: tabela real, botões, quantidades, reabertura, offline, erro, confirmação tardia, isolamento e conclusão independente.');

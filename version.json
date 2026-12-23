@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026121801,
-  "revision": "care-history-permissions-1",
-  "publishedAt": "2026-12-19T19:32:54Z",
+  "build": 2026122301,
+  "revision": "student-queues-check-1",
+  "publishedAt": "2026-12-23T17:17:00Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Histórico de dietas e treinos, adesão semanal, comparação de relatórios, modelos de feedback, monitoramento de acesso e conexão econômica."
+  "message": "Conferência de respostas e fotos antes de confirmar envios, registro de séries em outras semanas e retomada das escolhas de alimentos."
 }
