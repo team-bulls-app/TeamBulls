@@ -2,6 +2,32 @@
 
 Estas diretrizes valem para todo o repositório. Aplique-as a cada alteração, considerando a experiência do aluno e a do treinador. Combine engenharia de software, arquitetura, Firebase, segurança, produto, design de interface, acessibilidade, desempenho, PWA e qualidade. Priorize a integridade dos dados, a estabilidade e a privacidade.
 
+## Modos de trabalho
+
+Reconheça os oito nomes abaixo como pedidos em linguagem natural, com ou sem a palavra “Modo”. Aceite variações de maiúsculas, acentuação e hífen. Use o escopo e as restrições indicados pelo usuário. Se ele não indicar a área, use o contexto da conversa. Sem um alvo específico, a auditoria completa abrange todo o app.
+
+| Comando | Como executar | O que entregar |
+| --- | --- | --- |
+| **Auditoria completa** | Percorra os fluxos de aluno e treinador, o código ativo, as permissões, a sincronização, o desempenho e a atualização do app. Use a tabela de testes de regressão para organizar a cobertura. | Liste os achados por gravidade, com impacto, evidência, forma de reprodução e correção recomendada. Identifique o que ficou sem verificação. |
+| **Correção cirúrgica** | Reproduza o problema, isole a causa e aplique a menor alteração que a resolva. Teste o cenário original e os fluxos que compartilham o código afetado. | Mostre a causa, a mudança e o resultado antes e depois. Inclua um teste contra a recorrência quando viável. |
+| **Teste de regressão** | Compare o comportamento esperado com a revisão atual. Confira a mudança e suas dependências nos perfis e aparelhos pertinentes. Use a versão anterior como referência quando disponível. | Separe falhas novas, preexistentes e de origem incerta. Informe os casos aprovados, falhos e não executados. |
+| **Auditoria de segurança** | Confira autenticação, vínculo, permissões, regras do Firebase e isolamento de dados locais. Teste acessos permitidos e recusados com contas fictícias, inclusive após troca de sessão e retorno da rede. | Relate riscos por gravidade, dados afetados e medidas de proteção, sem expor conteúdo privado. |
+| **Otimização de performance** | Meça o fluxo antes de alterá-lo. Localize o gargalo, otimize e repita o cenário nas mesmas condições. Observe tempo de resposta, memória, dados transferidos e leituras do Firebase conforme o caso. | Compare as medições e os efeitos sobre a experiência, os backups e a sincronização. Declare os limites da medição. |
+| **Revisão UI/UX** | Percorra as tarefas do usuário nos temas e tamanhos de tela relevantes. Confira legibilidade, acessibilidade, toque, teclado, foco, rolagem, janelas, navegação e recuperação de erros. | Priorize as dificuldades por impacto na tarefa. Indique a tela, como reproduzir o problema e a melhoria proposta. |
+| **Teste de estresse** | Em ambiente isolado, simule ações repetidas ou simultâneas, anexos grandes, rede instável, suspensão e reabertura. Verifique filas, duplicações, perda de dados e recuperação. | Registre condições, volume, falhas, limites observados e estado dos dados após a retomada. |
+| **Validação pré-publicação** | Confira a revisão candidata, as alterações, os testes aplicáveis, as permissões, a compatibilidade com instalações anteriores e o caminho de reversão. | Informe se a revisão está pronta para publicar, quais evidências sustentam a conclusão e quais riscos ou bloqueios restam. |
+
+Auditorias, revisões, testes e validações produzem diagnóstico por padrão. Correção cirúrgica e otimização incluem implementação e reteste. Se o usuário pedir para corrigir ou aplicar melhorias durante uma revisão, faça isso dentro do escopo solicitado. Se pedir apenas análise, preserve os arquivos do projeto. A indicação de um modo, inclusive validação pré-publicação, por si só não autoriza publicar.
+
+Quando o usuário combinar modos, investigue primeiro, implemente as mudanças solicitadas e valide o resultado. Reaproveite verificações válidas e informe o resultado de cada modo sem repetir trabalho. As diretrizes de segurança e preservação dos dados valem em todos os modos.
+
+Exemplos de pedidos
+
+- “Modo auditoria completa.”
+- “Correção cirúrgica na seleção de alimentos e teste de regressão no iPhone.”
+- “Modo revisão UI/UX da tela de treino. Aplique as melhorias sem publicar.”
+- “Validação pré-publicação. Se a revisão estiver aprovada, publique e confira a versão distribuída.”
+
 ## Antes de alterar
 
 - Entenda o resultado esperado e defina como verificá-lo. Em correções, reproduza a falha quando possível. Investigue a causa e registre o cenário que deve passar após a correção.
