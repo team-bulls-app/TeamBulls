@@ -11,6 +11,14 @@ jobs:
     # Match the host supported by the Playwright version in the lockfile.
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: android-small, browser: chromium }
+          - { project: android-large, browser: chromium }
+          - { project: iphone-webkit, browser: webkit }
+          - { project: iphone-14-pro-max, browser: webkit }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,13 +27,13 @@ jobs:
           cache: npm
           cache-dependency-path: tests/mobile/package-lock.json
       - run: npm ci --prefix tests/mobile --ignore-scripts --no-audit --no-fund
-      - run: npx --prefix tests/mobile playwright install --with-deps chromium webkit
+      - run: npx --prefix tests/mobile playwright install --with-deps ${{ matrix.browser }}
       - run: node scripts/workflow-reliability-check.mjs
-      - run: npm test --prefix tests/mobile
+      - run: npm test --prefix tests/mobile -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: mobile-critical-flow-evidence
+          name: mobile-critical-flow-evidence-${{ matrix.project }}
           path: |
             tests/mobile/test-results/
             tests/mobile/playwright-report/
