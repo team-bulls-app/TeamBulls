@@ -76,7 +76,25 @@ await test('fallback draft storage is account-bound and never serializes binary/
 });
 await test('media rules preserve every existing protected domain and restrict immutable attachments',()=>{
   const old=read('firebase/storage_6.rules'),next=read('firebase/storage_7.rules'),start=next.indexOf('    // Cópias anotadas'),end=next.indexOf('    match /{allPaths=**}',start);
-  assert(start>0&&end>start);assert.equal(next.slice(0,start).trimEnd(),old.slice(0,old.indexOf('    match /{allPaths=**}')).trimEnd());
+  assert(start>0&&end>start);
+  // Storage captures whole path components. Compare access clauses after
+  // accounting for the validated .jpg suffix, including the free meal photos.
+  const prefix=next.slice(0,start).trimEnd().replace(/\r/g,'');
+  const helper=prefix.slice(prefix.indexOf('    // O parâmetro de caminho'),prefix.indexOf('    match /progressPhotos/'));
+  assert.equal(helper.trim().split('\n').slice(1).join('\n'),"    function validPhotoName(fileName) {\n      return fileName.matches('^.+[.]jpg$');\n    }");
+  let restored=prefix.replace(helper,'');
+  for(const folder of ['progressPhotos','progressPhotoThumbs','freeMealLogs']){
+    const path='    match /'+folder+'/{uid}/{fileName} {';
+    const at=restored.indexOf(path);assert(at>=0);
+    const block=restored.slice(at,restored.indexOf('\n    }',at));
+    assert.equal(block.match(/if validPhotoName\(fileName\) && /g)?.length,3);
+    const equivalent=block.replace('{fileName}', '{photoId}.jpg')
+      .replaceAll('if validPhotoName(fileName) && ', 'if ')
+      .replace("fileName.replace('[.]jpg$', '')",'photoId')
+      .replace('(trainerOwns(uid) || activeOwner(uid))','trainerOwns(uid) || activeOwner(uid)');
+    restored=restored.replace(block,equivalent);
+  }
+  assert.equal(restored,old.slice(0,old.indexOf('    match /{allPaths=**}')).trimEnd().replace(/\r/g,''));
   assert.match(next,/feedback\.get\('attachmentPaths', \[\]\)\.hasAny\(\[path\]\)/);assert.match(next,/allow update: if false;/);assert.match(next,/request\.auth\.uid == trainerUid && trainerOwns\(studentUid\)/);
   assert.equal(JSON.parse(read('firebase.json')).storage.rules,'firebase/storage_7.rules');
   const media=read('modules/feedback-media-v10_10_71.js');assert(!/(?:ref|storage|storageService)\.[^;\n]*\.delete\(/.test(media),'No uncertain upload may delete originals or attachments');

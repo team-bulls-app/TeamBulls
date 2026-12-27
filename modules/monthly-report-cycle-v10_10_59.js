@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsMonthlyReports)return;
-  const VERSION='10.10.59-monthly5';
+  const VERSION='10.10.59-monthly6';
   const schedules=new Map();
   let syncPromise=null,syncTrainer='',syncedTrainer='',syncedAt=0;
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
@@ -19,24 +19,49 @@
   function rememberReports(uid,rows){
     // O calendário não precisa reter respostas, medidas ou referências das fotos.
     reportHistory.set(String(uid),(Array.isArray(rows)?rows:[]).filter(row=>monthly(row)&&row.studentId===uid)
-      .map(({id,studentId,trainerId,reportType,monthlyCycleKey,dueDate,answered,answeredAt,submittedDate,cancelledAt})=>
-        ({id,studentId,trainerId,reportType,monthlyCycleKey,dueDate,answered,answeredAt,submittedDate,cancelledAt})));
+      .map(({id,studentId,trainerId,reportType,monthlyCycleKey,dueDate,answered,answeredAt,submittedDate,cancelledAt,earlyReleaseAt})=>
+        ({id,studentId,trainerId,reportType,monthlyCycleKey,dueDate,answered,answeredAt,submittedDate,cancelledAt,earlyReleaseAt})));
   }
   function requestIdentity(schedule,weeks,anchor,dueDate){
     const key=JSON.stringify([schedule.trainerId,schedule.studentId,schedule.startDate,weeks,anchor,dueDate]);
     return{key,dueDate,id:stableEntityId('monthly-report',key)};
   }
+  // A duração do treino continua em semanas. A nova contagem só entra na
+  // virada de um ciclo padrão, sem reescrever o prazo de um pedido preparado.
+  const calendarStart='2026-12-26';
+  function calendarWindow(schedule,state,delivered,rows){
+    const base=delivered||schedule.startDate;
+    const legacyDays=state.intervalDays;
+    const legacyFirst=addDaysIso(base,(delivered?1:state.lastCompletedCycle+1)*legacyDays);
+    const old={firstDue:legacyFirst,days:legacyDays};
+    if(state.intervalWeeks!==4||base<calendarStart)return old;
+    // Uma instalação anterior pode já ter apresentado a data de 4 semanas.
+    // Manter inclusive o cancelamento, sem reabrir a obrigação por mais dois dias.
+    if(rows.some(row=>!row.answered&&row.dueDate===addDaysIso(base,legacyDays)&&row.id)){
+      return {firstDue:addDaysIso(base,legacyDays),days:legacyDays};
+    }
+    const day=new Date(base+'T00:00:00Z').getUTCDay();
+    const weekend=day===0||day===6;
+    // 30 dias depois de sábado é segunda. Use o domingo imediatamente anterior.
+    // Depois de domingo, a terça volta dois dias para o mesmo fim de semana.
+    return {firstDue:addDaysIso(base,weekend?(day===6?29:28):30),days:weekend?28:30};
+  }
   function cycle(schedule,date=scheduleToday(),history){
     if(!schedule||!iso(schedule.startDate)||!schedule.studentId||!schedule.trainerId)return null;
     const state=v109ProtocolState(schedule,date);
     if(!state)return null;
-    const {intervalWeeks:weeks,intervalDays:days}=state,rows=rowsFor(schedule,history);
-    const delivered=rows.filter(row=>row.answered===true&&!row.cancelledAt).map(answeredDate)
-      .filter(day=>iso(day)&&day<=date).sort().at(-1)||'';
+    const {intervalWeeks:weeks}=state,rows=rowsFor(schedule,history);
+    const latest=rows.filter(row=>row.answered===true&&!row.cancelledAt).map(row=>({row,day:answeredDate(row)}))
+      .filter(item=>iso(item.day)&&item.day<=date).sort((a,b)=>a.day.localeCompare(b.day)).at(-1)||null;
+    const delivered=latest?.day||'';
     // A revisão administrativa pode ser concluída antes ou depois da resposta.
     // Somente o recebimento do mensal reinicia a contagem dos relatórios.
     const reset=!!delivered;
-    const firstDue=reset?addDaysIso(delivered,days):addDaysIso(schedule.startDate,(state.lastCompletedCycle+1)*days);
+    // O extra completo antecipado usa o mesmo pedido. Preserva a data planejada
+    // do próximo mensal sem alterar o recebimento nem a retomada do semanal.
+    const planned=latest?.row.earlyReleaseAt&&iso(latest.row.dueDate)&&latest.row.dueDate>delivered
+      &&latest.row.dueDate<=addDaysIso(delivered,3)?latest.row.dueDate:delivered;
+    const {firstDue,days}=calendarWindow(schedule,state,planned,rows);
     const elapsed=(Date.parse(date)-Date.parse(firstDue))/86400000;
     const target=addDaysIso(firstDue,Math.max(0,Math.floor(elapsed/days))*days);
     const anchor=reset?delivered:iso(schedule.lastCompletedDate)&&addDaysIso(schedule.lastCompletedDate,days)===target?schedule.lastCompletedDate:schedule.startDate;
@@ -47,8 +72,15 @@
     // Se um treino mudou ou virou o mês, um formulário já liberado continua
     // respondível com o mesmo ID. Não trocar um rascunho pelo pedido futuro.
     const released=rows.filter(row=>{
-      if(row.answered||row.cancelledAt||!row.id||!iso(row.dueDate)||row.dueDate>date||
+      if(row.answered||row.cancelledAt||!row.id||!iso(row.dueDate)||
         row.dueDate<=delivered||row.dueDate<=cancelledThrough||closed.has(row.dueDate))return false;
+      // A liberação explícita já permitiu iniciar a ficha, mesmo antes do
+      // vencimento. Trocar a duração do treino não pode invalidar esse envio.
+      if(row.earlyReleaseAt){
+        const opened=typeof reportDateFromTimestamp==='function'?reportDateFromTimestamp(row.earlyReleaseAt):'';
+        return !opened||!delivered||opened>delivered;
+      }
+      if(row.dueDate>date)return false;
       if(reset)return aligned(row.dueDate);
       // Um intervalo reprogramado antes da liberação substitui o prazo
       // futuro anterior. Alterações de treino não invalidam pedidos vencidos.
@@ -65,7 +97,7 @@
     const active=released||rows.find(row=>row.dueDate===dueDate&&!row.answered&&!row.cancelledAt&&row.id&&row.dueDate>cancelledThrough);
     const identity=active?{id:active.id,key:active.monthlyCycleKey,dueDate:active.dueDate}:requestIdentity(schedule,weeks,anchor,dueDate);
     const overdue=Math.max(0,Math.ceil(elapsed/days)-[...closed].filter(day=>day<date).length);
-    const pending=identity.dueDate<=date;
+    const pending=identity.dueDate<=date||!!active?.earlyReleaseAt;
     return{...identity,delivered,pending,prepared:!!active,overdueCount:pending?Math.max(Number(identity.dueDate<date),overdue):0};
   }
   function remember(uid,schedule){
@@ -80,10 +112,10 @@
     if(report?.answered===true)return'answered';
     if(report?.cancelledAt)return'cancelled';
     if(!monthly(report))return'pending';
-    if(schedule===undefined)return trainer()&&iso(report.dueDate)?(report.dueDate<=date?'pending':'scheduled'):'loading';
+    if(schedule===undefined)return trainer()&&iso(report.dueDate)?(report.earlyReleaseAt||report.dueDate<=date?'pending':'scheduled'):'loading';
     const current=cycle(schedule,date);
     if(!current||report.studentId!==schedule.studentId||report.trainerId!==schedule.trainerId||report.monthlyCycleKey!==current.key||report.dueDate!==current.dueDate||report.id!==current.id)return'superseded';
-    return current.dueDate<=date?'pending':'scheduled';
+    return current.pending?'pending':'scheduled';
   }
   async function loadSchedule(uid){
     if(!student(uid)&&!trainer())throw new Error('A sessão mudou. Entre novamente.');
@@ -243,6 +275,34 @@
     // a Promise de preparação do ciclo anterior. A identidade/Rules deduplicam.
     return prepare(uid);
   }
+  async function releaseForFullExtra(uid,mode,reportType){
+    if(mode!=='full'||reportType!=='standard-extra')return null;
+    if(!trainer())throw new Error('Entre como treinador para solicitar o relatório.');
+    const actor=CURRENT_USER.uid;
+    const same=()=>trainer()&&CURRENT_USER.uid===actor&&(typeof VIEW_STUDENT==='undefined'||!VIEW_STUDENT||VIEW_STUDENT.uid===uid);
+    const schedule=await loadSchedule(uid);
+    if(!same())throw new Error('A sessão mudou durante a consulta.');
+    if(!schedule||schedule.trainerId!==actor)return null;
+    const history=await readHistory(uid),date=scheduleToday();
+    if(!same())throw new Error('A sessão mudou durante a consulta.');
+    const current=cycle(schedule,date,history);
+    if(!current||current.dueDate<date||current.dueDate>addDaysIso(date,3))return null;
+    const report=history.find(row=>row.id===current.id)||await ensureForStudent(uid);
+    if(!same()||!sameCycle(report||{},current,uid,actor)||report.requestMode!=='full'||!report.questions?.length||
+       report.requiredPhotoCount!==6||report.requiresPhotos!==true)throw new Error('Confira o relatório mensal antes de solicitar o extra.');
+    // Um pedido já liberado pode ter um rascunho local. Nunca recriá-lo.
+    if(current.pending)return current.id;
+    const ref=db.collection('questionnaires').doc(current.id),plan=db.collection('protocolReviewSchedules').doc(uid);
+    await cloudWrite(db.runTransaction(async transaction=>{
+      const [fresh,active]=await Promise.all([transaction.get(ref),transaction.get(plan)]);
+      const row=fresh.exists?{...fresh.data(),id:fresh.id}:null;
+      if(!same()||!row||!active.exists||!sameCycle(row,current,uid,actor)||row.answered||row.cancelledAt||
+        cycle(active.data(),scheduleToday(),[...history.filter(item=>item.id!==row.id),row])?.id!==current.id)
+        throw new Error('O pedido mensal mudou. Atualize a lista antes de continuar.');
+      if(!row.earlyReleaseAt)transaction.update(ref,{earlyReleaseAt:firebase.firestore.FieldValue.serverTimestamp()});
+    }),'antecipar relatório mensal');
+    return current.id;
+  }
   async function sync(){
     if(!trainer())return false;
     const trainerUid=CURRENT_USER.uid;
@@ -271,7 +331,7 @@
     if(trainer()&&(syncedTrainer!==CURRENT_USER.uid||Date.now()-syncedAt>60000))sync();
     else if(CURRENT_USER?.role==='student')window.TeamBullsStudentRequestRealtime?.recompute?.('monthly-ready');
   }
-  window.TeamBullsMonthlyReports=Object.freeze({version:VERSION,cycle,studentCycle,status,remember,rememberReports,prioritizeWeekly,loadWeeklyContext,trainerCalendar,pending,loadSchedule,assertAvailable,ensureForStudent,sync,refreshVisibleReports});
+  window.TeamBullsMonthlyReports=Object.freeze({version:VERSION,cycle,studentCycle,status,remember,rememberReports,prioritizeWeekly,loadWeeklyContext,trainerCalendar,pending,loadSchedule,assertAvailable,ensureForStudent,releaseForFullExtra,sync,refreshVisibleReports});
   window.addEventListener('team-bulls-runtime-ready',resume);
   window.addEventListener('team-bulls-runtime-state',resume);
   window.addEventListener('team-bulls-intelligence-ready',resume);

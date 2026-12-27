@@ -58,7 +58,9 @@ has(firestore,'match /{document=**} { allow read, write: if false; }','Firestore
 
 const storage=read(storagePath);
 has(storage,'function trainerOwns(uid)','Storage não valida vínculo do treinador ao aluno.');
-has(storage,'allow read: if trainerOwns(uid) || activeOwner(uid);','Fotos no Storage ainda não estão isoladas por treinador.');
+has(storage,'allow read: if validPhotoName(fileName) && (trainerOwns(uid) || activeOwner(uid));','Fotos de refeições livres precisam do nome correto e da conta vinculada.');
+assert(!/match [^\n]*\}\.[a-z]+\s*\{/.test(storage),'O nome do arquivo precisa ser capturado por inteiro.');
+assert(storage.split("allow read: if validPhotoName(fileName) && canReadProgressPhoto(uid, fileName.replace('[.]jpg$', ''));").length===3,'A foto e a miniatura precisam conferir o titular pelo identificador sem a extensão.');
 lacks(storage,'allow read: if isTrainer() || activeOwner(uid);','Storage voltou a permitir qualquer treinador ler qualquer foto.');
 has(storage,'match /paymentReceipts/{trainerUid}/{studentUid}/{fileName}','Storage não isola comprovantes financeiros.');
 has(storage,'request.auth.uid == trainerUid','Comprovante não exige o próprio treinador no caminho.');

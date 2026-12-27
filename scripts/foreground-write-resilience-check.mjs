@@ -11,14 +11,14 @@ const source=fs.readFileSync(modulePath,'utf8');
 const loader=fs.readFileSync(loaderPath,'utf8');
 new vm.Script(source,{filename:modulePath});
 
-has(source,"const VERSION='10.10.50-foregroundwrite4'",'Runtime de foreground está na revisão errada.');
-has(loader,'foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite4','Loader cloud do aluno não entrega a proteção de foreground.');
+has(source,"const VERSION='10.10.50-foregroundwrite5'",'Runtime de foreground está na revisão errada.');
+has(loader,'foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite5','Loader cloud do aluno não entrega a proteção de foreground.');
 has(source,"document.addEventListener('visibilitychange'",'Runtime não detecta retorno do background.');
 has(source,"ref.get({source:'server'})",'Reconciliação de refeição não confirma o estado final com o servidor.');
 lacks(source,'db.enableNetwork(','Retomada não deve forçar uma transição de rede contra listeners ativos.');
 lacks(source,"const ref=db.collection('users').doc(uid)",'Retomada não deve abrir uma leitura descartável só para sondar a conexão.');
 has(source,"window.addEventListener('online'",'Runtime precisa registrar a retomada do navegador sem sondagem Firestore.');
-has(source,"Promise.resolve().then(factory)",'Write ainda pode ser criado antes do gate de retomada.');
+assert(/await awaitReady\(\{force:options\.forceProbe===true\}\);\s*if\(currentUid\(\)!==uid\|\|!sameSession\(\)\)[^;]+;\s*return factory\(\);/.test(source),'Write exige retomada e a mesma sessão antes de iniciar.');
 has(source,"if(error?.code==='team-bulls/write-pending-timeout')return{status:'pending'",'Timeout de write não preserva a operação original como pendente.');
 has(source,"const existing=pendingWrites.get(id)",'Operação pendente não é deduplicada por chave lógica.');
 lacks(source,'setInterval(','Proteção de foreground não pode usar polling.');
@@ -56,7 +56,7 @@ win.window=win;
 Object.assign(win,{TeamBullsForegroundWriteResilience:null});
 vm.runInNewContext(source,context,{filename:modulePath});
 const api=context.window.TeamBullsForegroundWriteResilience;
-assert(api?.version==='10.10.50-foregroundwrite4','Runtime não expõe API versionada.');
+assert(api?.version==='10.10.50-foregroundwrite5','Runtime não expõe API versionada.');
 listeners['window:online']();
 const gated=api.write('simulated',()=>{writeStarts++;return Promise.resolve('ok');},{forceProbe:true,timeoutMs:500});
 await Promise.resolve();await Promise.resolve();
@@ -64,6 +64,21 @@ assert(writeStarts===0,'Factory de write iniciou antes da transição foreground
 const committed=await gated;
 assert(writeStarts===1&&committed?.status==='committed','Write não iniciou exatamente uma vez depois do gate.');
 assert(dbCalls.enableNetwork===0&&dbCalls.userReads===0,'Retomada abriu operações Firestore redundantes antes da gravação real.');
+
+// Suspender, trocar de conta e retomar não pode liberar a gravação da conta anterior.
+const old=api.write('account',()=>{writeStarts++;},{forceProbe:true});
+await Promise.resolve();
+context.auth.currentUser={uid:'student-2'};
+let rejected=0;
+try{await api.write('mismatch',()=>{writeStarts++;});}catch(error){if(error.code==='team-bulls/session-changed')rejected++;}
+context.CURRENT_USER={uid:'student-2',role:'student'};
+const fresh=api.write('account',()=>true,{forceProbe:true});
+try{await old;}catch(error){if(error.code==='team-bulls/session-changed')rejected++;}
+assert((await fresh).status==='committed'&&writeStarts===1&&rejected===2,'Retomada cruzou contas ou bloqueou a nova sessão.');
+context.auth.currentUser=null;
+try{await api.write('expired',()=>{writeStarts++;});}catch(error){if(error.code==='team-bulls/session-changed')rejected++;}
+assert(rejected===3&&writeStarts===1,'Conta local sem autenticação pôde gravar na nuvem.');
+context.auth.currentUser={uid:'student-2'};
 
 /* Timeout não deve criar retry automático. */
 let resolveSlow;

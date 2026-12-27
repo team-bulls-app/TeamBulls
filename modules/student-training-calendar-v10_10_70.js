@@ -582,8 +582,17 @@
     return Number(stamp?.seconds)*1000+(Number(stamp?.nanoseconds)||0)/1e6;
   }
   function exerciseSessions(context){
-    const pending=window.TeamBullsSessionPerformance?.sessions?.(context.uid)||[];
-    return [...(context.exercise?.sessions||[]),...pending.filter(session=>String(session.workoutId)===String(context.workout.id)&&String(session.exerciseId)===String(context.exercise?.id))];
+    const api=window.TeamBullsSessionPerformance;
+    const belongs=session=>session&&(!session.userId||session.userId===context.uid)&&
+      (!session.workoutId||String(session.workoutId)===String(context.workout.id))&&
+      (!session.exerciseId||String(session.exerciseId)===String(context.exercise.id));
+    // Uma edição pendente pode já ter mudado semana, data ou carga enquanto a
+    // projeção do histórico ainda guarda a cópia antiga da mesma sessão.
+    const projected=(context.exercise?.sessions||[]).filter(belongs);
+    const pending=(api?.sessions?.(context.uid)||[]).filter(session=>session.workoutId&&session.exerciseId&&belongs(session));
+    const changed=new Set(pending.map(session=>session.id));
+    const rows=[...projected.filter(session=>!session.id||!changed.has(session.id)),...pending];
+    return api?.filterDeleted?.(rows,context.uid)||rows;
   }
   async function persistGuideWeek(context,week,automatic,focusedExerciseId){
     const {guide,workout,day,exercises}=context;
@@ -747,6 +756,16 @@
       saveGuide(guide.uid,guide,{...guide,exerciseId:ids[0],order:ids,occupied:[...waiting],waitingIds:[...new Set([...(guide.waitingIds||[]),exerciseId])],deferred:occupied?guide.deferred.filter(id=>id!==exerciseId):[...new Set([...guide.deferred,exerciseId])]}));
     return true;
   }
+  function resumeWaitingExercise(id){
+    const pending=afterGuideWeekChange(()=>resumeWaitingExercise(id));if(pending)return pending;
+    const context=guideContext(),guide=context?.guide;
+    if(guide?.status!=='active'||!canUseGuide(guide))return false;
+    const ids=context.queue.map(item=>String(item.id));
+    if(ids.indexOf(id)<1||![...(guide.waitingIds||[]),...(guide.occupied||[]),...guide.deferred].includes(id))return false;
+    const without=items=>(items||[]).filter(item=>item!==id);
+    return saveGuide(guide.uid,guide,{...guide,exerciseId:id,order:[id,...without(ids)],
+      waitingIds:without(guide.waitingIds),occupied:without(guide.occupied),deferred:without(guide.deferred)});
+  }
   function guidedVariant(exercise,guide){
     const catalog=EXERCISE_OPTIONS.groups?.length?EXERCISE_OPTIONS:cachedExerciseCatalog();
     const group=findExerciseGroup(exercise,catalog),items=group?.items||[];
@@ -821,15 +840,20 @@
     return `<button class="${primary?'btn-primary':'btn-ghost'}" type="button" onclick="TeamBullsWorkoutCompletion.${action}">${label}</button>`;
   }
   function guidedRestKey(guide=snapshots.get(ownerUid())?.guide){
-    return guide?.status==='active'&&guide.uid===ownerUid()?JSON.stringify([guide.uid,guide.id,guide.exerciseId]):'';
+    return guide?.status==='active'&&guide.uid===ownerUid()?JSON.stringify([guide.uid,guide.id,guide.week,guide.exerciseId]):'';
+  }
+  function guidedDurations(exercise,week){
+    const times=typeof exerciseTimerPresets==='function'?exerciseTimerPresets(exercise,week):null;
+    const valid=Array.isArray(times)?times.filter(time=>Number.isInteger(time)&&time>0&&time<=3600):[];
+    return valid.length?valid:[60,90,120,150,180];
   }
   function startGuidedRest(seconds){
-    const key=guidedRestKey();
-    if(!key||![60,90,120,150,180].includes(seconds))return;
+    const context=guideContext(),key=guidedRestKey(context?.guide);
+    if(!key||!context?.exercise||!canUseGuide(context.guide)||!guidedDurations(context.exercise,context.week).includes(seconds))return;
     startRestTimer(seconds,null,key);
   }
-  function guidedRestPanel(){
-    const durations=[60,90,120,150,180];
+  function guidedRestPanel(exercise,week){
+    const durations=guidedDurations(exercise,week);
     return '<details class="student-guided-options"><summary>Descanso entre séries</summary><div class="student-guided-actions guided-rest-presets">'+
       durations.map(s=>guideButton(Math.floor(s/60)+':'+String(s%60).padStart(2,'0'),'startGuidedRest('+s+')')).join('')+
       '</div><div class="student-guided-actions"><output data-guide-clock aria-label="Tempo restante"></output><button type="button" class="btn-ghost" data-guide-stop hidden onclick="resetRestTimer()">Encerrar intervalo</button></div></details>';
@@ -842,9 +866,10 @@
   }
   function guideQueueText(context){
     const next=context.queue[1],pending=new Set([...(context.guide.occupied||[]),...(context.guide.deferred||[]),...(context.guide.waitingIds||[])]);
-    const waiting=context.queue.filter(item=>pending.has(String(item.id))).map(item=>escapeHtml(item.name));
+    const waiting=context.queue.slice(1).filter(item=>pending.has(String(item.id))).map(item=>
+      '<button type="button" class="btn-ghost" data-waiting-id="'+escapeHtml(item.id)+'" onclick="TeamBullsWorkoutCompletion.resumeWaitingExercise(this.dataset.waitingId)">Retomar '+escapeHtml(item.name)+'</button>');
     return (next?'<p class="student-guided-context"><strong>A seguir</strong> '+escapeHtml(next.name)+'</p>':'')+
-      (waiting.length?'<p class="student-guided-context"><strong>Aguardando</strong> '+waiting.join(', ')+'</p>':'');
+      (waiting.length?'<div class="student-guided-actions guided-waiting">'+waiting.join('')+'</div>':'');
   }
   function guidedPrescription(exercise,week){
     const prescription=prescriptionCompactSummary(exercise,week);
@@ -870,6 +895,37 @@
       '<div><dt>'+targetLabel+'</dt><dd>'+escapeHtml(targetValue)+(sameTarget&&unit==='seg'&&!bc?' <small>s</small>':'')+'</dd></div>'+
       '</dl>'+detail+'</div>';
   }
+  function guidedVideo(button){
+    const container=button.closest('.student-guided-video');
+    if(!container||!container.isConnected||!canUseGuide(guideContext()?.guide))return;
+    const existing=container.querySelector('iframe');
+    if(existing){
+      existing.remove();
+      button.setAttribute('aria-expanded','false');
+      button.textContent='Ver vídeo de execução';
+      return;
+    }
+    if(navigator.onLine===false||!canUseCatalogVideos()){
+      showToast('Conecte-se à internet para assistir ao vídeo.',true);
+      return;
+    }
+    const template=container.querySelector('template');
+    button.after(template.content.cloneNode(true));
+    button.setAttribute('aria-expanded','true');
+    button.textContent='Fechar vídeo';
+  }
+  function guidedTechniques(exercise,week){
+    const labels=typeof studentTechniqueLabels==='function'?studentTechniqueLabels(exercise,week,true):'';
+    if(!labels)return '';
+    const items=typeof techniqueItemsForExercise==='function'?techniqueItemsForExercise(exercise,week):[];
+    const explanations=items.map(item=>{
+      const text=String(item.description||'').trim();
+      if(!text)return '';
+      const label=items.length>1?'<strong>'+escapeHtml(item.name)+'</strong> · ':'';
+      return '<p class="student-guided-instructions">'+label+escapeHtml(text)+'</p>';
+    }).join('');
+    return '<div class="student-guided-instruction-box"><strong>Técnica da semana '+escapeHtml(week)+'</strong>'+labels+explanations+'</div>';
+  }
   function guidedPanel(guide){
     const context=guideContext(guide);
     if(!canUseGuide(guide))return '';
@@ -891,15 +947,15 @@
       const {alternatives,variant}=guidedVariant(exercise,guide);
       const name=variant?.name||exercise.name;
       const video=navigator.onLine!==false&&canUseCatalogVideos()&&extractYouTubeId(variant?variant.videoUrl:resolveExerciseVideoUrl(exercise));
-      const techniques=typeof studentTechniqueLabels==='function'?studentTechniqueLabels(exercise,guide.week,true):'';
+      const techniques=guidedTechniques(exercise,guide.week);
       step=`<div class="student-guided-step"><h3 tabindex="-1">${escapeHtml(name)}</h3>
         ${variant?`<p class="student-guided-context">Substitui ${escapeHtml(exercise.name)}</p>`:''}
         ${guidedPrescription(exercise,guide.week)}
         <div class="student-guided-actions student-guided-primary">${guideButton('Registrar séries','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Seguir','finishExercise()')}</div>
         ${techniques}${exercise.instructions?`<div class="student-guided-instruction-box"><strong>Orientação do treinador</strong><p class="student-guided-instructions">${escapeHtml(exercise.instructions)}</p></div>`:''}
-        ${video?`<div class="student-guided-video"><span>Vídeo de execução</span><iframe title="Vídeo de execução de ${escapeHtml(name)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/${escapeHtml(video)}?rel=0" allow="encrypted-media; picture-in-picture" allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation"></iframe><a href="https://www.youtube.com/watch?v=${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube</a></div>`:''}
+        ${video?`<div class="student-guided-video"><button class="btn-ghost" type="button" aria-expanded="false" onclick="TeamBullsWorkoutCompletion.guidedVideo(this)">Ver vídeo de execução</button><template><iframe title="Vídeo de execução de ${escapeHtml(name)}" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/${escapeHtml(video)}?rel=0" allow="encrypted-media; picture-in-picture" allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation"></iframe></template><a href="https://www.youtube.com/watch?v=${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube</a></div>`:''}
         ${alternatives.length?`<label class="student-guided-substitution"><span>Substituir exercício</span><select class="form-input" onchange="TeamBullsWorkoutCompletion.selectGuidedVariant(this)"><option value="">${escapeHtml(exercise.name)} (prescrito)</option>${alternatives.map(item=>`<option value="${escapeHtml(item.id)}"${variant?.id===item.id?' selected':''}>${escapeHtml(item.name)}</option>`).join('')}</select></label>`:''}
-        ${guidedRestPanel()}${guideQueueText(context)}
+        ${guidedRestPanel(exercise,guide.week)}${guideQueueText(context)}
         ${remaining.length>1?`<details class="student-guided-options"><summary>Pular exercício</summary><div class="student-guided-actions">${guideButton('Aparelho ocupado','postponeExercise(true)')}${guideButton('Desconforto ou outro problema','postponeExercise(false)')}</div></details>`:''}</div>`;
     }
     return `<div class="student-guided-card"><div class="student-guided-heading"><div><p class="student-guided-state">${paused?'Treino pausado':'Treino em andamento'}</p><strong>${escapeHtml(day.name)}</strong></div><span>Semana ${guide.week}</span></div>
@@ -1230,7 +1286,7 @@
     retry:async id=>{const owner=ownerUid(),data=readLocal(owner);if(!owner||!(data.states[id]||data.completions[id]))return false;return syncPending(owner);},
     currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,dietForDate,
     startGuidedWorkout,startGuidedFromHome,resumeGuided,pauseGuided,cancelGuided,finishGuided,
-    guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,selectGuidedVariant,showGuidedHistory,showFullDay,dayState,
+    guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,resumeWaitingExercise,guidedVideo,selectGuidedVariant,showGuidedHistory,showFullDay,dayState,
     updateGuidedWeekForWorkout,selectGuidedWeek,sessionWeekOverride,setSessionWeek,awaitSessionWeek
   });
   if(document.getElementById('screen-day')?.classList.contains('active'))renderStudentDay();

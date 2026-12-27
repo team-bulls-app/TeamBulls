@@ -79,15 +79,19 @@ service firebase.storage {
         && request.resource.contentType == 'application/json';
     }
 
-    match /progressPhotos/{uid}/{photoId}.jpg {
-      allow read: if canReadProgressPhoto(uid, photoId);
-      allow create, update: if activeOwner(uid) && validOptimizedJpegUpload(2 * 1024 * 1024);
-      allow delete: if activeOwner(uid);
+    // O parâmetro de caminho captura o segmento inteiro, incluindo a extensão.
+    function validPhotoName(fileName) {
+      return fileName.matches('^.+[.]jpg$');
     }
-    match /progressPhotoThumbs/{uid}/{photoId}.jpg {
-      allow read: if canReadProgressPhoto(uid, photoId);
-      allow create, update: if activeOwner(uid) && validOptimizedJpegUpload(350 * 1024);
-      allow delete: if activeOwner(uid);
+    match /progressPhotos/{uid}/{fileName} {
+      allow read: if validPhotoName(fileName) && canReadProgressPhoto(uid, fileName.replace('[.]jpg$', ''));
+      allow create, update: if validPhotoName(fileName) && activeOwner(uid) && validOptimizedJpegUpload(2 * 1024 * 1024);
+      allow delete: if validPhotoName(fileName) && activeOwner(uid);
+    }
+    match /progressPhotoThumbs/{uid}/{fileName} {
+      allow read: if validPhotoName(fileName) && canReadProgressPhoto(uid, fileName.replace('[.]jpg$', ''));
+      allow create, update: if validPhotoName(fileName) && activeOwner(uid) && validOptimizedJpegUpload(350 * 1024);
+      allow delete: if validPhotoName(fileName) && activeOwner(uid);
     }
     match /progressPhotoOriginals/{uid}/{photoId} {
       allow read: if canReadProgressPhoto(uid, photoId);
@@ -118,10 +122,10 @@ service firebase.storage {
         && request.resource.contentType == 'application/pdf';
       allow delete: if isTrainer() && request.auth.uid == trainerUid;
     }
-    match /freeMealLogs/{uid}/{photoId}.jpg {
-      allow read: if trainerOwns(uid) || activeOwner(uid);
-      allow create, update: if activeOwner(uid) && validOptimizedJpegUpload(2 * 1024 * 1024);
-      allow delete: if activeOwner(uid);
+    match /freeMealLogs/{uid}/{fileName} {
+      allow read: if validPhotoName(fileName) && (trainerOwns(uid) || activeOwner(uid));
+      allow create, update: if validPhotoName(fileName) && activeOwner(uid) && validOptimizedJpegUpload(2 * 1024 * 1024);
+      allow delete: if validPhotoName(fileName) && activeOwner(uid);
     }
 
     // Comprovantes são documentação financeira interna. Somente o treinador

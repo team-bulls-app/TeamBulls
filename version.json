@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122301,
-  "revision": "student-queues-check-1",
-  "publishedAt": "2026-12-23T17:17:00Z",
+  "build": 2026122601,
+  "revision": "student-recovery-2",
+  "publishedAt": "2026-12-27T16:28:46Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Conferência de respostas e fotos antes de confirmar envios, registro de séries em outras semanas e retomada das escolhas de alimentos."
+  "message": "Retome exercícios pulados, confira o saldo das porções e veja a primeira tentativa de envio do relatório. Suas fotos podem ser baixadas individualmente."
 }

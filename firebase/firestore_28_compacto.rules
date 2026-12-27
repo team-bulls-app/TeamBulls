@@ -155,6 +155,12 @@ service cloud.firestore {
     function immutable(field) {
       return request.resource.data.get(field, null) == resource.data.get(field, null);
     }
+    // Client-reported first tap is informational. Only the server receipt starts a new cycle.
+    function validFirstReportAttempt(data) {
+      let attempt = data.get('firstAttemptAtMs', 0);
+      return !('firstAttemptAtMs' in data)
+        || (attempt is int && attempt >= 1577836800000 && attempt < 4102444800000);
+    }
     function questionnaireMode(data) {
       return data.get('requestMode', '') in ['full', 'written', 'photos']
         ? data.get('requestMode', '')
@@ -361,17 +367,19 @@ service cloud.firestore {
         && request.resource.data.createdAt is timestamp;
       allow update: if (activeOwner(resource.data.studentId)
         && resource.data.get('cancelledAt', null) == null
+        && resource.data.get('answered', false) != true
         && immutable('studentId') && immutable('trainerId')
         && immutable('questions') && immutable('createdAt')
         && immutable('requiresPhotos') && immutable('requiredPhotoCount')
         && immutable('allQuestionsRequired') && immutable('reportType')
         && immutable('requestMode')
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['answers', 'answered', 'answeredAt', 'photoIds'])
+          .hasOnly(['answers', 'answered', 'answeredAt', 'photoIds', 'firstAttemptAtMs'])
+        && validFirstReportAttempt(request.resource.data)
         && request.resource.data.answers is list
         && request.resource.data.photoIds is list
         && request.resource.data.answered == true
-        && request.resource.data.answeredAt is timestamp
+        && request.resource.data.answeredAt == request.time
         && (
           (questionnaireMode(resource.data) == 'photos'
             && request.resource.data.answers.size() == 0
@@ -396,6 +404,20 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cancelledAt', 'cancelledBy'])
           && request.resource.data.cancelledAt is timestamp
           && request.resource.data.cancelledBy == request.auth.uid);
+      // O treinador pode liberar o mensal completo sem tocar em respostas,
+      // fotos, prazo original ou identidade do pedido.
+      allow update: if trainerOwns(resource.data.studentId)
+        && resource.data.trainerId == request.auth.uid
+        && resource.data.get('reportType', '') == 'monthly'
+        && resource.data.get('requestMode', '') == 'full'
+        && resource.data.get('requiredPhotoCount', 0) == 6
+        && resource.data.get('requiresPhotos', false) == true
+        && resource.data.questions.size() > 0
+        && resource.data.answered == false
+        && resource.data.get('cancelledAt', null) == null
+        && resource.data.get('earlyReleaseAt', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['earlyReleaseAt'])
+        && request.resource.data.earlyReleaseAt == request.time;
       allow update: if resource.data.get('answered', false) == true
         && canCorrectWrittenReportDate();
       allow delete: if false;
@@ -529,8 +551,9 @@ service cloud.firestore {
       allow create: if activeOwner(request.resource.data.studentId)
         && request.resource.data.keys().hasOnly([
           'studentId','requestKey','requestKind','dueDate','submittedDate','weight',
-          'questions','sectionAt','answers','photoIds','createdAt'
+          'questions','sectionAt','answers','photoIds','createdAt','firstAttemptAtMs'
         ])
+        && validFirstReportAttempt(request.resource.data)
         && requiredText(request.resource.data.requestKey, 220)
         && request.resource.data.requestKind in ['scheduled', 'manual']
         && isoDate(request.resource.data.dueDate)
@@ -549,7 +572,7 @@ service cloud.firestore {
         && request.resource.data.weight is number
         && request.resource.data.weight >= 20
         && request.resource.data.weight <= 500
-        && request.resource.data.createdAt is timestamp;
+        && request.resource.data.createdAt == request.time;
       allow update: if canCorrectWrittenReportDate();
       allow delete: if false;
     }

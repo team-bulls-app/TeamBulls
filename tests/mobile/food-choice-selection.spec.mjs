@@ -22,6 +22,22 @@ test('retoma um rascunho de vários alimentos após suspensão e permite cancela
   await expect(selector).toHaveValue(original);
 });
 
+test('rascunho continua disponível para revisão se a escolha salva mudou em outro aparelho',async({page})=>{
+  await page.goto('/food');
+  const row=page.locator('[data-tb-food-row]').filter({has:page.getByLabel('Alimento 1 para 1 porção de proteína')});
+  await row.locator('select').first().selectOption({index:1});
+  const choice=await row.locator('select').first().inputValue();
+  await page.evaluate(()=>{
+    const key=Object.keys(localStorage).find(k=>k.startsWith('team_bulls_food_draft_v1_'));
+    const draft=JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key,JSON.stringify({...draft,base:'previous-version'}));
+  });
+  await page.reload();
+  await expect(row.locator('select').first()).toHaveValue(choice);
+  await expect(row.locator('[data-tb-food-status]')).toContainText('A escolha salva mudou');
+  expect(await page.evaluate(()=>window.errors)).toEqual([]);
+});
+
 test('refeição longa permanece interativa e a confirmação de outra refeição preserva o seletor',async({page})=>{
   await page.goto('/food');
   await page.evaluate(async()=>{

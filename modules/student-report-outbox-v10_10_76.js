@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox3';
+  const version='10.10.76-reportoutbox4';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const weeklyRetryPolicy=2;
   const storage=()=>window.TeamBullsWorkflowStorage;
@@ -22,25 +22,46 @@
     files:'O aparelho não encontrou a cópia completa das fotos. As respostas salvas foram mantidas.'
   }[reason]||'O envio precisa de conferência. O relatório continua salvo neste aparelho.');
 
+  async function snapshot(uid){
+    const store=storage();
+    if(!uid||!store)return{available:!uid,rows:[]};
+    const result=store.listWithStatus?await store.listWithStatus('delivery'):{available:true,rows:await store.list('delivery')};
+    if(owner()!==uid)return{available:false,rows:[]};
+    return{available:result.available,rows:result.rows.filter(row=>row.source===source&&row.owner===uid)};
+  }
+
   async function list(uid=owner()){
-    if(!uid)return[];
-    const records=await storage()?.list('delivery')||[];
-    return owner()===uid?records.filter(row=>row.source===source&&row.owner===uid):[];
+    const {available,rows}=await snapshot(uid);
+    if(!available&&owner()===uid&&!rows.length)throw Object.assign(new Error('Não foi possível conferir a fila de relatórios.'),{code:'team-bulls/storage-unavailable'});
+    return rows;
+  }
+
+  let paintId=0;
+  function attemptLabel(value){
+    if(!Number.isSafeInteger(value)||value<=0||value>Date.now())return '';
+    const day=typeof reportDateFromTimestamp==='function'?reportDateFromTimestamp(value):'';
+    const time=typeof reportDeliveryTime==='function'?reportDeliveryTime(value):'';
+    if(!time)return '';
+    return 'Primeira tentativa neste aparelho em '+[day.split('-').reverse().join('/'),time].filter(Boolean).join(' ')+'.';
   }
 
   async function paint(){
     const host=document.getElementById('student-report-outbox');
     if(!host)return;
-    const uid=owner(),rows=await list(uid);
-    if(owner()!==uid)return;
+    const uid=owner(),current=++paintId;
+    const {available,rows}=await snapshot(uid).catch(()=>({available:false,rows:[]}));
+    if(owner()!==uid||current!==paintId)return;
     const pending=rows.filter(canSend).length;
     const blocked=rows.length-pending;
-    const reason=rows.find(row=>row.status==='report-blocked'&&!canSend(row))?.reason;
-    host.hidden=!rows.length&&!offlineAccount();
+    const reason=rows.find(row=>row.status==='report-blocked'&&!canSend(row))?.reason||
+      (rows.some(row=>row.status==='report-incomplete')?'files':'');
+    host.hidden=available&&!rows.length&&!offlineAccount();
     host.querySelector('p').textContent=[
       pending?`${pending} ${pending===1?'relatório salvo e aguardando envio':'relatórios salvos e aguardando envio'}.`:'',
       blocked?(reason&&blocked===1?failureText(reason):`${blocked} ${blocked===1?'relatório precisa':'relatórios precisam'} de conferência.`):'',
-      !rows.length&&offlineAccount()?'Sem pendências de envio neste aparelho.':'',
+      rows.length===1?attemptLabel(rows[0].payload?.firstAttemptAtMs??rows[0].payload?.startedAt):'',
+      !available?'Ainda não foi possível conferir toda a fila deste aparelho.':'',
+      available&&!rows.length&&offlineAccount()?'Sem pendências de envio neste aparelho.':'',
       offlineAccount()?'O histórico volta a aparecer quando a conexão for retomada.':''
     ].filter(Boolean).join(' ');
   }
@@ -69,9 +90,11 @@
     if(!uid||!online()||!transport?.active()||!storage())return false;
     if(flight)return flight;
     const run=async()=>{
-      const rows=(await list(uid)).filter(canSend).reverse();
-      if(!rows.length){attempts=0;return false;}
-      let retry=false,delivered=false;
+      const {available,rows:records}=await snapshot(uid);
+      const rows=records.filter(canSend).reverse();
+      // Uma consulta de metadados interrompida não significa fila vazia.
+      // Envie o que for possível e retome a leitura com intervalo crescente.
+      let retry=!available,delivered=false;
       for(const row of rows){
         if(owner()!==uid||!transport.active()||!online())break;
         const target=scope(uid,row.id);
@@ -114,17 +137,18 @@
     const id=kind+':'+reportId,target=scope(uid,id),key=uid+'|'+id;
     if(jobs.has(key))return jobs.get(key);
     const save=async()=>{
-      const previous=await storage().get(target);
+      const previous=await storage().get(target,{requireRead:true});
       if(uid!==owner())return 'unavailable';
       if(previous&&canSend(previous))return 'already-queued';
       if(previous?.status==='report-blocked')return 'blocked';
+      if(previous?.status==='report-incomplete'){
+        const first=previous.payload?.firstAttemptAtMs??previous.payload?.startedAt;
+        if(Number.isSafeInteger(first)&&first>0&&first<=Date.now())payload={...payload,firstAttemptAtMs:first};
+      }
       const result=await storage().put(target,{source,reportKind:kind,reportId,status:'report-queued',payload,
         files:files.map((blob,index)=>({id:String(index),name:blob.name,blob}))});
-      if(result?.ok&&!result.media){
-        // O fallback textual não autoriza um envio automático sem as fotos.
-        const partial=await storage().get(target);
-        if(partial)await storage().put(target,{...partial,status:'report-incomplete'});
-      }
+      // A gravação local já marca uma cópia sem as fotos como incompleta.
+      if(result?.ok&&!result.media)void paint().catch(()=>{});
       return result?.ok&&result.media?'queued':'unavailable';
     };
     const task=(navigator.locks?.request?navigator.locks.request(source+'-save-'+key,save):save()).then(status=>{
@@ -170,5 +194,5 @@
   navigator.connection?.addEventListener?.('change',wake);
   for(const event of ['team-bulls-student-runtime-ready','team-bulls-intelligence-ready','team-bulls-runtime-state'])window.addEventListener(event,wake);
   navigator.serviceWorker?.addEventListener?.('message',event=>{if(event.data?.type==='TEAM_BULLS_REPORT_OUTBOX_WAKE')wake();});
-  window.TeamBullsReportOutbox=Object.freeze({version,connect,enqueue,list,retry,drain,wake,failureText});
+  window.TeamBullsReportOutbox=Object.freeze({version,connect,enqueue,list,retry,drain,wake,failureText,attemptLabel});
 })();

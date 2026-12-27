@@ -4557,6 +4557,21 @@ function reportDeliveryDate(report,kind){
   return reportDateFromTimestamp(weekly?report.createdAt:report.answeredAt)||
     (parseCivilDate(report.submittedDate)?report.submittedDate:'');
 }
+function reportTiming(report,kind){
+  const weekly=kind==='weekly';
+  if(!report||(!weekly&&report.answered!==true))return null;
+  const stamp=weekly?report.createdAt:report.answeredAt;
+  const received=reportTimestampMillis(stamp);
+  if(!reportDeliveryTime(stamp)||!Number.isFinite(received))return null;
+  // A tentativa é declarada pelo aparelho. Nunca muda a entrega oficial ou a agenda.
+  const tap=report.firstAttemptAtMs,requested=weekly?NaN:reportTimestampMillis(report.createdAt);
+  const attempt=Number.isSafeInteger(tap)&&tap>=1577836800000&&tap<4102444800000&&tap<=received
+    &&(!Number.isFinite(requested)||tap>=requested)?tap:null;
+  const due=parseCivilDate(report.dueDate)?report.dueDate:'';
+  const receiptDay=reportDateFromTimestamp(received),attemptDay=attempt?reportDateFromTimestamp(attempt):'';
+  const punctual=due&&receiptDay?(receiptDay<=due||!!(attemptDay&&attemptDay<=due)):null;
+  return {attempt,attemptDay,punctual,byAttempt:!!(punctual&&receiptDay>due),feedbackDue:received+72*3600000};
+}
 function reportTimelineDate(report,kind){
   if(!report)return '';
   if(kind==='weekly'||report.answered===true)return reportDeliveryDate(report,kind);
@@ -4663,6 +4678,19 @@ function attachReportDetailDates(host,report,kind,fromTrainer){
   line.className='photo-weight-meta';
   line.textContent=reportDateCaption(report,kind)+(time?' às '+time:'');
   panel.append(line);
+  const timing=reportTiming(report,kind);
+  if(timing){
+    const detail=text=>{
+      const row=document.createElement('p');
+      row.className='photo-weight-meta';
+      row.textContent=text;
+      panel.append(row);
+    };
+    if(timing.attemptDay)detail('Primeira tentativa no aparelho · '+fmt(timing.attemptDay)+' às '+reportDeliveryTime(timing.attempt));
+    if(timing.punctual!==null)detail(timing.byAttempt?'No prazo pela primeira tentativa':timing.punctual?'No prazo':'Após o prazo');
+    const deadline=reportDateFromTimestamp(timing.feedbackDue);
+    if(deadline)detail('Prazo de retorno · '+fmt(deadline)+' às '+reportDeliveryTime(timing.feedbackDue)+' · 72 horas corridas');
+  }
   if(kind!=='weekly'&&parseCivilDate(report.dueDate)){
     const due=document.createElement('p');
     due.textContent='Prazo '+fmt(report.dueDate);
@@ -9789,6 +9817,13 @@ async function v109CreateQuestionnaireRequest({studentId,studentName,mode='full'
   const trainerId=CURRENT_USER?.uid;if(!studentId||!trainerId||CURRENT_USER?.role!=='trainer')throw new Error('A sessão do treinador mudou. Entre novamente.');
   const requiresPhotos=v109ModeRequiresPhotos(mode),requiresAnswers=v109ModeRequiresAnswers(mode);
   if(requiresAnswers&&!questions.length)throw new Error('O relatório escrito precisa ter perguntas.');
+  if(mode==='full'&&reportType==='standard-extra'){
+    await ensureReportCycleRuntime();
+    const reused=await window.TeamBullsMonthlyReports.releaseForFullExtra(studentId,mode,reportType);
+    if(reused)return reused;
+    if(CURRENT_USER?.role!=='trainer'||CURRENT_USER.uid!==trainerId||auth?.currentUser?.uid!==trainerId||VIEW_STUDENT?.uid!==studentId)
+      throw new Error('O aluno ou a sessão mudou. Abra novamente a ficha.');
+  }
   const draftKey='questionnaire-'+mode+'-'+reportType+'-'+studentId;
   const questionnaireId=idempotentDraftId(draftKey,'questionnaires');
   const payload={studentId,trainerId,questions:requiresAnswers?questions:[],sectionAt:requiresAnswers?sectionAt:{},answers:null,answered:false,requiresPhotos,requiredPhotoCount:requiresPhotos?6:0,allQuestionsRequired:requiresAnswers,requestMode:mode,reportType,title:title||v109ReportModeLabel(mode),createdAt:firebase.firestore.FieldValue.serverTimestamp()};
@@ -9799,7 +9834,8 @@ sendDefaultQuestionnaire=async function(mode='full'){
   if(!VIEW_STUDENT)return;mode=V109_REPORT_MODES.has(mode)?mode:'full';
   const targetUid=VIEW_STUDENT.uid,targetName=VIEW_STUDENT.name||'Aluno',base=buildDefaultQuestionnaire();
   const detail=mode==='photos'?'seis fotos obrigatórias':mode==='written'?'todas as 18 perguntas obrigatórias, sem fotos':'18 perguntas e seis fotos obrigatórias';
-  showConfirm(v109ReportModeLabel(mode),`Enviar para ${targetName} uma solicitação com ${detail}?`,async()=>{
+  const notice=mode==='full'?' Se o mensal vencer hoje ou nos próximos três dias, ele será liberado sem criar um segundo pedido.':'';
+  showConfirm(v109ReportModeLabel(mode),`Enviar para ${targetName} uma solicitação com ${detail}?`+notice,async()=>{
     if(!beginAction('send-default-questionnaire-'+mode))return;
     try{await v109CreateQuestionnaireRequest({studentId:targetUid,studentName:targetName,mode,questions:base.questions,sectionAt:base.sectionAt,reportType:mode==='full'?'standard-extra':mode==='written'?'written-only':'photo-only'});showToast('✓ Solicitação enviada para '+targetName);if(VIEW_STUDENT?.uid===targetUid)await openTsQuestionnaires();}
     catch(error){alert('Erro ao enviar relatório: '+cloudWriteError(error,'enviar o relatório'));}
