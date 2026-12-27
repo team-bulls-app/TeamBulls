@@ -4,12 +4,12 @@
   if(window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__)return;
   window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__=true;
 
-  const VERSION='10.10.66-inteldata6';
+  const VERSION='10.10.66-inteldata7';
   const TTL_MS=120000;
   const CONCURRENCY=5;
   let rosterCache={uid:'',at:0,items:[]};
   let globalCache={uid:'',at:0,activity:[],payments:[]};
-  const shallowCache=new Map();
+  const shallowCache=new Map(),shallowReads=new Map();
   const deepCache=new Map();
 
   const trainer=()=>{try{return CURRENT_USER?.role==='trainer'&&MODE==='cloud'&&!!db;}catch(error){return false;}};
@@ -48,15 +48,18 @@
   function clear(){
     rosterCache={uid:'',at:0,items:[]};
     globalCache={uid:'',at:0,activity:[],payments:[]};
-    shallowCache.clear();
+    shallowCache.clear();shallowReads.clear();
     deepCache.clear();
   }
 
   async function loadRoster(force=false){
     const uid=trainerUid();if(!uid)return[];
+    if(auth?.currentUser?.uid!==uid)return[];
     if(!force&&rosterCache.uid===uid&&fresh(rosterCache))return clone(rosterCache.items);
-    const snap=await getRef(db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos para central inteligente');
-    const items=(snap.docs||[]).map(doc=>{const row={...doc.data(),uid:doc.id};return window.TeamBullsStudentAdministration?.identity(row)||row;}).filter(item=>item.role==='student'&&String(item.trainerId||'')===uid).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
+    const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos para central inteligente');
+    if(trainerUid()!==uid)return[];
+    const items=roster.map(row=>window.TeamBullsStudentAdministration?.identity(row)||row)
+      .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
     rosterCache={uid,at:now(),items};return clone(items);
   }
 
@@ -67,6 +70,7 @@
       getRef(db.collection('trainerActivity').doc(uid).collection('events').orderBy('createdAt','desc').limit(200),'eventos recentes do treinador').catch(()=>null),
       getRef(db.collection('trainerBilling').doc(uid).collection('payments').orderBy('createdAt','desc').limit(500),'pagamentos recentes para radar').catch(()=>null)
     ]);
+    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid)return{activity:[],payments:[]};
     const activity=(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id}));
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
     globalCache={uid,at:now(),activity,payments};
@@ -101,11 +105,31 @@
 
   async function loadShallow(studentId,force=false,weeklyRows){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
+    const revision=AUTH_STATE_REVISION;
+    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    if(!current())return null;
     const cached=shallowCache.get(key);if(!force&&cached?.trainerUid===uid&&fresh(cached))return clone(cached.value);
+    // Compartilhe somente a consulta em curso do mesmo aluno e da mesma sessão.
+    // O histórico já carregado pela ficha individual tem precedência.
+    if(Array.isArray(weeklyRows))return readShallow(uid,key,weeklyRows,current);
+    const existing=shallowReads.get(key);
+    if(existing?.uid===uid&&existing.revision===revision){
+      const result=await existing.task;
+      return current()?clone(result):null;
+    }
+    const entry={uid,revision};
+    shallowReads.set(key,entry);
+    try{
+      entry.task=readShallow(uid,key,weeklyRows,()=>current()&&shallowReads.get(key)===entry);
+      return await entry.task;
+    }finally{if(shallowReads.get(key)===entry)shallowReads.delete(key);}
+  }
+  async function readShallow(uid,key,weeklyRows,current){
     const [checkinDoc,protocolDoc]=await Promise.all([
       getRef(db.collection('checkinSchedules').doc(key),'agenda semanal para radar').catch(()=>null),
       getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(()=>null)
     ]);
+    if(!current())return null;
     const value={studentId:key,checkinSchedule:checkinDoc?.exists?{...checkinDoc.data(),studentId:key}:null,protocolSchedule:protocolDoc?.exists?{...protocolDoc.data(),studentId:key}:null};
     const reports=window.TeamBullsMonthlyReports;
     if(reports?.trainerCalendar){
@@ -113,15 +137,20 @@
         ?await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(()=>({unavailable:true}))
         :{unavailable:true};
     }
-    if(trainerUid()!==uid)return null;
-    shallowCache.set(key,{trainerUid:uid,at:now(),value});
+    if(!current())return null;
+    if(!value.reportCalendar?.unavailable)shallowCache.set(key,{trainerUid:uid,at:now(),value});
     return clone(value);
   }
 
   async function loadDashboard(force=false){
+    const uid=trainerUid(),revision=AUTH_STATE_REVISION;
+    const current=()=>uid&&trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    const empty={students:[],active:[],activity:[],payments:[],rows:[]};
+    if(!current())return empty;
     const [students,global]=await Promise.all([loadRoster(force),loadGlobal(force)]),active=students.filter(item=>item.status!=='inactive');
-    const rows=await mapLimit(active,CONCURRENCY,async student=>({student,...await loadShallow(student.uid,force)}));
-    return{students,active,activity:global.activity,payments:global.payments,rows};
+    if(!current())return empty;
+    const rows=await mapLimit(active,CONCURRENCY,async student=>current()?{student,...await loadShallow(student.uid,force)}:null);
+    return current()?{students,active,activity:global.activity,payments:global.payments,rows}:empty;
   }
 
   async function loadDeepStudent(studentId,force=false){
@@ -206,7 +235,7 @@
     return{cycle,start,end,state,key:`${schedule.startDate}:${cycle}`};
   }
 
-  function invalidateStudent(studentId){const key=String(studentId||'');if(key){shallowCache.delete(key);deepCache.delete(key);}}
+  function invalidateStudent(studentId){const key=String(studentId||'');if(key){shallowCache.delete(key);shallowReads.delete(key);deepCache.delete(key);}}
 
   function installLogout(){
     if(typeof confirmLogout!=='function'||confirmLogout.__tbIntelligenceData)return;

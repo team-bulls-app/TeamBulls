@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_FEEDBACK_ARCHIVE_101037__)return;
   window.__TEAM_BULLS_TRAINER_FEEDBACK_ARCHIVE_101037__=true;
 
-  const VERSION='10.10.37-feedbackarchive2';
+  const VERSION='10.10.37-feedbackarchive3';
   const SCREEN_ID='screen-trainer-feedback-archive';
   const DETAIL_ID='modal-trainer-feedback-detail';
   const ENTRY_ID='tb-trainer-feedback-archive-entry';
@@ -111,11 +111,11 @@
     if(loadedTrainerUid&&loadedTrainerUid!==uid){feedbacks=[];studentsById=new Map();}
     const serial=++loadSerial;loading=true;render();
     try{
-      const studentsSnap=await cloudGet(db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos vinculados para histórico de feedbacks');
+      const students=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos vinculados para histórico de feedbacks');
       if(serial!==loadSerial||trainerUid()!==uid)return false;
-      const students=(studentsSnap.docs||[]).map(doc=>({...doc.data(),uid:doc.id})).filter(item=>item.role==='student'&&String(item.trainerId||'')===uid);
       studentsById=new Map(students.map(item=>[String(item.uid),item]));
       const groups=await mapWithLimit(students,CONCURRENCY,async student=>{
+        if(serial!==loadSerial||trainerUid()!==uid)return[];
         try{
           const snapshot=await cloudGet(db.collection('feedback').where('studentId','==',student.uid),'feedbacks enviados para '+String(student.name||'aluno').slice(0,60));
           if(serial!==loadSerial||trainerUid()!==uid)return[];

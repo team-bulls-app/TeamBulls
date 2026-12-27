@@ -22,8 +22,11 @@ for(const guard of [
 ]) assert(early.includes(guard),guard);
 assert(forms.includes('request.resource.data.answeredAt == request.time'));
 assert(original.slice(original.indexOf('match /weeklyCheckins/{id}'),original.indexOf('match /progressPhotos/{id}')).includes('request.resource.data.createdAt == request.time'));
-assert.equal(createHash('sha256').update(original).digest('hex'),'48eb7155393a903f90dcd54c68b601878c4e70b1a96bac14da1f3ad1e1d55ddc','Review report attempts, server receipts, early release and written-date correction before changing Rules 28');
-assert.equal(createHash('sha256').update(previous).digest('hex'),'51875eb2eb4bdda37c3dd5ac04db9a411af0d7857928a5a80cffc69cf4414350','Review access to private draft media and sync counts before changing the rules');
+assert(original.includes('match /users/{uid}/intakeV1/{coach}')&&original.includes('allow create: if sender() && validIntake(request.resource.data);'));
+assert(original.includes('change.before == previous && change.proposed == next')&&original.includes("getAfter(path).data.state == 'approved'"));
+assert(original.includes('sessionAllowed(request.resource.data,true)')&&original.includes('sessionAllowed(request.resource.data,false)'));
+assert.equal(createHash('sha256').update(original).digest('hex'),'7e39fad4c81cba076d72d7517221945165cf12fd507cd221a51b6369669a7f0a','Review intake, one-use series approvals, reports and written-date correction before changing Rules 28');
+assert.equal(createHash('sha256').update(previous).digest('hex'),'23dabca8b62e7c25a2b99799ac2136e031b9d1b34afbccc9f9d894a8e1a256ca','Review access to private draft media and sync counts before changing the rules');
 const additions=rules.slice(start,end);
 assert(additions.includes('match /users/{studentId}/syncHealth/{deviceId}')&&additions.includes('allow get, list: if activeOwner(studentId) || trainerOwns(studentId);'));
 assert(additions.includes('match /users/{subject}/draftOwners/{owner}/items/{item}')&&additions.includes('request.auth.uid == owner'));

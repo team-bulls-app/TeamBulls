@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__)return;
   window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__=true;
 
-  const VERSION='10.10.63-sessionperf11';
+  const VERSION='10.10.63-sessionperf12';
   const QUEUE_PREFIX='team_bulls_pending_sessions_v1_';
   const SYNC_DIAGNOSTIC_PREFIX='team_bulls_session_sync_diag_v1_';
   const SESSION_SNAPSHOT_VERSION=3;
@@ -470,6 +470,30 @@
       if(isDeleted(entry.id,entry.userId))return false;
       if(!String(error?.code||'').includes('permission-denied'))throw error;
       if(!networkReady()||CURRENT_USER?.uid!==entry.userId)return false;
+      const review=window.TeamBullsSessionReview;
+      if(review){
+        const current=()=>networkReady()&&CURRENT_USER.uid===entry.userId&&!isDeleted(entry.id,entry.userId)
+          &&queuedEntry(entry.id,entry.userId)?.revision===entry.revision;
+        const row=await review.queued(entry,firestorePayload(entry),current);
+        if(row){
+          if(!current()||!await removeQueued(entry.userId,entry.id,entry.revision))return false;
+          if(CURRENT_USER?.uid!==entry.userId)return false;
+          clearSyncFailure(entry.userId,entry.id);
+          pendingArchiveByUser.get(entry.userId)?.delete(entry.id);
+          if(row.state==='approved')markLocalSynced(entry);
+          else{
+            // Retirar só a projeção da fila. Não apagar a versão confirmada.
+            projectDeletion(entry);
+            if(row.before){
+              const previous={...row.before,id:entry.id,createdAtMs:row.before.createdAt?.toMillis?.()||entry.createdAtMs};
+              ensureLocalSession(previous,null,false);
+            }
+            if(CUR_WORKOUT===entry.workoutId&&CUR_EX===entry.exerciseId)renderExercise();
+          }
+          review.announce(row);
+          return row.state==='approved';
+        }
+      }
       // Filas antigas podem ter usado serverTimestamp. Se o write anterior
       // chegou ao servidor, o timestamp local não pode substituir createdAt.
       // Somente essa rejeição é reconciliada; não repetimos a criação às cegas.

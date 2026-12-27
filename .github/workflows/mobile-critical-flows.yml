@@ -29,6 +29,13 @@ jobs:
       - run: npm ci --prefix tests/mobile --ignore-scripts --no-audit --no-fund
       - run: npx --prefix tests/mobile playwright install --with-deps ${{ matrix.browser }}
       - run: node scripts/workflow-reliability-check.mjs
+      - name: Verify intake forms and delivery
+        if: matrix.project == 'android-small' || matrix.project == 'iphone-14-pro-max'
+        env:
+          INTAKE_ENGINE: ${{ matrix.browser }}
+        run: |
+          node scripts/anamnese-browser-check.cjs
+          node scripts/intake-integration-browser-check.cjs
       - run: npm test --prefix tests/mobile -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
         if: failure()

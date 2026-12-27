@@ -62,7 +62,7 @@ lacks(integrity,').set(','Guarda de integridade não pode gravar documentos Fire
 lacks(integrity,'.update(','Guarda de integridade não pode alterar histórico.');
 lacks(integrity,'.delete(','Guarda de integridade não pode apagar duplicatas históricas.');
 
-has(central,"const VERSION='10.10.58-canonicalinbox8'",'Central do treinador não usa a revisão deduplicada.');
+has(central,"const VERSION='10.10.58-canonicalinbox9'",'Central do treinador não usa a revisão deduplicada.');
 has(central,"_weeklyRequestKey:String(data.requestKey||'')",'Central não carrega requestKey do semanal canônico.');
 has(central,'function weeklyLogicalKey(row)','Central não deduplica pela identidade semanal canônica.');
 has(central,'suppressedIds.add','Central não oculta o índice secundário correspondente à duplicata.');
@@ -70,9 +70,9 @@ has(central,"if(!key){selected.push(row);continue;}",'Central está inferindo du
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).set",'Central não pode regravar semanal para reparar duplicata visual.');
 lacks(central,"db.collection('weeklyCheckins').doc(row.sourceId).delete",'Central não pode apagar semanal histórico.');
 
-has(loader,"const VERSION='10.10.58-intelsuite32'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
+has(loader,"const VERSION='10.10.58-intelsuite33'",'Loader mutável perdeu compatibilidade com o bootstrap publicado.');
 has(loader,"weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16",'Suíte não entrega a guarda semanal com recuperação de data.');
-has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8",'Suíte não entrega a Central semanal deduplicada.');
+has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox9",'Suíte não entrega a Central semanal deduplicada.');
 const trainerIntegrity=loader.indexOf("weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16");
 const trainerHistory=loader.indexOf('trainer-student-report-history-v10_10_55.js');
 const trainerCentral=loader.indexOf('trainer-canonical-inbox-v10_10_58.js');

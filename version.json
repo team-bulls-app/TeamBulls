@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122601,
-  "revision": "student-recovery-2",
-  "publishedAt": "2026-12-27T23:32:38Z",
+  "build": 2026122701,
+  "revision": "intake-session-review-1",
+  "publishedAt": null,
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Retome exercícios pulados, confira o saldo das porções e veja a primeira tentativa de envio do relatório. Suas fotos podem ser baixadas individualmente."
+  "message": "Anamnese inicial em etapas, revisão de séries antigas com autorização do treinador e melhorias para carteiras maiores."
 }

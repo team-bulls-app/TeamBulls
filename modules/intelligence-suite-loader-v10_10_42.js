@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite32';
+  const VERSION='10.10.58-intelsuite33';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -16,8 +16,8 @@
       ['./modules/trainer-report-link-recovery-v10_10_51.js?v=10.10.51-reportlink1',()=>window.TeamBullsTrainerReportLinkRecovery?.version==='10.10.51-reportlink1'],
       ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
       ['./modules/trainer-student-report-history-v10_10_55.js?v=10.10.55-studentreports7',()=>window.TeamBullsTrainerStudentReportHistory?.version==='10.10.55-studentreports7'],
-      ['./modules/trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8',()=>window.TeamBullsCanonicalTrainerInbox?.version==='10.10.58-canonicalinbox8'],
-      ['./modules/trainer-intelligence-data-v10_10_42.js?v=10.10.66-inteldata6',()=>window.TeamBullsTrainerIntelligenceData?.version==='10.10.66-inteldata6'],
+      ['./modules/trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox9',()=>window.TeamBullsCanonicalTrainerInbox?.version==='10.10.58-canonicalinbox9'],
+      ['./modules/trainer-intelligence-data-v10_10_42.js?v=10.10.66-inteldata7',()=>window.TeamBullsTrainerIntelligenceData?.version==='10.10.66-inteldata7'],
       ['./modules/trainer-canonical-context-guard-v10_10_42.js?v=10.10.56-contextguard5',()=>window.TeamBullsTrainerCanonicalContextGuard?.version==='10.10.56-contextguard5'],
       ['./modules/trainer-command-center-v10_10_42.js?v=10.10.66-command3',()=>window.TeamBullsTrainerCommandCenter?.version==='10.10.66-command3'],
       ['./modules/trainer-student-insights-v10_10_42.js?v=10.10.66-studentinsights5',()=>window.TeamBullsTrainerStudentInsights?.version==='10.10.66-studentinsights5']

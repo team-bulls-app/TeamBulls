@@ -30,8 +30,8 @@ const legacyRepair=read('modules/legacy-student-link-repair-v10_10_10.js');
 const sw=read('sw.js');
 
 /* Entrega e ordem dos runtimes. */
-has(source,"const VERSION='10.10.58-canonicalinbox8'",'Central canônica está na revisão errada.');
-has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox8",'Loader do treinador não entrega a Central com deduplicação semanal.');
+has(source,"const VERSION='10.10.58-canonicalinbox9'",'Central canônica está na revisão errada.');
+has(loader,"trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox9",'Loader do treinador não entrega a Central com deduplicação semanal.');
 const bootstrapStart=bootstrap.indexOf("const SRC='./modules/intelligence-suite-loader-v10_10_42.js?");
 const bootstrapSection=bootstrapStart>=0?bootstrap.slice(bootstrapStart,bootstrap.indexOf('})();',bootstrapStart)):'';
 const bootstrapSrc=bootstrapSection.match(/const SRC='([^']+)'/)?.[1]||'';
@@ -62,7 +62,7 @@ assert(legacyWindow.__TEAM_BULLS_INTELLIGENCE_SUITE_LOADER_101042__===loaderVers
 const listenerCount=upgradeListeners.length;
 runLoader(legacyWindow);
 assert(upgradeListeners.length===listenerCount,'Reavaliar o mesmo loader não pode duplicar listeners de runtime.');
-const newerVersion='10.10.58-intelsuite32';
+const newerVersion='10.10.58-intelsuite33';
 const newerWindow={__TEAM_BULLS_INTELLIGENCE_SUITE_LOADER_101042__:newerVersion,TeamBullsIntelligenceSuiteLoader:{version:newerVersion},addEventListener(){},dispatchEvent(){}};
 runLoader(newerWindow);
 assert(newerWindow.TeamBullsIntelligenceSuiteLoader.version===newerVersion,'Um loader atrasado não pode substituir uma revisão mais nova já registrada.');
