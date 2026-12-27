@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_HOME_PROFILE_1__)return;
   window.__TEAM_BULLS_STUDENT_HOME_PROFILE_1__=true;
 
-  const VERSION='10.10.45-studenthome11';
+  const VERSION='10.10.45-studenthome12';
   const PROFILE_PREFIX='studentProfiles';
   const NICK_MAX=24;
   const BADGE_REFRESH_TTL=120000;
@@ -342,7 +342,7 @@
       if(!row?.id||row.answered||row.cancelledAt)continue;
       const monthly=row.reportType==='monthly',extra=row.reportType==='standard-extra';
       const dueDate=reportDate(row.dueDate);
-      if(dueDate>nowDate)continue;
+      if(dueDate>nowDate&&!(monthly&&row.earlyReleaseAt))continue;
       const title=monthly?'Relatório mensal pendente':extra?'Relatório extra pendente':'Relatório pendente';
       const body=dueDate?'Entrega de '+formatReportDate(dueDate)+(monthly?', com 6 fotos.':'.'):'Seu treinador solicitou um relatório.';
       pending.push({id:row.id,key:'report:'+row.id,source:'questionnaire',title,body,createdAt:row.createdAt,dueDate,

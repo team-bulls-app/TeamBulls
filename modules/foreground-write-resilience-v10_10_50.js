@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_FOREGROUND_WRITE_RESILIENCE_1010502__)return;
   window.__TEAM_BULLS_FOREGROUND_WRITE_RESILIENCE_1010502__=true;
 
-  const VERSION='10.10.50-foregroundwrite4';
+  const VERSION='10.10.50-foregroundwrite5';
   const BACKGROUND_TRIGGER_MS=1200;
   const RESUME_WINDOW_MS=15000;
   const READY_CACHE_MS=6000;
@@ -23,6 +23,8 @@
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const cloudMode=()=>{try{return typeof MODE!=='undefined'&&MODE==='cloud'&&typeof db!=='undefined'&&!!db;}catch(error){return false;}};
   const currentUid=()=>{try{return String((typeof auth!=='undefined'&&auth?.currentUser?.uid)||CURRENT_USER?.uid||'');}catch(error){return'';}};
+  const validSession=uid=>!!uid&&typeof auth!=='undefined'&&auth?.currentUser?.uid===uid&&
+    typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.uid===uid;
   const online=()=>navigator.onLine!==false;
   const makeError=(code,message,cause)=>{const error=new Error(message);error.code=code;if(cause)error.cause=cause;return error;};
   const timeout=(task,ms,label,code='team-bulls/foreground-timeout')=>new Promise((resolve,reject)=>{
@@ -44,30 +46,36 @@
     if(!cloudMode())return true;
     if(!online())throw makeError('team-bulls/offline','Sem conexão com a internet.');
     if(options.force!==true&&!needsResumeSettle())return true;
-    if(settlePromise)return settlePromise;
     const uid=currentUid();if(!uid)throw makeError('team-bulls/no-user','Sessão online ainda não foi restaurada.');
+    if(settlePromise?.uid===uid)return settlePromise.task;
     emit('reconnecting');
     // Firestore already reconnects its own streams. Toggling enableNetwork() and
     // opening a throwaway get() here races that recovery against live listeners.
     // Let the browser/app foreground transition settle, then start the real read
     // or write exactly once and let its result confirm server reachability.
-    settlePromise=delay(RESUME_SETTLE_MS).then(()=>{
+    const gate={uid};
+    gate.task=delay(RESUME_SETTLE_MS).then(()=>{
       if(!online())throw makeError('team-bulls/offline','Sem conexão com a internet.');
+      if(!validSession(uid))throw makeError('team-bulls/session-changed','A sessão mudou durante a retomada.');
       readyAt=Date.now();emit('ready',{uid,source:'foreground-transition'});return true;
-    }).finally(()=>{settlePromise=null;});
-    return settlePromise;
+    }).finally(()=>{if(settlePromise===gate)settlePromise=null;});
+    settlePromise=gate;
+    return gate.task;
   }
 
   async function write(key,factory,options={}){
     const uid=currentUid(),id=scopedKey(key||options.label||'write');
+    const cloud=cloudMode(),profile=typeof CURRENT_USER!=='undefined'?CURRENT_USER?.role:null;
+    const sameSession=()=>!cloud||cloudMode()&&validSession(uid)&&CURRENT_USER.role===profile;
+    if(!sameSession())throw makeError('team-bulls/session-changed','Aguarde a confirmação da sua conta.');
     const existing=pendingWrites.get(id);if(existing)return{status:'pending',promise:existing.promise,existing:true};
     if(typeof factory!=='function')throw new TypeError('A gravação segura exige uma função para iniciar o write somente após a retomada.');
     const label=String(options.label||'gravação');
     // Reserve the logical operation before yielding to the resume gate.
     const writePromise=Promise.resolve().then(async()=>{
       await awaitReady({force:options.forceProbe===true});
-      if(currentUid()!==uid)throw makeError('team-bulls/session-changed','A sessão mudou antes do envio.');
-      return Promise.resolve().then(factory);
+      if(currentUid()!==uid||!sameSession())throw makeError('team-bulls/session-changed','A sessão mudou antes do envio.');
+      return factory();
     });
     const entry={promise:writePromise,startedAt:Date.now(),label};pendingWrites.set(id,entry);
     writePromise.then(()=>{if(pendingWrites.get(id)===entry)pendingWrites.delete(id);},()=>{if(pendingWrites.get(id)===entry)pendingWrites.delete(id);});

@@ -39,7 +39,9 @@ assert((rules.match(/canCorrectWrittenReportDate\(\)/g)||[]).length===3,'Permiss
 // identidade, treinador, perguntas ou metadados estruturais.
 has(rules,'match /questionnaires/{id}','Rules não cobrem questionários.');
 has(rules,'allow update: if activeOwner(resource.data.studentId)','Questionário não exige o próprio aluno ativo no update.');
-has(rules,".hasOnly(['answers', 'answered', 'answeredAt', 'photoIds'])",'Questionário permite alterar campos além da resposta canônica.');
+has(rules,".hasOnly(['answers', 'answered', 'answeredAt', 'photoIds', 'firstAttemptAtMs'])",'Questionário permite alterar campos além da resposta canônica.');
+assert((rules.match(/validFirstReportAttempt\(request\.resource\.data\)/g)||[]).length===2,'As duas entregas devem validar a tentativa opcional.');
+has(rules,"resource.data.get('answered', false) != true",'Uma resposta já entregue não pode ser substituída por uma nova tentativa.');
 has(rules,"questionnaireMode(resource.data) == 'photos'",'Relatório legado somente de fotos voltou a depender de requestMode.');
 has(rules,"questionnaireMode(resource.data) == 'written'",'Relatório escrito legado perdeu inferência segura.');
 has(rules,"questionnaireMode(resource.data) == 'full'",'Relatório completo perdeu inferência segura.');
@@ -88,7 +90,7 @@ has(photos,"request.resource.data.get('dataUrl', '').size() <= 950000",'Teto Fir
 has(photos,"(request.resource.data.get('dataUrl', '') != '' || request.resource.data.get('photoPath', '') != '')",'Rules voltaram a aceitar foto vazia.');
 has(submit,'const FIRESTORE_DATA_URL_MAX=620000','Cliente perdeu o teto conservador de dataURL abaixo das Rules.');
 has(submit,'const MAX_COMMIT_BODY=7*1024*1024','Commit REST perdeu limite preventivo de payload.');
-has(submit,"const VERSION='10.10.57-submitstate21'",'Envio canônico não usa a revisão que corrige permission-denied semanal.');
+has(submit,"const VERSION='10.10.57-submitstate22'",'Envio canônico não usa a revisão que corrige permission-denied semanal.');
 has(submit,'data.dataUrl=await compressImageFile(file,1280,.78,FIRESTORE_DATA_URL_MAX)','Foto do relatório não é preparada diretamente para Firestore.');
 lacks(submit,"uploadCloudPhoto('progressPhotos'",'Relatório voltou a tentar Firebase Storage antes do Firestore.');
 lacks(submit,"uploadCloudPhoto('progressPhotoThumbs'",'Relatório voltou a criar miniatura em Storage sem necessidade.');

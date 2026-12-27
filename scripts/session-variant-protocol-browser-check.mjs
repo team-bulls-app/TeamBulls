@@ -479,7 +479,12 @@ try{
    assert.deepEqual(metrics.colors,['rgb(148, 35, 50)','rgb(148, 35, 50)']);
    assert(metrics.ordered,'Exercise, prescription and registration must appear first in '+theme);
  }
+ assert.equal(await evaluate(`document.querySelector('#home-daily-summary iframe')`),null,'A tela inicial não deve carregar o vídeo antes do toque');
+ await evaluate(`document.querySelector('#home-daily-summary .student-guided-video button').click()`);
  assert.match(await evaluate(`document.querySelector('#home-daily-summary iframe').src`),/youtube-nocookie.*abcd/);
+ await evaluate(`document.querySelector('#home-daily-summary .student-guided-video button').click()`);
+ assert.equal(await evaluate(`document.querySelector('#home-daily-summary iframe')`),null,'Fechar libera o reprodutor');
+ await evaluate(`document.querySelector('#home-daily-summary .student-guided-video button').click()`);
  await evaluate("document.getElementById('home-daily-summary').scrollIntoView({block:'start'})");
  await screenshot('team-bulls-treino-guiado','#home-daily-summary');
  assert.equal(await evaluate(`document.querySelector('#home-daily-summary .student-guided-substitution select').options.length`),3);

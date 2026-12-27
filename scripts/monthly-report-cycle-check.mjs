@@ -22,6 +22,7 @@ function collection(name,filters=[]){
   limit(n){return{...this,get:async()=>({docs:(await this.get()).docs.slice(0,n)})};},
   async get(){if(name===failedCollection)throw new Error('network unavailable');return{docs:[...tables[name]].filter(([,row])=>filters.every(([key,value])=>row[key]===value)).map(([id,row])=>({id,data:()=>({...row})}))};},
   doc:id=>({
+    id,
     async get(){
       if(name===failedCollection)throw new Error('network unavailable');
       if(name==='questionnaires'&&!tables[name].has(id))throw new Error('Rules 28 deny missing resource reads');
@@ -251,7 +252,7 @@ assert.equal(context.WEEKLY_CHECKIN_REQUEST.dueDate,'2026-10-01');
 
 
 const loader=read('modules/intelligence-suite-loader-v10_10_42.js');
-assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly5/g)||[]).length,2,'both roles receive the monthly module');
+assert.equal((loader.match(/monthly-report-cycle-v10_10_59.js\?v=10.10.59-monthly6/g)||[]).length,2,'both roles receive the monthly module');
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.assertAvailable(report)'));
 assert.ok(core.includes('await window.TeamBullsMonthlyReports.ensureForStudent(studentUid)'));
 assert.ok(!source.includes('setInterval('));assert.ok(!source.replace('historyReads.delete(key)','').includes('.delete('));
@@ -361,4 +362,80 @@ assert.ok(!source.includes("db.collection('protocolReviewSchedules').where("),'R
   assert.equal(afterCancel.pending,false);assert.equal(afterCancel.dueDate,'2027-01-09');
 }
 
+{
+  const plan={...schedule,startDate:'2027-01-02',intervalWeeks:4};
+  const weekend=api.cycle(plan,'2027-01-04',[]);
+  assert.equal(weekend.dueDate,'2027-01-31','Sábado + 30 cairia segunda. Antecipar para domingo.');
+  assert.equal(api.cycle({...plan,startDate:'2027-01-03'},'2027-01-04',[]).dueDate,'2027-01-31');
+  assert.equal(api.cycle({...plan,startDate:'2027-01-04'},'2027-01-05',[]).dueDate,'2027-02-03','Meio da semana usa 30 dias civis.');
+  assert.equal(api.cycle({...plan,intervalWeeks:5},'2027-01-04',[]).dueDate,'2027-02-06','Preservar ciclos personalizados.');
+  const existing={studentId:plan.studentId,trainerId:plan.trainerId,id:'legacy-cycle',reportType:'monthly',monthlyCycleKey:'prepared',dueDate:'2027-01-30',answered:false};
+  assert.equal(api.cycle(plan,'2027-01-29',[existing]).id,existing.id,'Preservar pedido de outra instalação, mesmo futuro');
+  assert.equal(api.cycle(plan,'2027-02-08',[existing]).id,existing.id,'Não trocar a ficha em andamento');
+  const received={...existing,answered:true,answeredAt:'2027-02-01T03:10:00Z',firstAttemptAtMs:Date.parse('2027-02-01T02:55:00Z')};
+  assert.equal(api.cycle(plan,'2027-02-02',[received]).dueDate,'2027-03-03','O recebimento de segunda inicia o novo ciclo, mesmo se a tentativa foi domingo.');
+  const next=api.prioritizeWeekly({kind:'scheduled',dueDate:'2027-01-31',pending:true},{studentId:plan.studentId,intervalDays:7},'2027-02-01',{monthlySchedule:plan,monthlyReports:[received]});
+  assert.equal(next.resumeDate,'2027-02-08');
+  assert.equal(next.pending,false);
+  // O pedido completo reaproveita a ficha e nunca substitui respostas.
+  const uid='student-early',actor=plan.trainerId;
+  context.MODE='cloud';context.CURRENT_USER={uid:actor,role:'trainer'};context.auth.currentUser.uid=actor;
+  const earlyPlan={...plan,studentId:uid};
+  tables.protocolReviewSchedules.set(uid,earlyPlan);
+  context.db={collection,runTransaction:async fn=>fn({
+    get:async ref=>({id:ref.id,...await ref.get()}),
+    update:(ref,patch)=>Object.assign(tables.questionnaires.get(ref.id),patch)
+  })};
+  date='2027-01-27';
+  const early=await api.ensureForStudent(uid);
+  assert.equal(await api.releaseForFullExtra(uid,'full','standard-extra'),null,'Quatro dias antes, o extra continua independente');
+  date='2027-01-28';
+  for(const mode of ['photos','written'])assert.equal(await api.releaseForFullExtra(uid,mode,'standard-extra'),null);
+  assert.equal(await api.releaseForFullExtra(uid,'full','custom'),null);
+  assert.equal(api.status(early),'scheduled');
+  assert.equal(await api.releaseForFullExtra(uid,'full','standard-extra'),early.id);
+  const ready={...tables.questionnaires.get(early.id),id:early.id};
+  api.rememberReports(uid,[ready]);
+  assert.ok(ready.earlyReleaseAt);
+  assert.equal(api.status(ready),'pending');
+  assert.equal(await api.releaseForFullExtra(uid,'full','standard-extra'),early.id);
+  assert.equal(ready.dueDate,'2027-01-31');assert.equal(ready.answers,null);
+  assert.equal(api.cycle(earlyPlan,date,[{...ready,answered:true,answeredAt:'2027-01-28T14:00:00Z'}]).dueDate,'2027-02-28','Conservar o próximo domingo planejado após o extra completo');
+  date='2027-01-29';
+  const changed={...earlyPlan,intervalWeeks:5,updatedAt:'2027-01-29T12:00:00Z'};
+  tables.protocolReviewSchedules.set(uid,changed);
+  const opened={...ready,earlyReleaseAt:'2027-01-28T16:00:00Z'};
+  tables.questionnaires.set(ready.id,opened);
+  context.CURRENT_USER={uid,role:'student',trainerId:actor};context.auth.currentUser.uid=uid;
+  await api.assertAvailable(opened);
+  assert.equal(api.studentCycle(uid).id,ready.id,'Rascunho liberado permanece após a reprogramação do treino');
+  assert.equal(api.status(opened),'pending');
+  assert.notEqual(api.cycle(changed,date,[{...opened,cancelledAt:'2027-01-29T13:00:00Z'}]).id,ready.id);
+  assert.notEqual(api.cycle(changed,date,[opened,{...opened,id:'later',answered:true,answeredAt:'2027-01-29T15:00:00Z'}]).id,ready.id);
+}
+
+// Verifica a lógica em uma carteira fictícia. Não mede latência do servidor.
+{
+  const identities=new Set(),count=1001;
+  const started=performance.now();
+  for(let index=0;index<count;index++){
+    const uid='sample-'+index;
+    const plan={...schedule,studentId:uid,trainerId:'coach-'+index%3,startDate:'2027-01-02'};
+    const initial=api.cycle(plan,'2027-01-20',[]);
+    assert.equal(initial.dueDate,'2027-01-31');
+    assert(!identities.has(initial.id));identities.add(initial.id);
+    const report={reportType:'monthly',studentId:uid,trainerId:plan.trainerId,id:initial.id,
+      monthlyCycleKey:initial.key,dueDate:initial.dueDate,answered:false};
+    const delivered={...report,answered:true,answeredAt:'2027-02-01T03:10:00Z'};
+    const history=[{...delivered,studentId:'other'},{...delivered,trainerId:'other'},index%2?delivered:report];
+    api.remember(uid,plan);
+    api.rememberReports(uid,history);
+    const weekly=api.prioritizeWeekly({kind:'scheduled',pending:true,dueDate:'2027-01-31'},
+      {studentId:uid,intervalDays:7},'2027-02-01');
+    assert.equal(weekly.pending,false);
+    if(index%2)assert.equal(weekly.resumeDate,'2027-02-08');
+    else assert.equal(weekly.monthlyReportId,initial.id);
+  }
+  console.log('Calendário local ·',identities.size,'alunos fictícios em',Math.round(performance.now()-started),'ms');
+}
 console.log('APROVADO — ciclo mensal automático, concorrência, datas, carteira, histórico, Central e retomada do aluno.');

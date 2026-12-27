@@ -65,6 +65,21 @@ function openStoredReport(kind){
   return viewQuestionnaire('extra-a',true);
 }
 `;
+test('domingo sem rede conta no prazo e a entrega de segunda inicia as 72 horas corridas',async({page})=>{
+  await page.evaluate(()=>{
+    Object.assign(remote.weeklyCheckins,{dueDate:'2026-12-13',firstAttemptAtMs:Date.parse('2026-12-14T02:59:00Z'),createdAt:'2026-12-14T03:04:30Z'});
+    openStoredReport('weekly');
+  });
+  const receipt=page.locator('#weekly-checkin-view-body .tb-delivery-receipt');
+  await expect(receipt).toContainText('13/12/2026 às 23:59:00');
+  await expect(receipt).toContainText('No prazo pela primeira tentativa');
+  await expect(receipt).toContainText('17/12/2026 às 00:04:30');
+  expect(await page.evaluate(()=>reportDeliveryDate(remote.weeklyCheckins,'weekly'))).toBe('2026-12-14');
+  const ignored=await page.evaluate(()=>[undefined,-1,Date.parse('2027-01-01T01:00:00Z')].map(firstAttemptAtMs=>
+    reportTiming({...remote.weeklyCheckins,firstAttemptAtMs},'weekly').punctual));
+  expect(ignored).toEqual([false,false,false]);
+});
+
 const pageMarkup=`<!doctype html><meta charset="utf-8"><style>.modal-backdrop:not(.open){display:none}</style>
 <button onclick="openStoredReport('weekly')">Abrir semanal</button>
 <button onclick="openStoredReport('questionnaire')">Abrir extra</button>

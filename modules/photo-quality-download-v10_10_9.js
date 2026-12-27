@@ -1,10 +1,10 @@
-/* Team Bulls v10.10.9 — preservação da foto original + download pelo treinador. */
+/* Team Bulls v10.10.9 — foto original do treinador e cópia individual do próprio aluno. */
 'use strict';
 (()=>{
   if(window.__TEAM_BULLS_PHOTO_QUALITY_V10109__)return;
   window.__TEAM_BULLS_PHOTO_QUALITY_V10109__=true;
 
-  const VERSION='10.10.9-photoquality4';
+  const VERSION='10.10.9-photoquality5';
   const ORIGINAL_KIND='progressPhotoOriginals';
   const MAX_ORIGINAL_BYTES=25*1024*1024;
   const WEB_IMAGE_TYPES=new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif']);
@@ -251,12 +251,27 @@
     resolvePhotoSource=wrapped;
   }
 
-  async function downloadRecord(record){
-    if(!record||CURRENT_USER?.role!=='trainer')return;
-    const context=capturePhotoReadContext(record);if(!photoReadContextCurrent(context))return;
-    const original=await resolveOriginal(record,{forDisplay:false});
-    if(!photoReadContextCurrent(context))return;
+  function ownPhoto(record){
+    const user=typeof CURRENT_USER!=='undefined'?CURRENT_USER:null;
+    if(!record?.id||!user?.uid||user.role!=='student'||record.userId!==user.uid)return false;
+    if(typeof MODE==='undefined'||MODE!=='cloud'||typeof auth==='undefined'||auth?.currentUser?.uid!==user.uid)return false;
+    return (!record.photoPath||record.photoPath==='progressPhotos/'+user.uid+'/'+record.id+'.jpg')&&
+      (!record.thumbPath||record.thumbPath==='progressPhotoThumbs/'+user.uid+'/'+record.id+'.jpg');
+  }
+  async function downloadRecord(record,context){
+    const trainer=CURRENT_USER?.role==='trainer';
+    const current=()=>record&&photoViewRequestCurrent(context)&&
+      (trainer?CURRENT_USER?.role==='trainer':ownPhoto(record));
+    if(!current())return;
+    // Para o aluno baixe somente a imagem individual que ele acabou de abrir.
+    const original=trainer?await resolveOriginal(record,{forDisplay:false}):null;
+    if(!current())return;
     let url=original?.url||'',name=original?.name||'';
+    if(!trainer){
+      url=await resolvePhotoSource(record,{full:true});
+      if(!current()||!url)return;
+      name='team-bulls-'+safeToken(record.date||'foto')+'-'+safeToken(record.id)+'.jpg';
+    }
     if(!url){
       const path=typeof safePhotoPath==='function'?safePhotoPath(record?.photoPath):'';
       if(path){
@@ -269,22 +284,29 @@
       const direct=record.hasLegacyProgressImage?await readLegacyProgressPhoto(record):safePhotoDataUrl(record.dataUrl);
       if(direct){url=direct;name=name||`team-bulls-${String(record?.date||'foto')}-${safeToken(record?.id)||'foto'}.jpg`;}
     }
-    if(!photoReadContextCurrent(context))return;
+    if(!current())return;
     if(!url){showToast?.('A fotografia não está disponível para download neste momento.',true);return;}
     try{
       const response=await fetch(url,{credentials:'omit'});if(!response.ok)throw new Error('download');
-      const blob=await response.blob();if(!photoReadContextCurrent(context))return;const objectUrl=URL.createObjectURL(blob),anchor=document.createElement('a');
+      const blob=await response.blob();if(!current())return;
+      if(!trainer){
+        const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'}[blob.type];
+        if(!ext){showToast?.('O formato desta foto não permite o download.',true);return;}
+        name=name.replace(/\.jpg$/,'.'+ext);
+      }
+      const objectUrl=URL.createObjectURL(blob),anchor=document.createElement('a');
       anchor.href=objectUrl;anchor.download=name||'team-bulls-foto';anchor.rel='noopener';document.body.appendChild(anchor);anchor.click();anchor.remove();
       setTimeout(()=>URL.revokeObjectURL(objectUrl),3000);
       showToast?.('✓ Download da fotografia iniciado');
     }catch(error){
-      if(!photoReadContextCurrent(context))return;
+      if(!current())return;
+      if(!trainer){showToast?.('Não foi possível baixar sua foto. Tente novamente.',true);return;}
       const anchor=document.createElement('a');anchor.href=url;anchor.target='_blank';anchor.rel='noopener';anchor.download=name||'team-bulls-foto';document.body.appendChild(anchor);anchor.click();anchor.remove();
       showToast?.('A foto foi aberta para você salvar no dispositivo.');
     }
   }
 
-  function ensureDownloadButton(record){
+  function ensureDownloadButton(record,context){
     let button=document.getElementById('btn-download-photo');
     const deleteButton=document.getElementById('btn-delete-photo');
     if(!button){
@@ -294,8 +316,12 @@
       else document.getElementById('modal-photo-view')?.appendChild(button);
     }
     const trainer=typeof CURRENT_USER!=='undefined'&&CURRENT_USER?.role==='trainer';
-    button.style.display=trainer?'block':'none';
-    button.onclick=()=>downloadRecord(record);
+    const allowed=trainer||ownPhoto(record);
+    button.textContent=trainer?'↓ BAIXAR FOTO ORIGINAL':'↓ BAIXAR MINHA FOTO';
+    button.style.display=allowed?'block':'none';
+    button.onclick=allowed?()=>downloadRecord(record,context).catch(()=>{
+      if(photoViewRequestCurrent(context))showToast?.('Não foi possível baixar a foto. Tente novamente.',true);
+    }):null;
   }
 
   if(typeof openPhotoView==='function'&&!openPhotoView.__tbOriginalArchive){
@@ -310,7 +336,7 @@
       img.src=src;
       const meta=document.getElementById('photo-view-meta');if(meta)meta.textContent=Number(p.weight)>0?'PESO REGISTRADO: '+Number(p.weight).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kg':'PESO NÃO INFORMADO NESTE REGISTRO';
       const deleteButton=document.getElementById('btn-delete-photo');if(deleteButton)deleteButton.style.display=(readonly||p.checkinId||p.reportId||p.questionnaireId)?'none':'block';
-      ensureDownloadButton(p);openModal('modal-photo-view');return true;
+      ensureDownloadButton(p,context);openModal('modal-photo-view');return true;
     };
     wrapped.__tbOriginalArchive=true;
     openPhotoView=wrapped;

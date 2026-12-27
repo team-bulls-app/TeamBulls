@@ -185,6 +185,8 @@ test('a formerly blocked weekly report ships on reopening with its original peri
 test('weekly report survives a reload with six photos and sends when the same student reconnects',async({page})=>{
   const commits=await fixture(page);
   await page.evaluate(async()=>{seedPhotos();await submitWeeklyCheckin();});
+  const first=await page.evaluate(async()=>(await TeamBullsReportOutbox.list())[0].payload.firstAttemptAtMs);
+  expect(first).toBeGreaterThan(0);
   await expect(page.locator('#student-report-outbox')).toContainText('1 relatório salvo');
   expect(commits).toHaveLength(0);
   await page.reload();
@@ -200,6 +202,7 @@ test('weekly report survives a reload with six photos and sends when the same st
   await expect.poll(()=>commits.length).toBe(1);
   expect(commits[0]).toHaveLength(7);
   const fields=commits[0].at(-1).update.fields;
+  expect(Number(fields.firstAttemptAtMs.integerValue)).toBe(first);
   expect(fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta semanal'},{stringValue:'73.4'}]);
   expect(fields.weight).toEqual({doubleValue:73.4});
   expect(commits[0].slice(0,6).every(write=>write.update.fields.weight.doubleValue===73.4)).toBe(true);
@@ -212,6 +215,7 @@ test('weekly report survives a reload with six photos and sends when the same st
   await expect.poll(()=>commits.length).toBe(2);
   await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
   expect(commits[1].at(-1).update.name).toBe(commits[0].at(-1).update.name);
+  expect(commits[1].at(-1).update.fields.firstAttemptAtMs).toEqual(fields.firstAttemptAtMs);
   await expect(page.locator('#weekly-checkin-send-status')).toContainText('09:01:00 (Brasília) · 2 respostas · 6 fotos gravadas');
   expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['w','scheduled:2026-12-12','student-a',expect.any(Number)]]);
 });
@@ -219,6 +223,8 @@ test('weekly report survives a reload with six photos and sends when the same st
 test('written report with a lost acknowledgement is confirmed without a second upload',async({page})=>{
   const commits=await fixture(page,{alreadyReceived:true});
   await page.evaluate(()=>submitQuestionnaireAnswers());
+  const first=await page.evaluate(async()=>(await TeamBullsReportOutbox.list())[0].payload.firstAttemptAtMs);
+  expect(first).toBeGreaterThan(0);
   await expect(page.locator('#questionnaire-send-status')).toContainText('Relatório salvo no aparelho');
   await page.reload();
   await page.evaluate(()=>setReportOnline(true));
@@ -226,9 +232,118 @@ test('written report with a lost acknowledgement is confirmed without a second u
   await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
   expect(commits[0]).toHaveLength(1);
   expect(commits[0][0].update.fields.answers.arrayValue.values).toEqual([{stringValue:'Resposta escrita'}]);
+  expect(Number(commits[0][0].update.fields.firstAttemptAtMs.integerValue)).toBe(first);
   await expect(page.locator('#questionnaire-send-status')).toContainText('09:01:00 (Brasília) · 1 resposta');
   await expect(page.locator('#questionnaire-send-status')).not.toContainText('fotos gravadas');
   expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['q','written-report','student-a',expect.any(Number)]]);
+});
+
+test('banco fechado na suspensão reabre sem perder a fila e leitura indisponível não vira fila vazia',async({page})=>{
+  const commits=await fixture(page);
+  await page.evaluate(async()=>{
+    seedPhotos();await submitWeeklyCheckin();
+    (await TeamBullsWorkflowStorage.ready()).close();
+  });
+  const copy=await pendingCopy(page);
+  expect(copy.photos).toHaveLength(6);
+  await page.evaluate(()=>{
+    const store=window.TeamBullsWorkflowStorage;
+    window.TeamBullsWorkflowStorage={...store,listWithStatus:async()=>({available:false,rows:[]})};
+    TeamBullsReportOutbox.wake();
+  });
+  await expect(page.locator('#student-report-outbox')).toContainText('não foi possível conferir toda a fila');
+  await page.reload();
+  expect(await pendingCopy(page)).toEqual(copy);
+  expect(commits).toHaveLength(0);
+});
+
+test('sem espaço para fotos a primeira gravação protege o texto e a retomada aceita as seis fotos',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  const saved=await page.evaluate(async()=>{
+    const original=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(names,mode,...other){
+      if(this.name==='team-bulls-workflow-v1'&&mode==='readwrite')throw new DOMException('Sem espaço','QuotaExceededError');
+      return original.call(this,names,mode,...other);
+    };
+    try{
+      seedPhotos();
+      await submitWeeklyCheckin();
+      const name=Object.keys(localStorage).find(key=>key.startsWith('team_bulls_workflow_v1_'));
+      const row=JSON.parse(localStorage.getItem(name));
+      return {status:row.status,media:row.mediaRequired,photos:row.files.length,answers:row.payload.answers,first:row.payload.firstAttemptAtMs};
+    }finally{IDBDatabase.prototype.transaction=original;}
+  });
+  expect(saved).toEqual({status:'report-incomplete',media:true,photos:0,answers:['Resposta semanal','73.4'],first:expect.any(Number)});
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('Não foi possível guardar todo o relatório');
+  await page.reload();
+  await expect(page.locator('#student-report-outbox')).toContainText('cópia completa das fotos');
+  expect(await pendingCopy(page)).toMatchObject({status:'report-incomplete',answers:saved.answers,photos:[]});
+  await page.evaluate(async()=>{
+    setReportOnline(true);
+    await TeamBullsReportOutbox.drain();
+    setReportOnline(false);
+    advanceReportTime();
+    seedPhotos();
+    await submitWeeklyCheckin();
+  });
+  expect(commits).toHaveLength(0);
+  expect(await pendingCopy(page)).toMatchObject({status:'report-queued',answers:saved.answers,photos:['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']});
+  await page.evaluate(()=>setReportOnline(true));
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  expect(commits).toHaveLength(1);
+  expect(commits[0]).toHaveLength(7);
+  expect(Number(commits[0].at(-1).update.fields.firstAttemptAtMs.integerValue)).toBe(saved.first);
+});
+
+test('cópias textuais de versões anteriores voltam como incompletas e não bloqueiam o envio com fotos',async({page})=>{
+  const commits=await fixture(page);
+  const first=await page.evaluate(()=>{
+    const startedAt=Date.now()-120000;
+    for(const status of ['report-queued','report-blocked']){
+      const id='w:'+status,key=JSON.stringify(['student-a','delivery','student-a',id]);
+      const row={key,id,owner:'student-a',subject:'student-a',kind:'delivery',source:'report-outbox',reportKind:'w',
+        reportId:status,status,reason:status==='report-blocked'?'files':'',updatedAt:startedAt,
+        payload:{answers:['Resposta anterior'],startedAt},files:[],mediaRequired:true};
+      localStorage.setItem('team_bulls_workflow_v1_'+encodeURIComponent(key),JSON.stringify(row));
+    }
+    return startedAt;
+  });
+  await page.reload();
+  const restored=await page.evaluate(async()=>{
+    const rows=await TeamBullsReportOutbox.list();
+    seedPhotos();
+    const results=[];
+    for(const row of rows){
+      const copy=await TeamBullsWorkflowStorage.get(row);
+      const status=await TeamBullsReportOutbox.enqueue('student-a','w',row.reportId,{answers:copy.payload.answers,firstAttemptAtMs:Date.now()},WEEKLY_CHECKIN_FILES);
+      const full=await TeamBullsWorkflowStorage.get(row);
+      results.push([row.status,copy.status,status,full.payload.firstAttemptAtMs,full.files.length,full.payload.answers]);
+    }
+    return results;
+  });
+  expect(restored).toEqual(Array(2).fill(['report-incomplete','report-incomplete','queued',first,6,['Resposta anterior']]));
+  expect(commits).toHaveLength(0);
+});
+
+test('uma falha de remoção mantém a entrega completa até o banco confirmar a limpeza',async({page})=>{
+  await fixture(page);
+  const removed=await page.evaluate(async()=>{
+    seedPhotos();
+    await submitWeeklyCheckin();
+    const [row]=await TeamBullsReportOutbox.list();
+    const original=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(names,mode,...other){
+      if(this.name==='team-bulls-workflow-v1'&&mode==='readwrite')throw new DOMException('Banco suspenso','AbortError');
+      return original.call(this,names,mode,...other);
+    };
+    try{return await TeamBullsWorkflowStorage.remove(row);}
+    finally{IDBDatabase.prototype.transaction=original;}
+  });
+  expect(removed).toBe(false);
+  await page.reload();
+  expect((await pendingCopy(page)).photos).toHaveLength(6);
+  expect(await page.evaluate(async()=>TeamBullsWorkflowStorage.remove((await TeamBullsReportOutbox.list())[0]))).toBe(true);
+  expect(await pendingCopy(page)).toBeNull();
 });
 
 test('transient local and incomplete network reads do not block the queued report',async({page})=>{
