@@ -73,6 +73,7 @@ test('dois alimentos dividem a porção, inclusive com desconto de diversos',asy
   await expect(amount.nth(0)).toContainText('25 g');
   await expect(amount.nth(1)).toHaveText('70 g');
   await expect(row.locator('[data-tb-food-distribution]')).toContainText('Distribuição completa');
+  await expect(row.locator('[data-tb-food-distribution]')).toContainText('0,5 de Pão Mandi + 0,5 de Batata-doce');
   await expect(save).toBeEnabled();await save.click();
   await page.reload();await expect(row.locator('summary')).toContainText('Pão Mandi + Batata-doce');
   await page.evaluate(()=>{
@@ -86,10 +87,45 @@ test('dois alimentos dividem a porção, inclusive com desconto de diversos',asy
   await portions.first().fill('0,5'); await portions.nth(1).fill('0,5');
   await expect(save).toBeDisabled();
   await expect(row.locator('[data-tb-food-distribution]')).toContainText('Total atual: 1');
+  await expect(row.locator('[data-tb-food-distribution]')).toContainText('Reduza 0,5');
+  await expect(row.locator('[data-tb-food-add]')).toBeDisabled();
+  await expect(row.locator('[data-tb-food-balance]:visible')).toHaveCount(0);
   await portions.first().fill('0,3');await portions.nth(1).fill('0.2');
   await expect(amount.nth(0)).toContainText('15 g');await expect(amount.nth(1)).toHaveText('28 g');
   await save.click();await page.reload();
   await expect(amount.nth(1)).toHaveText('28 g');
+  expect(await page.evaluate(()=>window.errors)).toEqual([]);
+});
+
+test('saldo vai só para o alimento escolhido e a remoção mantém as outras porções',async({page})=>{
+  await page.goto('/food');
+  const row=page.locator('[data-tb-food-row]').filter({has:page.getByLabel('Alimento 1 para 1 porção de proteína')});
+  const foods=row.locator('select'),portions=row.locator('[data-tb-food-portions]'),add=row.locator('[data-tb-food-add]');
+  const balance=row.locator('[data-tb-food-balance]'),total=row.locator('[data-tb-food-distribution]'),save=row.locator('[data-tb-food-save]');
+  const values=()=>portions.evaluateAll(nodes=>nodes.map(node=>Number(node.value.replace(',','.'))));
+  await foods.first().selectOption({index:1});
+  await expect(add).toContainText('dividir ao meio');
+  await add.click();await foods.nth(1).selectOption({index:2});
+  await expect(add).toContainText('dividir o alimento 1');
+  await add.click();await foods.nth(2).selectOption({index:3});
+  await portions.nth(0).fill('0,1');await portions.nth(1).fill('0.2');await portions.nth(2).fill('0,333');
+  await expect(total).toContainText('Saldo: 0,367');
+  await expect(save).toBeDisabled();
+  await page.reload();
+  await expect(balance.nth(2)).toHaveAccessibleName(/Usar saldo de 0,367 no alimento 3/);
+  await balance.nth(2).click();
+  expect(await values()).toEqual([0.1,0.2,0.7]);
+  await expect(total).toContainText('Distribuição completa · 1 de 1 porção');
+  await expect(save).toBeEnabled();
+  await row.locator('[data-tb-food-remove="0"]').click();
+  expect(await values()).toEqual([0.2,0.7]);
+  await expect(total).toContainText('Saldo: 0,1');
+  await expect(save).toBeDisabled();
+  await balance.first().click();
+  expect(await values()).toEqual([0.3,0.7]);
+  await save.click();await page.reload();
+  await expect(foods).toHaveCount(2);expect(await values()).toEqual([0.3,0.7]);
+  await expect(row.locator('[data-tb-food-balance]:visible')).toHaveCount(0);
   expect(await page.evaluate(()=>window.errors)).toEqual([]);
 });
 

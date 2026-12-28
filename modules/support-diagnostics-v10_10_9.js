@@ -2,17 +2,19 @@
 'use strict';
 (()=>{
   if(window.TeamBullsSupportDiagnostics)return;
-  const VERSION='10.10.9-diagnostics5';
+  const VERSION='10.10.9-diagnostics6';
   const cleanScreen=value=>/^[a-z0-9_-]{1,60}$/i.test(String(value||''))?String(value):'indisponível';
   const count=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(10000,Math.trunc(Number(value)))):0;
   const time=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(8640000000000000,Math.trunc(Number(value)))):0;
   const categories=new Set(['network','permission','storage','conflict','other']);
   const categoryLabel=value=>({network:'rede',permission:'acesso negado',storage:'armazenamento',conflict:'conflito',other:'outro'}[value]||'');
+  const hasCounts=value=>value&&['pending','failed'].every(key=>Number.isSafeInteger(value[key])&&value[key]>=0);
+  const duration=value=>Number.isFinite(value)?Math.max(0,Math.min(600000,Math.round(value))):0;
   function queueStats(api){
     try{
       const value=api?.diagnostics?.();
-      if(!value||value.available!==true)return{available:false,pending:0,failed:0,lastError:'',lastErrorAt:0,lastAttemptAt:0,lastDurationMs:0,lastSuccessAt:0,localSaveFailures:0,lastLocalSaveError:'',lastLocalSaveErrorAt:0,lastLocalSaveSuccessAt:0};
-      return{available:true,pending:count(value.pending),failed:count(value.failed),lastError:categories.has(value.lastError)?value.lastError:'',lastErrorAt:time(value.lastErrorAt),lastAttemptAt:time(value.lastAttemptAt),lastDurationMs:count(value.lastDurationMs),lastSuccessAt:time(value.lastSuccessAt),localSaveFailures:count(value.localSaveFailures),lastLocalSaveError:categories.has(value.lastLocalSaveError)?value.lastLocalSaveError:'',lastLocalSaveErrorAt:time(value.lastLocalSaveErrorAt),lastLocalSaveSuccessAt:time(value.lastLocalSaveSuccessAt)};
+      if(!hasCounts(value)||value.available!==true)return{available:false,pending:0,failed:0,lastError:'',lastErrorAt:0,lastAttemptAt:0,lastDurationMs:0,lastSuccessAt:0,localSaveFailures:0,lastLocalSaveError:'',lastLocalSaveErrorAt:0,lastLocalSaveSuccessAt:0};
+      return{available:true,pending:count(value.pending),failed:count(value.failed),lastError:categories.has(value.lastError)?value.lastError:'',lastErrorAt:time(value.lastErrorAt),lastAttemptAt:time(value.lastAttemptAt),lastDurationMs:duration(value.lastDurationMs),lastSuccessAt:time(value.lastSuccessAt),localSaveFailures:count(value.localSaveFailures),lastLocalSaveError:categories.has(value.lastLocalSaveError)?value.lastLocalSaveError:'',lastLocalSaveErrorAt:time(value.lastLocalSaveErrorAt),lastLocalSaveSuccessAt:time(value.lastLocalSaveSuccessAt)};
     }catch(error){return{available:false,pending:0,failed:0,lastError:'',lastErrorAt:0,lastAttemptAt:0,lastDurationMs:0,lastSuccessAt:0,localSaveFailures:0,lastLocalSaveError:'',lastLocalSaveErrorAt:0,lastLocalSaveSuccessAt:0};}
   }
   function syncStats(){
@@ -21,7 +23,7 @@
     const sessions=student?queueStats(window.TeamBullsSessionPerformance):emptyQueue;
     const foods=student?queueStats(window.TeamBullsStudentFoodChoices):emptyQueue;
     let workouts={available:false,pending:0,failed:0};
-    try{const value=student?window.TeamBullsWorkoutCompletion?.diagnostics?.():null;if(value&&Number.isFinite(Number(value.pending))&&Number.isFinite(Number(value.failed)))workouts={available:true,pending:count(value.pending),failed:count(value.failed)};}catch(error){}
+    try{const value=student?window.TeamBullsWorkoutCompletion?.diagnostics?.():null;if(hasCounts(value)&&value.available!==false)workouts={available:true,pending:count(value.pending),failed:count(value.failed)};}catch(error){}
     let freeMeals={available:false,pending:0};
     try{
       if(student&&typeof LOCAL_DB!=='undefined'&&Array.isArray(LOCAL_DB?.freeMealLogs)){
@@ -61,14 +63,16 @@
       `Service Worker: ${serviceWorker}`,
       `Tela: ${cleanScreen(activeScreen)}`,
       `Registros de séries: ${queueLabel(session)}`,
-      `Última tentativa de sincronização de séries: ${lastSessionAttempt} · ${session?.lastDurationMs?count(session.lastDurationMs)+' ms':'duração indisponível'}`,
-      `Última sincronização confirmada de séries: ${session?.lastSuccessAt?new Date(time(session.lastSuccessAt)).toISOString():'não registrada'}`,
-      `Falhas ao salvar séries no aparelho: ${count(session?.localSaveFailures)}`,
-      `Última falha ao salvar séries: ${categoryLabel(session?.lastLocalSaveError)||'nenhuma registrada'} · ${session?.lastLocalSaveErrorAt?new Date(time(session.lastLocalSaveErrorAt)).toISOString():'não registrada'}`,
-      `Último salvamento local confirmado: ${session?.lastLocalSaveSuccessAt?new Date(time(session.lastLocalSaveSuccessAt)).toISOString():'não registrado'}`,
-      `Tipo da última falha de série: ${categoryLabel(session?.lastError)||'nenhuma registrada'}`,
+      ...(session.available?[
+        `Última tentativa de sincronização de séries: ${lastSessionAttempt} · ${session?.lastDurationMs?duration(session.lastDurationMs)+' ms':'duração indisponível'}`,
+        `Última sincronização confirmada de séries: ${session?.lastSuccessAt?new Date(time(session.lastSuccessAt)).toISOString():'não registrada'}`,
+        `Falhas ao salvar séries no aparelho: ${count(session?.localSaveFailures)}`,
+        `Última falha ao salvar séries: ${categoryLabel(session?.lastLocalSaveError)||'nenhuma registrada'} · ${session?.lastLocalSaveErrorAt?new Date(time(session.lastLocalSaveErrorAt)).toISOString():'não registrada'}`,
+        `Último salvamento local confirmado: ${session?.lastLocalSaveSuccessAt?new Date(time(session.lastLocalSaveSuccessAt)).toISOString():'não registrado'}`,
+        `Tipo da última falha de série: ${categoryLabel(session?.lastError)||'nenhuma registrada'}`,
+      ]:[]),
       `Escolhas de alimentos: ${queueLabel(stats.foods)}`,
-      `Tipo da última falha de alimento: ${categoryLabel(stats.foods?.lastError)||'nenhuma registrada'} · ${stats.foods?.lastErrorAt?new Date(time(stats.foods.lastErrorAt)).toISOString():'não registrada'}`,
+      ...(stats.foods.available?[`Tipo da última falha de alimento: ${categoryLabel(stats.foods?.lastError)||'nenhuma registrada'} · ${stats.foods?.lastErrorAt?new Date(time(stats.foods.lastErrorAt)).toISOString():'não registrada'}`]:[]),
       `Conclusões de treino: ${queueLabel(stats.workouts)}`,
       `Refeições livres pendentes: ${stats.freeMeals.available?count(stats.freeMeals.pending):'indisponível'}`,
       `Módulos do app: ${runtime.available?`${count(runtime.loaded)}/${count(runtime.total)} carregados · ${count(runtime.failed)} falhas`:'indisponível'}`,

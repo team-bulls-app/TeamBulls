@@ -116,6 +116,9 @@ const progress=vm.createContext({
   beginAction:name=>{if(actions.has(name))return false;actions.add(name);return true;},endAction:name=>actions.delete(name),
   showConfirm:(_title,message,confirmed)=>{messages.push(message);confirmAction=confirmed;},
   EXERCISE_OPTIONS:{groups:[]},cachedExerciseCatalog:()=>null,findExerciseGroup:()=>null,
+  prescriptionCompactSummary:exercise=>({rx:{sets:Array.from({length:exercise.planned??1},()=>({ger:2}))}}),
+  exerciseResultUnit:()=>'reps',prescribedRangeLabel:()=>'8–12',fmt:iso=>iso.split('-').reverse().join('/'),
+  canUseCatalogVideos:()=>false,studentTechniqueLabels:()=>'<span>Execução controlada</span>',
   openLogSessionModal:()=>{
     opened.push([progress.CUR_WORKOUT,progress.CUR_EX]);
     progress.SESSION_WID=progress.CUR_WORKOUT;progress.SESSION_EID=progress.CUR_EX;progress.SESSION_CREATE_ID='editor-'+ ++editorCount;
@@ -151,6 +154,41 @@ activeScreen='screen-day';progress.CUR_DAY='Anterior';
 assert.equal(await api.startGuidedWorkout(),false,'The same account cannot start another day');
 progress.CUR_DAY='Dia A';
 assert(await api.startGuidedWorkout());
+{
+  // Reproduz a abertura do editor e o retorno sem recarregar a tela do treino.
+  const first=exercises[0],lookup=progress.document.getElementById;
+  first.name='Supino';first.planned=2;first.catalogItemId='bar';
+  first.sessions.push(
+    {id:'old',date:'2026-11-10',week:1,performedExerciseItemId:'bar',sets:[{weight:20},{weight:22.5}]},
+    {id:'other',date:'2026-11-13',week:1,performedExerciseItemId:'machine',sets:[{weight:91}]},
+    {id:'foreign',userId:'other-account',date,week:1,sets:[{weight:89}]},
+    {id:'future',date:'2026-11-18',week:1,sets:[{weight:90}]});
+  const summary={},panel={querySelector:selector=>selector==='.student-guided-record'?summary:null};
+  progress.document.getElementById=id=>id==='student-workout-completion'?panel:lookup(id);
+  progress.navigator.onLine=false;
+  api.renderStudentDay();
+  assert.match(panel.innerHTML,/Série 1 de 2/);
+  assert.match(panel.innerHTML,/Última carga.*22,5 kg.*10\/11\/2026/);
+  assert.match(panel.innerHTML,/Execução controlada[\s\S]*Registrar série[\s\S]*Descanso entre séries/);
+  assert.doesNotMatch(panel.innerHTML,/91 kg|89 kg|90 kg/);
+  let onClose;
+  progress.MutationObserver=class {constructor(cb){onClose=cb;} observe(){} disconnect(){onClose=null;}};
+  assert(api.registerGuided());
+  const saved={id:'new',date,week:1,workoutId:'w',exerciseId:'first',performedExerciseItemId:'bar',sets:[{weight:27.5}]};
+  first.sessions.push({...saved,sets:[{weight:35}]});
+  pendingSeries.push(saved);
+  sessionOpen=false;
+  onClose();
+  assert.equal(onClose,null);
+  assert.match(summary.innerHTML,/Série 2 de 2.*27,5 kg/,'A gravação local substitui a projeção antiga sem duplicar a série');
+  assert.equal(await api.finishGuided(),false);
+  assert.match(messages.at(-1),/3 exercícios por finalizar · 3 séries sem registro\. Supino \(1\)/);
+  first.sessions.length=0;pendingSeries.length=0;
+  delete first.planned;
+  delete progress.MutationObserver;
+  progress.document.getElementById=lookup;
+  progress.navigator.onLine=true;
+}
 assert(api.postponeExercise());
 assert.match(messages.at(-1),/volte aos aparelhos ocupados logo depois/);
 assert.equal(guide().exerciseId,'first','The order changes only after confirmation');
@@ -232,6 +270,10 @@ for(const id of ['third','second','first']){
 }
 assert.equal(guide().done.length,3);
 progress.navigator.onLine=false;
+exercises[0].planned=2;
+assert.equal(await api.finishGuided(),false,'Mesmo com a fila concluída, o resumo avisa se faltou uma série');
+assert.match(messages.at(-1),/1 série sem registro\. Supino \(1\)/);
+exercises[0].sessions[0].sets.push({weight:11,reps:8});
 assert(await api.finishGuided());
 assert.equal(guide(),null);
 assert.equal(Object.values(JSON.parse(stored.get(storeKey)).completions)[0].completedDate,'2026-11-15');
