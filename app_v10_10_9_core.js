@@ -131,6 +131,35 @@ function preserveActiveModalAfterFirestoreFailure(error){
 function cloudGet(reference,label='consulta'){
   return withTimeout(reference.get(),CLOUD_READ_TIMEOUT_MS,label).catch(error=>{preserveActiveModalAfterFirestoreFailure(error);throw error;});
 }
+// Cada tela fornece a consulta dos próprios alunos com limite de 500 por página.
+// O cursor vem da última linha consultada, mesmo que o perfil seja descartado.
+// Só expomos os campos de identificação consumidos pelos painéis.
+async function readTrainerRoster(uid,query,label='alunos vinculados'){
+  const service=db,revision=AUTH_STATE_REVISION;
+  const check=()=>{
+    if(!uid||MODE!=='cloud'||service!==db||revision!==AUTH_STATE_REVISION||
+      CURRENT_USER?.role!=='trainer'||CURRENT_USER.uid!==uid||auth?.currentUser?.uid!==uid)
+      throw new Error('A conta mudou durante a consulta de alunos.');
+  };
+  const students=new Map(),cursors=new Set();
+  let cursor=null;
+  for(;;){
+    check();
+    const page=cursor?query.startAfter(cursor):query;
+    const snap=await withTimeout(page.get({source:'server'}),CLOUD_READ_TIMEOUT_MS,label);
+    check();
+    if(!Array.isArray(snap?.docs)||snap.metadata?.fromCache)throw new Error('A lista de alunos está incompleta.');
+    for(const doc of snap.docs){
+      const {trainerId,role,name,registeredName,nickname,email,status}=doc.data();
+      if(trainerId===uid&&role==='student'&&doc.id)
+        students.set(doc.id,{uid:doc.id,trainerId,role,name,registeredName,nickname,email,status});
+    }
+    if(snap.docs.length<500)return [...students.values()];
+    cursor=snap.docs[snap.docs.length-1];
+    if(!cursor?.id||cursors.has(cursor.id))throw new Error('A lista de alunos não avançou. Tente atualizar.');
+    cursors.add(cursor.id);
+  }
+}
 function cloudWrite(task,label='gravação'){
   return withTimeout(task,CLOUD_WRITE_TIMEOUT_MS,label).catch(error=>{preserveActiveModalAfterFirestoreFailure(error);throw error;});
 }
@@ -5166,6 +5195,7 @@ function openModal(id){
   if(id==='modal-workout'){document.getElementById(id).__tbWorkoutSaveToken=null;setWorkoutSaveStatus('');}
 }
 function closeModal(id){
+  if(id==='modal-session-review')document.getElementById('session-review-body')?.replaceChildren();
   if(id==='modal-session'||id==='modal-edit-session')VARIANT_LOAD_SEQ++;
   if(id==='modal-student-administration'){const password=document.getElementById('tb-student-admin-password');if(password)password.value='';}
   if(id==='modal-training-recommendations')TRAINING_RECOMMENDATIONS_CONTEXT=null;
@@ -6516,6 +6546,11 @@ async function saveEditSession(){
   if(idx === -1){showToast('Registro indisponível. Confira o histórico. Os campos foram mantidos.',true);return false;}
   if(!beginAction('edit-session','modal-edit-session'))return;
   try{
+    if(CURRENT_USER?.role==='student'&&MODE==='local'&&CURRENT_USER.offlineRegistered===true){
+      globalThis.TeamBullsWorkflowDrafts?.flush?.();
+      showToast('Reconecte para conferir a autorização deste registro. Os campos foram mantidos.',true);
+      return false;
+    }
     if(MODE==='local'){
       const __localSnapshot=JSON.stringify(LOCAL_DB);
       e.sessions[idx].date = date;
@@ -6528,6 +6563,18 @@ async function saveEditSession(){
       if(!localSave()){LOCAL_DB=normalizeLocalDb(JSON.parse(__localSnapshot));throw new Error('Falha ao gravar no armazenamento local.');}
     }else{
       const change={date,week,note,sets,exerciseName:e.name,performedTechniqueMode,...variant};
+      const review=globalThis.TeamBullsSessionReview;
+      if(CURRENT_USER?.role==='student'&&review){
+        const current=()=>CURRENT_USER?.uid===ownerUid&&EDIT_SESSION_ID===sessionId&&getE(wid,eid)===e;
+        const request=await review.edit({uid:ownerUid,id:sessionId,wid,eid,session:e.sessions[idx],change,current});
+        if(!current())return false;
+        if(request){
+          void globalThis.TeamBullsWorkflowDrafts?.confirmed?.('modal-edit-session');
+          closeModal('modal-edit-session');
+          review.announce(request);
+          return true;
+        }
+      }
       await cloudWrite(db.collection('sessions').doc(sessionId).update(change),'editar registro');
       if(CURRENT_USER?.uid!==ownerUid)return false;
       const current=getE(wid,eid),session=current?.sessions?.find(s=>s.id===sessionId);

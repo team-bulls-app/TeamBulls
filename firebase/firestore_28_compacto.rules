@@ -214,6 +214,78 @@ service cloud.firestore {
         || (type == 'custom' && months is int && months >= 1 && months <= 60);
     }
 
+    // Ficha inicial privada por vínculo. Entrega única e atômica de texto e
+    // referências. Os arquivos não fazem parte da galeria de evolução.
+    match /users/{uid}/intakeV1/{coach} {
+      function sender() {
+        return activeOwner(uid) && userData(uid).trainerId == coach
+          && userExists(coach) && userData(coach).role == 'trainer';
+      }
+      function permitted() {
+        return sender() || (trainerOwns(uid) && request.auth.uid == coach);
+      }
+      function attached(slot, id) {
+        return getAfter(/databases/$(database)/documents/users/$(uid)/intakeV1/$(coach)/references/$(slot)).data.submissionId == id;
+      }
+      function complete(a, n) {
+        return a is list && a.size() == 25 && !a.hasAny([''])
+          && requiredText(a[0], 254)
+          && requiredText(a[1], 240)
+          && requiredText(a[2], 240)
+          && requiredText(a[3], 240)
+          && requiredText(a[4], 240)
+          && requiredText(a[5], 240)
+          && requiredText(a[6], 4000)
+          && requiredText(a[7], 4000)
+          && requiredText(a[8], 4000)
+          && requiredText(a[9], 4000)
+          && requiredText(a[10], 4000)
+          && requiredText(a[11], 4000)
+          && requiredText(a[12], 240)
+          && requiredText(a[13], 4000)
+          && requiredText(a[14], 4000)
+          && requiredText(a[15], 240)
+          && requiredText(a[16], 240)
+          && requiredText(a[17], 4000)
+          && requiredText(a[18], 4000)
+          && requiredText(a[19], 4000)
+          && requiredText(a[20], 4000)
+          && requiredText(a[21], 4000)
+          && requiredText(a[22], 4000)
+          && a[5] == string(n) && a[23] == 'Sim!' && a[24] == 'OK';
+      }
+      function validIntake(d) {
+        return d.keys().hasOnly(['studentId','trainerId','submissionId','version','answers','fileCount','receivedAt'])
+          && d.studentId == uid && d.trainerId == coach && d.version == 1
+          && d.receivedAt == request.time && d.submissionId is string
+          && d.submissionId.matches('^[a-f0-9]{32}$')
+          && d.fileCount is int && d.fileCount >= 1 && d.fileCount <= 5
+          && complete(d.answers,d.fileCount)
+          && attached('1',d.submissionId)
+          && (d.fileCount < 2 || attached('2',d.submissionId))
+          && (d.fileCount < 3 || attached('3',d.submissionId))
+          && (d.fileCount < 4 || attached('4',d.submissionId))
+          && (d.fileCount < 5 || attached('5',d.submissionId));
+      }
+      allow get: if permitted();
+      allow create: if sender() && validIntake(request.resource.data);
+      allow list, update, delete: if false;
+      match /references/{slot} {
+        function validReference(d) {
+          let parent = /databases/$(database)/documents/users/$(uid)/intakeV1/$(coach);
+          let form = getAfter(parent).data;
+          return !exists(parent) && slot.matches('^[1-5]$') && int(slot) <= form.fileCount
+            && d.keys().hasOnly(['submissionId','image'])
+            && d.submissionId == form.submissionId
+            && d.image is string && d.image.size() <= 500000
+            && d.image.matches('^data:image/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$');
+        }
+        allow get: if permitted() && slot.matches('^[1-5]$');
+        allow create: if sender() && validReference(request.resource.data);
+        allow list, update, delete: if false;
+      }
+    }
+
     match /users/{uid} {
       allow read: if signedIn() && (
         request.auth.uid == uid
@@ -304,9 +376,75 @@ service cloud.firestore {
       allow delete: if trainerOwnsExercise(resource.data);
     }
 
+    // A janela passa a valer por aluno, após o treinador conferir a migração.
+    function reviewing(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)/sessionReview/settings)
+        && get(/databases/$(database)/documents/users/$(uid)/sessionReview/settings).data.trainerId == userData(uid).trainerId;
+    }
+    function currentSessionDate(date) {
+      return isoDate(date) && writtenReportDateOnCalendar(date)
+        && request.time < timestamp.date(int(date[0:4]),int(date[5:7]),int(date[8:10])) + duration.value(195,'h');
+    }
+    function sessionAllowed(d, creating) {
+      // Dia do treino mais sete dias civis completos, com virada às 03h UTC.
+      return !reviewing(d.userId) || (creating
+        ? currentSessionDate(d.date) && d.createdAt <= request.time + duration.value(5,'m') && !('reviewId' in d)
+        : d == resource.data || (request.time <= resource.data.createdAt + duration.value(7,'d')
+          && (d.date == resource.data.date || currentSessionDate(d.date))
+          && d.get('reviewId','') == resource.data.get('reviewId','')));
+    }
+    function validSessionChange(uid,id,d) {
+      let next = d.proposed;
+      let target = /databases/$(database)/documents/sessions/$(d.sessionId);
+      return d.keys().hasOnly(['sessionId','trainerId','state','before','proposed','requestedAt','recordedAt'])
+        && d.trainerId == userData(uid).trainerId && d.state == 'pending'
+        && d.requestedAt == request.time && d.recordedAt is timestamp
+        && d.sessionId.matches('^[A-Za-z0-9_-]{1,190}$')
+        && next is map && next.userId == uid && next.reviewId == id
+        && requiredText(next.workoutId,200) && requiredText(next.exerciseId,200)
+        && next.sets is list && next.sets.size() > 0 && next.sets.size() <= 60
+        && isoDate(next.date) && writtenReportDateOnCalendar(next.date)
+        && next.week is int && next.week >= 1 && next.week <= 8
+        && next.createdAt is timestamp
+        && (d.before == null
+          ? !exists(target) && next.createdAt <= request.time + duration.value(5,'m')
+          : d.before is map && d.before.userId == uid && get(target).data == d.before
+            && next.diff(d.before).affectedKeys().hasOnly(['date','week','note','sets','exerciseName','performedTechniqueMode','performedExerciseItemId','performedExerciseName','variantId','variantName','reviewId']));
+    }
+    // O treinador só pode aplicar a proposta intacta do próprio aluno, uma vez,
+    // na transação que registra a decisão e conserva o documento anterior.
+    function applySessionChange(id, next, previous) {
+      let path = /databases/$(database)/documents/users/$(next.userId)/sessionChanges/$(next.reviewId);
+      let change = get(path).data;
+      return change.state == 'pending' && change.trainerId == request.auth.uid
+        && change.sessionId == id && change.before == previous && change.proposed == next
+        && getAfter(path).data.state == 'approved';
+    }
+    match /users/{uid}/sessionReview/settings {
+      allow get: if activeOwner(uid) || trainerOwns(uid);
+      allow create, update: if trainerOwns(uid) && userData(uid).status == 'active'
+        && request.resource.data.keys().hasOnly(['trainerId','enabledAt','migrationConfirmed'])
+        && request.resource.data.trainerId == request.auth.uid && request.resource.data.enabledAt == request.time
+        && request.resource.data.migrationConfirmed == true;
+    }
+    match /users/{uid}/sessionChanges/{changeId} {
+      allow read: if activeOwner(uid) || (trainerOwns(uid) && resource.data.trainerId == request.auth.uid);
+      allow create: if activeOwner(uid) && reviewing(uid) && validSessionChange(uid,changeId,request.resource.data);
+      allow update: if trainerOwns(uid) && userData(uid).status == 'active'
+        && resource.data.trainerId == request.auth.uid && resource.data.state == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','decidedAt'])
+        && request.resource.data.decidedAt == request.time
+        && (request.resource.data.state == 'declined' ||
+          (request.resource.data.state == 'approved'
+            && getAfter(/databases/$(database)/documents/sessions/$(resource.data.sessionId)).data == resource.data.proposed));
+    }
     match /sessions/{id} {
       allow read: if trainerOwns(resource.data.userId) || activeOwner(resource.data.userId);
+      allow create: if trainerOwns(request.resource.data.userId) && applySessionChange(id,request.resource.data,null);
+      allow update: if trainerOwns(resource.data.userId) && immutable('userId')
+        && applySessionChange(id,request.resource.data,resource.data);
       allow create: if activeOwner(request.resource.data.userId)
+        && sessionAllowed(request.resource.data,true)
         && request.resource.data.workoutId is string
         && request.resource.data.exerciseId is string
         && request.resource.data.sets is list
@@ -314,6 +452,7 @@ service cloud.firestore {
         && request.resource.data.sets.size() <= 60
         && request.resource.data.createdAt is timestamp;
       allow update: if activeOwner(resource.data.userId)
+        && sessionAllowed(request.resource.data,false)
         && immutable('userId') && immutable('workoutId')
         && immutable('exerciseId') && immutable('createdAt')
         && request.resource.data.sets is list

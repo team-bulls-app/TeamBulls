@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { feedbackQuery, run } from '../cloudflare-feedback-push/src/index.mjs';
 
@@ -53,6 +54,8 @@ class FakeD1 {
   }
 }
 
+// Keep the synthetic deliveries inside the 90-day retention window on every run.
+mock.timers.enable({apis:['Date'],now:Date.parse('2026-09-30T00:00:00Z')});
 const db = new FakeD1();
 const docs = [
   feedback('one', 'student-a', 'trainer-a', 'weekly_diet', '2026-09-29T00:01:00Z'),
@@ -123,4 +126,8 @@ for(const [index,category] of ['protocol_start','protocol_return'].entries()){
   assert.equal(db.outbox.get('protocol-'+index).feedback_type,category);
   assert(sent.some(payload=>payload.message.data.feedbackId==='protocol-'+index&&payload.message.data.feedbackType===category),'The safe category must survive ingestion and FCM delivery');
 }
+mock.timers.tick(91 * 86400_000);
+await run(env(db),fetcher);
+assert.equal(db.outbox.size,0,'completed and ignored notifications must expire');
+mock.timers.reset();
 console.log('APROVADO — Cloudflare: cursor transacional, isolamento do aluno, conteúdo privado e retry.');

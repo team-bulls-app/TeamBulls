@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__)return;
   window.__TEAM_BULLS_TRAINER_CANONICAL_INBOX_1010585__=true;
 
-  const VERSION='10.10.58-canonicalinbox8';
+  const VERSION='10.10.58-canonicalinbox9';
   const MAX_ITEMS=500;
   const CONCURRENCY=6;
   const REPAIR_CONCURRENCY=4;
@@ -76,14 +76,13 @@
   function runtimeRoster(){
     try{const source=typeof TRAINER_STUDENTS!=='undefined'&&Array.isArray(TRAINER_STUDENTS)?TRAINER_STUDENTS:[];return source.map(row=>{const uid=String(row?.uid||row?.id||row?.studentId||'');return uid?{...row,uid,role:String(row?.role||'student')}:null;}).filter(Boolean);}catch(error){return[];}
   }
-  async function loadRoster(uid){
-    const snap=await timeout(db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500).get(),9000,'carregar alunos da Central');
-    const map=new Map();
-    (snap.docs||[]).map(doc=>({...doc.data(),uid:doc.id})).filter(row=>row.role==='student'&&String(row.trainerId||'')===uid).forEach(row=>map.set(row.uid,row));
-    const roster=[...map.values()];rosterMap.clear();roster.forEach(row=>rosterMap.set(row.uid,row));
+  async function loadRoster(uid,current){
+    const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'carregar alunos da Central');
+    if(!current())return[];
+    rosterMap.clear();roster.forEach(row=>rosterMap.set(row.uid,row));
     // O runtime pode conhecer o nome de um aluno cujo vínculo de leitura está inconsistente.
     // Isso serve somente para rótulo; as Rules continuam decidindo quais documentos podem ser lidos.
-    runtimeRoster().forEach(row=>{if(row.role==='student'&&!rosterMap.has(row.uid))rosterMap.set(row.uid,row);});
+    runtimeRoster().forEach(row=>{if(row.role==='student'&&row.trainerId===uid&&!rosterMap.has(row.uid))rosterMap.set(row.uid,{name:row.name,email:row.email});});
     return roster;
   }
   async function loadTrainerOwnedQuestionnaires(uid){
@@ -93,12 +92,13 @@
     }catch(error){console.warn('[Team Bulls] Questionários por propriedade histórica indisponíveis.',error?.code||error?.message||error);return[];}
   }
   async function canonicalForStudent(student,uid){
-    const sid=String(student?.uid||'');if(!sid)return[];const rows=[];
+    const sid=String(student?.uid||'');if(!sid||trainerUid()!==uid)return[];const rows=[];
     try{
       // Mantém compatibilidade com questionários antigos sem trainerId enquanto o vínculo atual estiver íntegro.
       const snap=await timeout(db.collection('questionnaires').where('studentId','==',sid).get(),9000,'relatórios de '+String(student.name||'aluno').slice(0,60));
       (snap.docs||[]).forEach(doc=>{const row=questionnaireRow(doc,doc.data()||{},uid,false);if(row)rows.push(row);});
     }catch(error){console.warn('[Team Bulls] Relatórios por vínculo indisponíveis para',sid,error?.code||error?.message||error);}
+    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid)return[];
     try{
       const snap=await timeout(db.collection('weeklyCheckins').where('studentId','==',sid).get(),9000,'relatórios semanais de '+String(student.name||'aluno').slice(0,60));
       (snap.docs||[]).forEach(doc=>{const data=doc.data()||{};if(String(data.studentId||'')!==sid)return;rows.push({id:eventId('weekly_checkin',doc.id),type:'weekly_checkin',sourceId:doc.id,studentId:sid,title:titleFor('weekly_checkin',data),submittedDate:submittedDate('weekly_checkin',data),createdAt:sourceCreatedAt('weekly_checkin',data),_createdMs:sourceMs('weekly_checkin',data),_weeklyRequestKey:String(data.requestKey||''),_weeklyFingerprint:window.TeamBullsWeeklyReportIntegrity?.fingerprint(data)||'',canonical:true});});
@@ -165,18 +165,30 @@
       const doc=await timeout(db.collection('questionnaires').doc(row.sourceId).get(),9000,'abrir relatório respondido');if(!doc.exists||!questionnaireComplete(doc.data()||{}))throw new Error('Relatório não encontrado.');TS_QUEST_CACHE=[{...doc.data(),answered:true,id:doc.id}];return viewQuestionnaire(doc.id,true);
     }catch(error){if(typeof showToast==='function')showToast('Não foi possível abrir este relatório agora.',true);}
   }
-  async function repairMissing(){if(repairRunning||!trainer())return repairRunning||Promise.resolve(false);const missing=items.filter(row=>row.canonical===true&&row.read!==true);repairRunning=(async()=>{await mapWithLimit(missing,REPAIR_CONCURRENCY,row=>ensureIndex(row));return true;})().finally(()=>{repairRunning=null;setTimeout(render,80);setTimeout(render,400);});return repairRunning;}
+  async function repairMissing(){if(repairRunning||!trainer())return repairRunning||Promise.resolve(false);const uid=trainerUid(),missing=items.filter(row=>row.canonical===true&&row.read!==true);repairRunning=(async()=>{await mapWithLimit(missing,REPAIR_CONCURRENCY,row=>activeUid===uid&&trainerUid()===uid&&auth?.currentUser?.uid===uid?ensureIndex(row):false);return true;})().finally(()=>{repairRunning=null;setTimeout(render,80);setTimeout(render,400);});return repairRunning;}
   async function refresh(force=false){
     if(!trainer())return[];const uid=trainerUid();if(!uid)return[];
     if(activeUid&&activeUid!==uid){items=[];rosterMap.clear();lastLoadAt=0;loading=null;}activeUid=uid;
     if(loading)return loading;if(!force&&items.length&&Date.now()-lastLoadAt<REFRESH_TTL_MS){render();return items;}
-    loading=(async()=>{
+    const revision=AUTH_STATE_REVISION;
+    const current=()=>activeUid===uid&&trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    if(!current())return[];
+    const task=(async()=>{
       legacyTrainerMismatchCount=0;legacyAnsweredCount=0;ownerRecoveredCount=0;weeklyDuplicateCount=0;
-      const [roster,ownedRows]=await Promise.all([loadRoster(uid),loadTrainerOwnedQuestionnaires(uid)]);
-      const groups=await mapWithLimit(roster,CONCURRENCY,student=>canonicalForStudent(student,uid));
+      const [roster,ownedRows]=await Promise.all([loadRoster(uid,current),loadTrainerOwnedQuestionnaires(uid)]);
+      if(!current())return[];
+      const groups=await mapWithLimit(roster,CONCURRENCY,student=>current()?canonicalForStudent(student,uid):[]);
+      if(!current())return[];
       const canonicalRows=[...ownedRows,...groups.flatMap(group=>Array.isArray(group)?group:[])],indexRows=await loadIndex(uid);
+      if(!current())return[];
       items=mergeRows(canonicalRows,indexRows);lastLoadAt=Date.now();render();repairMissing().catch(()=>{});return items;
-    })().catch(error=>{console.error('[Team Bulls] Central canônica não pôde ser atualizada.',error);render();return items;}).finally(()=>{loading=null;});return loading;
+    })().catch(error=>{
+      if(!current())return[];
+      console.error('[Team Bulls] Central canônica não pôde ser atualizada.',error);
+      if(typeof showToast==='function')showToast('Não foi possível atualizar toda a Central. Tente novamente.',true);
+      render();return items;
+    }).finally(()=>{if(loading===task)loading=null;});
+    loading=task;return task;
   }
   async function markAllRead(){
     if(!trainer())return;await refresh(false);const uid=trainerUid(),pending=items.filter(row=>row.read!==true);if(!pending.length){if(typeof showToast==='function')showToast('Nenhum relatório novo para marcar.');return;}

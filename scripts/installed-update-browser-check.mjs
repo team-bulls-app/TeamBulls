@@ -47,7 +47,18 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function command(method,params={}){return new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(new Error(`Timeout ${method}`));},25000);pending.set(id,{resolve:value=>{clearTimeout(timer);resolve(value);},reject:error=>{clearTimeout(timer);reject(error);}});socket.send(JSON.stringify({id,method,params}));});}
 async function evaluate(expression){const result=await command('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert(!result.exceptionDetails,JSON.stringify(result.exceptionDetails));return result.result.value;}
 async function until(expression){for(let i=0;i<160;i++){if(await evaluate(expression))return;await sleep(100);}throw new Error('Condition timed out: '+expression);}
-async function navigate(pathname){await command('Page.navigate',{url:base+pathname});await until('document.readyState === "complete"');}
+async function navigate(pathname){
+  // Page.navigate may return while the previous, fully loaded document is still active.
+  await evaluate('window.__fixtureLeaving = true');
+  await command('Page.navigate',{url:base+pathname});
+  await until('!window.__fixtureLeaving && document.readyState === "complete"');
+}
+async function resetOrigin(){
+  // Release the old controlled client before removing registrations for the next case.
+  await command('Page.navigate',{url:'about:blank'});
+  await until('location.href === "about:blank" && document.readyState === "complete"');
+  await command('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+}
 const seed=`(async()=>{
   localStorage.setItem('fixture-pending-workout','saved-on-device');
   await new Promise((resolve,reject)=>{const req=indexedDB.open('fixture-offline',1);req.onupgradeneeded=()=>req.result.createObjectStore('drafts');req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction('drafts','readwrite');tx.objectStore('drafts').put('unsent-workout','pending');tx.oncomplete=()=>{db.close();resolve();};};});
@@ -64,7 +75,7 @@ try{
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   for(const endpoint of ['sw_47.js','sw.js']){
     published=false;available=true;
-    await command('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+    await resetOrigin();
     await navigate('index.html');await evaluate(seed);
     await evaluate(`navigator.serviceWorker.register('./${endpoint}',{scope:'./',updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>true)`);
     await until('!!navigator.serviceWorker.controller');await navigate('index.html');
@@ -93,7 +104,7 @@ try{
   }
   // Recovery must also work before the old worker has migrated on its own.
   published=false;
-  await command('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+  await resetOrigin();
   await navigate('index.html');await evaluate(seed);
   await evaluate("navigator.serviceWorker.register('./sw_47.js',{scope:'./',updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>true)");
   await until('!!navigator.serviceWorker.controller');
@@ -107,7 +118,7 @@ try{
   // three versions execute the original archived worker bytes, including old CSP/cache logic.
   for(const {path:endpoint} of inventory.workers){
     published=false;removedLegacy=false;
-    await command('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+    await resetOrigin();
     const launch=endpoint==='sw_3.js'?'':endpoint==='sw_40.js'?'index.html?v=10.8.2':'index.html?v=9.8';
     await navigate(launch);
     await evaluate(`navigator.serviceWorker.register('./${endpoint}',{scope:'./',updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).then(()=>true)`);

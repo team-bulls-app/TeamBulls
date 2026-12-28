@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_UPDATE_ORGANIZER_101041__)return;
   window.__TEAM_BULLS_TRAINER_UPDATE_ORGANIZER_101041__=true;
 
-  const VERSION='10.10.41-updateorganizer5';
+  const VERSION='10.10.41-updateorganizer6';
   const SCREEN_ID='screen-trainer-update-organizer';
   const ENTRY_ID='tb-trainer-update-organizer-entry';
   const STYLE_ID='tb-trainer-update-organizer-style';
@@ -173,18 +173,20 @@
     if(!force&&loadedTrainerUid===uid&&currentItems.length){render();return true;}
     const serial=++loadSerial;loading=true;render();
     try{
-      const studentSnap=await cloudGet(db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos da agenda de atualizações');
+      const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos da agenda de atualizações');
       if(serial!==loadSerial||trainerUid()!==uid)return false;
-      students=(studentSnap.docs||[]).map(doc=>{const row={...doc.data(),uid:doc.id};return window.TeamBullsStudentAdministration?.identity(row)||row;}).filter(item=>item.role==='student'&&String(item.trainerId||'')===uid);
+      students=roster.map(row=>window.TeamBullsStudentAdministration?.identity(row)||row);
       studentsById=new Map(students.map(item=>[String(item.uid),item]));
       const activeStudents=students.filter(item=>item.status!=='inactive');
       const scheduleDocs=await mapWithLimit(activeStudents,CONCURRENCY,async student=>{
+        if(serial!==loadSerial||trainerUid()!==uid)return null;
         const sid=String(student.uid),label=String(student.name||'aluno').slice(0,60);
         const [weekly,protocol]=await Promise.all([
           cloudGet(db.collection('checkinSchedules').doc(sid),'cronograma semanal de '+label).catch(error=>{console.warn('[Team Bulls] Cronograma semanal indisponível para',sid,error?.code||error?.message||error);return null;}),
           cloudGet(db.collection('protocolReviewSchedules').doc(sid),'cronograma mensal de '+label).catch(error=>{console.warn('[Team Bulls] Cronograma mensal indisponível para',sid,error?.code||error?.message||error);return null;})
         ]);
         const reports=window.TeamBullsMonthlyReports;
+        if(serial!==loadSerial||trainerUid()!==uid)return null;
         const calendar=reports?.trainerCalendar&&weekly&&protocol?await reports.trainerCalendar(sid,
           weekly.exists?{...weekly.data(),studentId:sid}:null,protocol.exists?{...protocol.data(),studentId:sid}:null
         ).catch(()=>({unavailable:true})):null;
