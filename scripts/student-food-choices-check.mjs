@@ -220,7 +220,7 @@ export async function checkFoodChoices(){
   vm.runInNewContext(core.slice(core.indexOf('async function fetchCompletionsToday('),core.indexOf('function isMealDoneToday(')),completionContext);
   assert.deepEqual([...await completionContext.fetchCompletionsToday('student-a')],['done']);
   assert.ok(fs.readFileSync('modules/v107-operations.js','utf8').includes("filter(item=>item.recordType!=='food_choice')"));
-  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices16';
+  const src='student-food-choices-v10_10_64.js?v=10.10.64-foodchoices17';
   for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes(src),file);
   assert.ok(!source.includes('setInterval('));assert.ok(!source.includes("collection('mealPlans')"));
   console.log('APROVADO — escolhas por porção: tabela real, botões, quantidades, reabertura, offline, erro, confirmação tardia, isolamento e conclusão independente.');
@@ -293,7 +293,56 @@ export async function checkMixedFoodChoices(){
   console.log('APROVADO — alimentos diversos: equivalências legadas, macros obrigatórios, saldo conjunto, ajuste automático, remoção, reabertura e sincronização offline.');
 }
 
+async function checkPortionBalance(){
+  const app=foodApp({offline:true});
+  app.meal.items='1 porção de carboidrato\n1 porção de proteína';
+  await app.ready();
+  const foods=app.api.foods(app.api.rows(app.meal)[0]);
+  const bread=foods.find(item=>item.name==='Pão Mandi'),potato=foods.find(item=>item.name==='Batata-doce');
+  const key=JSON.stringify(Object.values(app.ctx())),draftKey='team_bulls_food_draft_v1_'+key;
+  const values=()=>JSON.parse(app.local.get(draftKey)).values;
+  const portions=()=>values().map(item=>item.portions);
+  const distribution={},save={},add={};
+  const node={dataset:{tbFoodRow:key},querySelector:selector=>({
+    '[data-tb-food-distribution]':distribution,'[data-tb-food-save]':save,'[data-tb-food-add]':add
+  })[selector]||null};
+  const field={};
+  const edit=(action,index,value)=>{
+    const allocation={dataset:{tbFoodAllocation:String(index)},querySelector:()=>field};
+    const target={value,dataset:{tbFoodRemove:String(index)},closest:selector=>{
+      if(selector==='[data-tb-food-row]')return node;
+      if(selector==='[data-tb-food-allocation]')return allocation;
+      return selector==='[data-tb-food-'+action+']'?target:null;
+    }};
+    app.emit(['select','portions'].includes(action)?'input':'click',{target,preventDefault(){}});
+  };
+  edit('select',0,bread.id);edit('portions',0,'0,25');edit('add',0);
+  assert.deepEqual(portions(),[.25,.75],'A nova linha reserva apenas o saldo disponível');
+  edit('select',1,potato.id);edit('portions',1,'0.333');
+  assert.match(distribution.textContent,/Saldo: 0,417/);assert.equal(save.disabled,true);
+  const resumed=foodApp({offline:true,local:new Map(app.local)});resumed.meal.items=app.meal.items;await resumed.ready();
+  assert.match(resumed.list.innerHTML,/Usar saldo de 0,417 no alimento 2 · Batata-doce/);
+  assert.match(resumed.list.innerHTML,/46,62 g/);
+  app.context.DIET_CONTEXT.trainer=true;edit('balance',0);app.context.DIET_CONTEXT.trainer=false;
+  app.context.MEAL_CTX.targetUid='student-b';edit('balance',1);app.context.MEAL_CTX.targetUid='student-a';
+  assert.deepEqual(portions(),[.25,.333],'Uma mudança de perfil ou de aluno invalida o toque');
+  app.context.document.activeElement=field;
+  edit('balance',1);edit('balance',1);
+  assert.deepEqual(portions(),[.25,.75]);assert.equal(field.value,'0,75');
+  assert.equal(save.disabled,false);assert.match(distribution.textContent,/0,25 de Pão Mandi \+ 0,75 de Batata-doce/);
+  edit('portions',0,'0,251');assert.equal(save.disabled,true);assert.equal(add.disabled,true);
+  assert.match(distribution.textContent,/Reduza 0,001/);
+  edit('balance',0);edit('add',0);
+  assert.deepEqual(portions(),[.251,.75],'Um toque atrasado não redistribui um excesso');
+  edit('remove',1);assert.deepEqual(portions(),[.251]);
+  edit('balance',0);assert.deepEqual(portions(),[1]);
+  assert.equal(app.api.syncItems().length,0,'Apenas Guardar confirma a escolha');
+  assert.equal(app.context.MEAL_COMPLETIONS_TODAY.size,0);
+  console.log('APROVADO — saldo por alimento, precisão de milésimos, remoção sem redistribuição, rascunho, excesso e troca de perfil.');
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   await checkFoodChoices();
   await checkMixedFoodChoices();
+  await checkPortionBalance();
 }

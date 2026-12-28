@@ -14,18 +14,29 @@
   function parse(raw){try{return JSON.parse(raw);}catch(error){return null;}}
 
   let metrics=[],sessionOnly=false,openingRecorded=false,cache=null;
+  // Apenas totais e contagens por revisão, sem horários, toques, usuários ou conteúdo.
+  const timings={login:'Login até a tela inicial',resume:'Retomada visual',action:'Resposta visual da primeira ação'};
+  function totals(row={}){
+    const result={};
+    for(const key of Object.keys(timings)){
+      const count=natural(row[key+'Count'],MAX_COUNT);
+      result[key+'Count']=count;
+      result[key+'Ms']=natural(row[key+'Ms'],count*MAX_OPENING_MS);
+    }
+    return result;
+  }
   function readMetrics(){
     if(sessionOnly)return metrics;
     return list(parse(read(METRICS_KEY)))
       .filter(row=>buildNumber(row?.build)).slice(0,MAX_BUILDS).map(row=>({
         build:buildNumber(row.build),openings:natural(row.openings,MAX_COUNT),totalMs:natural(row.totalMs,MAX_COUNT*MAX_OPENING_MS),
-        startup:natural(row.startup,MAX_COUNT),modules:natural(row.modules,MAX_COUNT),runtime:natural(row.runtime,MAX_COUNT)
+        startup:natural(row.startup,MAX_COUNT),modules:natural(row.modules,MAX_COUNT),runtime:natural(row.runtime,MAX_COUNT),...totals(row)
       }));
   }
   function saveMeasurement(update){
     if(!currentBuild)return;
     const rows=readMetrics();
-    const row=rows.find(item=>item.build===currentBuild)||{build:currentBuild,openings:0,totalMs:0,startup:0,modules:0,runtime:0};
+    const row=rows.find(item=>item.build===currentBuild)||{build:currentBuild,openings:0,totalMs:0,startup:0,modules:0,runtime:0,...totals()};
     update(row);
     metrics=[row,...rows.filter(item=>item.build!==currentBuild)].slice(0,MAX_BUILDS);
     try{localStorage.setItem(METRICS_KEY,JSON.stringify(metrics));sessionOnly=false;}catch(error){sessionOnly=true;}
@@ -47,10 +58,40 @@
       row.totalMs+=duration;
     });
   }
+  let visibility=0,hidden=document.hidden,loginStart=null,firstAction=true;
+  const home=()=>isActive('screen-home')||isActive('screen-trainer');
+  const now=()=>window.performance?.now?.();
+  function measureFrame(key,start){
+    if(hidden||!Number.isFinite(start)||!window.requestAnimationFrame)return;
+    const epoch=visibility;
+    // Dois quadros aproximam a primeira pintura. Isto não confirma uma gravação na nuvem.
+    window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>{
+      if(epoch!==visibility||document.hidden||(key==='login'&&!home()))return;
+      const elapsed=Math.round(now()-start);
+      if(!(elapsed>0&&elapsed<=MAX_OPENING_MS))return;
+      saveMeasurement(row=>{
+        if(row[key+'Count']>=MAX_COUNT)return;
+        row[key+'Count']++;
+        row[key+'Ms']+=elapsed;
+      });
+    }));
+  }
+  document.addEventListener('click',event=>{
+    if(hidden||!event.isTrusted)return;
+    if(isActive('screen-auth')){
+      if(event.target?.closest?.('#btn-login'))loginStart=now();
+      return;
+    }
+    if(!firstAction||!home()||!event.target?.closest?.('button:not(:disabled),a[href],[role="button"]'))return;
+    firstAction=false;
+    measureFrame('action',now());
+  },true);
   function metricLines(){
     return readMetrics().map(row=>{
       const open=row.openings?`Aberturas: ${row.openings} · média de ${(row.totalMs/row.openings/1000).toFixed(2).replace('.',',')} s`:'Aberturas ainda sem medição';
-      return `Revisão ${row.build} · ${open} · Falhas de início: ${row.startup}, de módulos: ${row.modules}, erros inesperados: ${row.runtime}`;
+      const values=Object.entries(timings).filter(([key])=>row[key+'Count']).map(([key,label])=>
+        label+': '+Math.round(row[key+'Ms']/row[key+'Count'])+' ms em média ('+row[key+'Count']+')');
+      return [`Revisão ${row.build} · ${open} · Falhas de início: ${row.startup}, de módulos: ${row.modules}, erros inesperados: ${row.runtime}`,...values].join(' · ');
     });
   }
   function renderMetrics(){
@@ -116,7 +157,10 @@
     if(status.textContent!==line)status.textContent=line;
   }
   function isActive(id){return document.getElementById(id)?.classList.contains('active')===true;}
-  function activateScreen(){recordOpening();refreshReadyStatus();if(isActive('screen-settings'))renderMetrics();}
+  function activateScreen(){
+    if(loginStart!=null&&home()){measureFrame('login',loginStart);loginStart=null;}
+    recordOpening();refreshReadyStatus();if(isActive('screen-settings'))renderMetrics();
+  }
 
   const style=document.createElement('style');
   style.textContent='#tb-offline-readiness{max-width:980px;width:calc(100% - 28px);margin:0 auto 16px;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text)}#tb-offline-readiness strong{font-size:1rem}#tb-offline-readiness p{margin:3px 0 0;color:var(--text-dim);font-size:.875rem;line-height:1.45}html[data-theme="light"] #tb-offline-readiness{background:var(--tb-light-panel)}#tb-local-app-health summary{cursor:pointer}#tb-local-app-health ul{margin:8px 0;padding-left:20px}';
@@ -127,7 +171,11 @@
     if(screen)observer.observe(screen,{attributes:true,attributeFilter:['class']});
   }
   window.addEventListener('pageshow',activateScreen);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')activateScreen();});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){visibility++;hidden=true;loginStart=null;return;}
+    if(hidden){hidden=false;measureFrame('resume',now());}
+    activateScreen();
+  });
   window.addEventListener('online',refreshReadyStatus);
   window.addEventListener('offline',refreshReadyStatus);
   window.addEventListener('storage',event=>{

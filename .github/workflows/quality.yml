@@ -31,6 +31,8 @@ jobs:
           node scripts/cardio-delete-browser-check.mjs
           node scripts/runtime-action-recovery-check.mjs
           node scripts/student-workflow-check.mjs
+          node scripts/trainer-calendar-capacity-check.mjs
+          node scripts/device-timings-check.mjs
           node scripts/session-variant-protocol-check.mjs
           node scripts/session-variant-protocol-browser-check.mjs
           node scripts/runtime-home-recovery-browser-check.mjs

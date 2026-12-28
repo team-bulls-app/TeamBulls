@@ -2,9 +2,10 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerCalendar)return;
-  const VERSION='10.10.77-calendar2',SCREEN='screen-trainer-calendar';
+  const VERSION='10.10.77-calendar3',SCREEN='screen-trainer-calendar';
   const kinds={report:'Relatórios',due:'Vencimentos',payment:'Pagamentos',protocol:'Protocolos'};
   const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
+  const compare=new Intl.Collator('pt-BR').compare;
   const html=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const valid=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
   const fmt=value=>value.split('-').reverse().join('/');
@@ -15,8 +16,14 @@
     try{return MODE==='cloud'&&CURRENT_USER?.role==='trainer'&&CURRENT_USER.uid===auth?.currentUser?.uid&&db?String(CURRENT_USER.uid):'';}
     catch{return '';}
   }
-  const active=view=>!!view&&state===view&&actor()===view.uid&&screen.classList.contains('active');
-  const read=ref=>withTimeout(ref.get({source:'server'}),10000,'carregar calendário');
+  const authRevision=()=>typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:0;
+  const active=view=>!!view&&state===view&&actor()===view.uid&&view.revision===authRevision()&&view.service===db&&screen.classList.contains('active');
+  async function read(ref){
+    const snapshot=await withTimeout(ref.get({source:'server'}),10000,'carregar calendário');
+    if(snapshot.metadata?.fromCache)throw new Error('Calendário aguardando confirmação.');
+    return snapshot;
+  }
+  const denied=error=>['permission-denied','unauthenticated'].includes(error?.code);
 
   function paymentEvents(students,docs,uid,add){
     const latest=new Map();
@@ -30,19 +37,39 @@
     for(const [id,row] of latest)add(id,row.nextDueDate,'due','Vencimento do plano',true);
   }
 
-  // Cada consulta é vinculada ao aluno. A agenda guarda apenas datas e tipos,
-  // nunca as respostas, fotos, pesos, valores ou observações dos documentos.
-  async function studentEvents(id,uid,date,add,errors){
-    const [protocol,weekly,forms,checkins]=await Promise.allSettled([
-      read(db.collection('protocolReviewSchedules').doc(id)),
-      read(db.collection('checkinSchedules').doc(id)),
-      read(db.collection('questionnaires').where('studentId','==',id)),
-      read(db.collection('weeklyCheckins').where('studentId','==',id))
+  // As regras verificam cada vínculo. Só agrupar IDs da carteira recém-confirmada.
+  // Sem lista global, recorte de histórico ou armazenamento das respostas na agenda.
+  async function readGroup(ids,documentKey,current){
+    async function source(name,byId){
+      const ref=db.collection(name),single=ids.length===1;
+      const query=single?(byId?ref.doc(ids[0]):ref.where('studentId','==',ids[0])):
+        ref.where(byId?documentKey:'studentId','in',ids);
+      const snapshot=await read(query);
+      if(!current())return;
+      const rows=new Map(ids.map(id=>[id,[]]));
+      const docs=single&&byId?(snapshot.exists?[snapshot]:[]):snapshot.docs;
+      for(const doc of docs){
+        const data=doc.data(),id=byId?(single?ids[0]:doc.id):data.studentId;
+        rows.get(id)?.push({...data,id:doc.id});
+      }
+      return rows;
+    }
+    const results=await Promise.allSettled([
+      source('protocolReviewSchedules',true),source('checkinSchedules',true),
+      source('questionnaires',false),source('weeklyCheckins',false)
     ]);
-    function schedule(result){
-      if(result.status==='rejected')return undefined;
-      if(!result.value.exists)return null;
-      const data=result.value.data();
+    // Uma revogação invalida o retrato da carteira. Exigir nova conferência
+    // antes de combinar os dados com pagamentos ou exibir a agenda.
+    const blocked=results.find(result=>denied(result.reason));
+    if(blocked)throw blocked.reason;
+    return results.map(result=>result.value);
+  }
+
+  function studentEvents(id,uid,date,add,errors,protocol,weekly,forms,checkins){
+    function schedule(rows){
+      if(!rows)return undefined;
+      if(!rows.length)return null;
+      const data=rows[0];
       if((data.trainerId&&data.trainerId!==uid)||(data.studentId&&data.studentId!==id))return undefined;
       return {...data,studentId:id,trainerId:uid};
     }
@@ -55,26 +82,25 @@
       add(id,review?.nextDueDate,'protocol','Revisão do protocolo',true);
     }
     const monthlyReports=[];
-    for(const doc of forms.value?.docs||[]){
-      const row=doc.data();
+    for(const row of forms||[]){
       if(row.studentId!==id||row.trainerId!==uid)continue;
       const monthly=row.reportType==='monthly';
-      if(monthly)monthlyReports.push({...row,id:doc.id});
+      if(monthly)monthlyReports.push(row);
       if(row.cancelledAt)continue;
       if(row.answered===true)add(id,reportDeliveryDate(row,'questionnaire'),'report',monthly?'Mensal entregue':'Relatório extra entregue');
       else if(!monthly)add(id,reportTimelineDate(row,'questionnaire'),'report','Relatório extra solicitado',valid(row.dueDate));
     }
-    const rows=(checkins.value?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).filter(row=>row.studentId===id);
+    const rows=(checkins||[]).filter(row=>row.studentId===id&&(!row.trainerId||row.trainerId===uid));
     for(const row of window.TeamBullsWeeklyReportIntegrity?.dedupe?.(rows)||rows){
       add(id,reportDeliveryDate(row,'weekly'),'report',row.requestKind==='manual'?'Relatório extra entregue':'Semanal entregue');
     }
     // Nenhum prazo semanal é projetado sem verificar a prioridade do mensal.
-    if(forms.status==='rejected'||monthlySchedule===undefined||!window.TeamBullsMonthlyReports){
+    if(!forms||monthlySchedule===undefined||!window.TeamBullsMonthlyReports){
       errors.add('relatórios');return;
     }
     const monthly=window.TeamBullsMonthlyReports.cycle(monthlySchedule,date,monthlyReports);
     if(monthly)add(id,monthly.dueDate,'report','Relatório mensal',true);
-    if(weeklySchedule===undefined||checkins.status==='rejected'){errors.add('semanais');return;}
+    if(weeklySchedule===undefined||!checkins){errors.add('semanais');return;}
     if(monthly?.pending||!weeklySchedule||weeklySchedule.enabled===false)return;
     const request=computeCheckinRequest(weeklySchedule,rows,{date,monthlySchedule,monthlyReports});
     if(!request||request.suppressedByMonthly&&!request.resumeDate)return;
@@ -101,6 +127,8 @@
     if(!active(view)||view.loading)return false;
     if(updateDay(view))render();
     const date=view.today;
+    const token={};
+    view.readToken=token;
     const status=node('[data-tc-status]'),refresh=node('[data-tc-refresh]');
     view.loading=refresh.disabled=true;
     status.textContent='Conferindo alunos e datas…';
@@ -114,7 +142,7 @@
         const student=window.TeamBullsStudentAdministration?.identity?.({...row,uid:doc.id})||row;
         people.push({id:doc.id,name:String(student.name||'Aluno'),email:row.email||'',status:row.status});
       }
-      people.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+      people.sort((a,b)=>compare(a.name,b.name));
       const students=new Map(people.map(item=>[item.id,item])),events=[],errors=new Set();
       const add=(id,day,kind,title,due=false)=>{
         if(valid(day))events.push({id,day,kind,title,due});
@@ -126,33 +154,46 @@
       select.replaceChildren(new Option('Todos os alunos ativos',''),...people.map(person=>new Option(person.name,person.id)));
       if(students.has(previous))select.value=previous;
       if(view.ready)render();
+      const key=typeof firebase!=='undefined'?firebase?.firestore?.FieldPath?.documentId?.():null;
+      const groupSize=key?4:1;
+      const current=()=>active(view)&&view.readToken===token&&date===view.today;
       const billing=read(db.collection('trainerBilling').doc(view.uid).collection('payments'))
-        .then(snapshot=>paymentEvents(students,snapshot.docs,view.uid,add)).catch(()=>errors.add('pagamentos'));
+        .then(snapshot=>{if(current())paymentEvents(students,snapshot.docs,view.uid,add);})
+        .catch(error=>{if(denied(error))throw error;errors.add('pagamentos');});
       let cursor=0,count=0;
       const worker=async()=>{
-        while(active(view)&&date===view.today&&cursor<people.length){
-          const person=people[cursor++];
-          try{await studentEvents(person.id,view.uid,date,add,errors);}
-          catch{errors.add('agendas');}
-          if(!active(view))return;
-          status.textContent='Conferindo datas de '+(++count)+' de '+people.length+' alunos…';
+        while(current()&&cursor<people.length){
+          const ids=people.slice(cursor,cursor+groupSize).map(person=>person.id);
+          cursor+=ids.length;
+          const sources=await readGroup(ids,key,current);
+          if(!current())return;
+          for(const id of ids){
+            try{studentEvents(id,view.uid,date,add,errors,...sources.map(rows=>rows?.get(id)));}
+            catch{errors.add('agendas');}
+          }
+          count+=ids.length;
+          status.textContent='Conferindo datas de '+count+' de '+people.length+' alunos…';
         }
       };
       await Promise.all([billing,...Array.from({length:Math.min(4,people.length)},worker)]);
       if(!active(view)||date!==view.today)return false;
-      view.events=events.sort((a,b)=>a.day.localeCompare(b.day)||students.get(a.id).name.localeCompare(students.get(b.id).name,'pt-BR')||a.title.localeCompare(b.title,'pt-BR'));
+      view.events=events.sort((a,b)=>a.day.localeCompare(b.day)||compare(students.get(a.id).name,students.get(b.id).name)||compare(a.title,b.title));
       view.ready=true;
       status.textContent=errors.size?'Dados incompletos de '+[...errors].join(', ')+'. Toque em Atualizar para conferir novamente.':'';
       render();
       return true;
     }catch(error){
       if(active(view)){
-        if(['permission-denied','unauthenticated'].includes(error?.code)){view.events=[];view.students.clear();view.ready=false;node('[data-tc-person]').replaceChildren();node('[data-tc-body]').replaceChildren();}
+        if(denied(error)){
+          view.events=[];view.students.clear();view.ready=false;
+          node('[data-tc-person]').replaceChildren();node('[data-tc-body]').replaceChildren();
+        }
         status.textContent='Não foi possível atualizar o calendário. '+(view.ready?'Exibindo a última consulta. ':'')+'Tente novamente em Atualizar.';
       }
       return false;
     }finally{
       if(view===state){
+        view.readToken=null;
         view.loading=refresh.disabled=false;
         // Uma leitura iniciada na véspera não pode substituir a agenda de hoje.
         if(active(view)&&date!==view.today)void load(view);
@@ -305,7 +346,7 @@
   }
   function start(uid){
     const today=reportToday();
-    state={uid,today,month:today.slice(0,7),day:'',kind:'',late:false,students:new Map(),events:[],limit:60,dayTimer:setInterval(resume,60000)};
+    state={uid,today,revision:authRevision(),service:db,month:today.slice(0,7),day:'',kind:'',late:false,students:new Map(),events:[],limit:60,dayTimer:setInterval(resume,60000)};
     return load(state);
   }
   async function open(){
@@ -318,7 +359,7 @@
   }
   function install(){
     const uid=actor();
-    if(state&&state.uid!==uid){clear();screen.classList.remove('active');}
+    if(state&&(state.uid!==uid||state.revision!==authRevision()||state.service!==db)){clear();screen.classList.remove('active');}
     if(entry?.isConnected){entry.hidden=!uid;return;}
     const tabs=document.getElementById('tb-trainer-home-tabs');
     if(!tabs||!uid)return;

@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122701,
-  "revision": "intake-session-review-1",
-  "publishedAt": "2026-12-27T23:45:41Z",
+  "build": 2026122801,
+  "revision": "guided-food-calendar-1",
+  "publishedAt": "2026-12-28T15:15:02Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Anamnese inicial em etapas, revisão de séries antigas com autorização do treinador e melhorias para carteiras maiores."
+  "message": "Treino guiado com carga e séries pendentes, divisão de porções com saldo, calendário do treinador e diagnóstico local."
 }

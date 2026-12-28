@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite33';
+  const VERSION='10.10.58-intelsuite34';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -54,7 +54,7 @@
   for(const list of [specs.trainer,specs.student]){
     list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health2',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health2']);
   }
-  specs.trainer.push(['./modules/trainer-calendar-v10_10_77.js?v=10.10.77-calendar2',()=>window.TeamBullsTrainerCalendar?.version==='10.10.77-calendar2']);
+  specs.trainer.push(['./modules/trainer-calendar-v10_10_77.js?v=10.10.77-calendar3',()=>window.TeamBullsTrainerCalendar?.version==='10.10.77-calendar3']);
   const loading=new Map();let completedRole='';
   const role=()=>{try{const value=String(CURRENT_USER?.role||'');if(value==='trainer'&&MODE==='cloud')return'trainer';if(value==='student'&&MODE==='cloud')return'student';if(MODE==='local')return'local';}catch(error){}return'';};
   function loadOne(src,ready){

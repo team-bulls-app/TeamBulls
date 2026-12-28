@@ -581,7 +581,7 @@
     if(stamp instanceof Date)return stamp.getTime();
     return Number(stamp?.seconds)*1000+(Number(stamp?.nanoseconds)||0)/1e6;
   }
-  function exerciseSessions(context){
+  function exerciseSessions(context,queued){
     const api=window.TeamBullsSessionPerformance;
     const belongs=session=>session&&(!session.userId||session.userId===context.uid)&&
       (!session.workoutId||String(session.workoutId)===String(context.workout.id))&&
@@ -589,10 +589,50 @@
     // Uma edição pendente pode já ter mudado semana, data ou carga enquanto a
     // projeção do histórico ainda guarda a cópia antiga da mesma sessão.
     const projected=(context.exercise?.sessions||[]).filter(belongs);
-    const pending=(api?.sessions?.(context.uid)||[]).filter(session=>session.workoutId&&session.exerciseId&&belongs(session));
+    const pending=(queued||api?.sessions?.(context.uid)||[]).filter(session=>session.workoutId&&session.exerciseId&&belongs(session));
     const changed=new Set(pending.map(session=>session.id));
     const rows=[...projected.filter(session=>!session.id||!changed.has(session.id)),...pending];
     return api?.filterDeleted?.(rows,context.uid)||rows;
+  }
+  // O indicador, o avanço e o encerramento devem reconhecer exatamente os mesmos registros.
+  function guidedSetCount(guide,sessions){
+    const date=today(),prior=new Set(guide.priorSessions||[]);
+    let count=0;
+    for(const session of sessions){
+      if(validDate(session.date)&&session.date<=date&&Number(session.week)===Number(guide.week)&&
+        Array.isArray(session.sets)&&!prior.has(String(session.id))&&
+        (session.date>=guide.date||createdAtMillis(session)>=guide.startedAt))count+=session.sets.length;
+    }
+    return count;
+  }
+  function guidedLastLoad(sessions,exercise,variant){
+    const id=String((variant?variant.id:exercise.catalogItemId)||''),name=normalizedName(variant?.name||exercise.name);
+    const date=today();
+    let last=null;
+    for(const session of sessions){
+      if(!validDate(session.date)||session.date>date||!Array.isArray(session.sets))continue;
+      const performedId=String(session.performedExerciseItemId||session.variantId||'');
+      const performedName=session.performedExerciseName||session.variantName||session.exerciseName;
+      if(performedId?id!==performedId:normalizedName(performedName||exercise.name)!==name)continue;
+      const time=createdAtMillis(session)||Number(session.createdAtMs)||0;
+      if(last&&(session.date<last.date||session.date===last.date&&time<last.time))continue;
+      for(let i=session.sets.length-1;i>=0;i--){
+        const weight=session.sets[i]?.weight;
+        if(weight==null||String(weight).trim()===''||!Number.isFinite(Number(weight))||Number(weight)<0)continue;
+        last={date:session.date,time,weight:Number(weight)};
+        break;
+      }
+    }
+    return last;
+  }
+  function guidedRecord(context,variant,sets){
+    const rows=exerciseSessions(context),logged=guidedSetCount(context.guide,rows);
+    const load=guidedLastLoad(rows,context.exercise,variant);
+    const count=logged===1?'1 série registrada':logged+' séries registradas';
+    const progress=logged<sets.length?'Série '+(logged+1)+' de '+sets.length:
+      logged?count:'Registre o que conseguiu realizar';
+    const previous=load?'Última carga · <strong>'+String(load.weight).replace('.',',')+' kg</strong> · '+escapeHtml(fmt(load.date)):'Sem carga anterior nesta variação';
+    return '<strong>'+progress+'</strong><span>'+previous+'</span>';
   }
   async function persistGuideWeek(context,week,automatic,focusedExerciseId){
     const {guide,workout,day,exercises}=context;
@@ -713,6 +753,7 @@
       }
       editor.createId=typeof SESSION_CREATE_ID==='undefined'?null:SESSION_CREATE_ID;
       opened=true;
+      watchGuidedEditor(editor);
       return true;
     }finally{
       editor.opening=false;
@@ -720,14 +761,31 @@
       [CUR_WORKOUT,CUR_DAY,CUR_EX,LAST_SESSION_WEEK]=previous;
     }
   }
+  function watchGuidedEditor(editor){
+    const modal=document.getElementById('modal-session');
+    if(!modal||typeof MutationObserver!=='function')return;
+    // Só o resumo muda ao fechar o editor. Não reinicie o vídeo, a rolagem ou o descanso.
+    const observer=new MutationObserver(()=>{
+      if(modal.classList.contains('open'))return;
+      observer.disconnect();
+      if(guidedEditor!==editor||ownerUid()!==editor.uid||
+        (editor.authRevision!==null&&AUTH_STATE_REVISION!==editor.authRevision))return;
+      const context=currentEditorContext(editor);
+      if(!canUseGuide(context?.guide)||String(context.exercise?.id)!==editor.exerciseId)return;
+      const host=document.getElementById(activeScreenId()==='screen-home'?'home-daily-summary':'student-workout-completion');
+      const summary=host?.querySelector('.student-guided-record');
+      if(!summary)return;
+      const {variant}=guidedVariant(context.exercise,context.guide);
+      const content=guidedRecord(context,variant,prescriptionCompactSummary(context.exercise,context.week)?.rx?.sets||[]);
+      if(summary.innerHTML!==content){summary.innerHTML=content;battleContent.delete(host);}
+    });
+    observer.observe(modal,{attributes:true,attributeFilter:['class']});
+  }
   function finishExercise(){
     const pending=afterGuideWeekChange(finishExercise);if(pending)return pending;
     const context=guideContext(),guide=context?.guide,exercise=context?.exercise;
     if(!exercise||guide.status!=='active'||!canUseGuide(guide))return false;
-    const date=today(),prior=new Set(guide.priorSessions||[]);
-    const logged=exerciseSessions(context).some(session=>validDate(session.date)&&session.date<=date&&
-      Number(session.week)===Number(guide.week)&&session.sets?.length&&!prior.has(String(session.id))&&
-      (session.date>=guide.date||createdAtMillis(session)>=guide.startedAt));
+    const logged=guidedSetCount(guide,exerciseSessions(context));
     if(!logged){showToast('Registre as séries realizadas antes de seguir para o próximo exercício.',true);registerGuided();return false;}
     const order=context.queue.slice(1).map(item=>String(item.id));
     return saveGuide(guide.uid,guide,{...guide,done:[...guide.done,String(exercise.id)],exerciseId:order[0]||'',order,occupied:[]});
@@ -811,14 +869,36 @@
     showConfirm('Cancelar o treino iniciado?',message,()=>saveGuide(guide.uid,guide,null));
     return true;
   }
+  function guidedReview(context){
+    const {guide,week,exercises,remaining}=context;
+    const queued=window.TeamBullsSessionPerformance?.sessions?.(context.uid)||[];
+    let missing=0;
+    const names=[];
+    for(const exercise of exercises){
+      const planned=prescriptionCompactSummary(exercise,week)?.rx?.sets?.length||0;
+      const count=planned?guidedSetCount(guide,exerciseSessions({...context,exercise},queued)):0;
+      const left=Math.max(0,planned-count);
+      missing+=left;
+      if(left||remaining.includes(exercise)){
+        const name=guidedVariant(exercise,guide).variant?.name||exercise.name;
+        if(name)names.push(name+(left?' ('+left+')':''));
+      }
+    }
+    const pending=remaining.length;
+    const totals=[pending?(pending===1?'1 exercício por finalizar':pending+' exercícios por finalizar'):'',
+      missing?(missing===1?'1 série sem registro':missing+' séries sem registro'):''].filter(Boolean);
+    if(!totals.length)return '';
+    return totals.join(' · ')+'. '+(names.length?names.slice(0,3).join(', ')+(names.length>3?' e mais '+(names.length-3):'')+'. ':'');
+  }
   async function finishGuided(confirmPartial=false,expected=null){
     const pending=afterGuideWeekChange(()=>finishGuided(confirmPartial,expected));if(pending)return pending;
     const context=guideContext(),guide=context?.guide;
     if(!canUseGuide(guide))return false;
     if(expected&&(guide.id!==expected.id||guide.revision!==expected.revision))return false;
-    if(context.remaining.length&&!confirmPartial){
-      const left=context.remaining.length;
-      showConfirm('Encerrar treino com exercícios pendentes?',`Ainda faltam ${left} ${left===1?'exercício':'exercícios'}. Encerrar agora pode prejudicar sua evolução e o planejamento do treinador. Se aconteceu algum imprevisto e não dá para continuar, tudo bem encerrar. As séries registradas ficam salvas.`,()=>finishGuided(true,guide));
+    const review=confirmPartial?'':guidedReview(context);
+    if(review){
+      showConfirm(context.remaining.length?'Encerrar treino com exercícios pendentes?':'Encerrar com séries sem registro?',
+        review+'Encerrar antes de terminar pode prejudicar sua evolução. Se precisar parar, as séries registradas serão mantidas. Para continuar o treino, toque em Cancelar.',()=>finishGuided(true,guide));
       return false;
     }
     return completeDay(context);
@@ -871,8 +951,7 @@
     return (next?'<p class="student-guided-context"><strong>A seguir</strong> '+escapeHtml(next.name)+'</p>':'')+
       (waiting.length?'<div class="student-guided-actions guided-waiting">'+waiting.join('')+'</div>':'');
   }
-  function guidedPrescription(exercise,week){
-    const prescription=prescriptionCompactSummary(exercise,week);
+  function guidedPrescription(exercise,week,prescription){
     const sets=prescription?.rx?.sets||[];
     if(!sets.length)return '<p class="student-guided-context">Nenhuma série prescrita para esta semana.</p>';
 
@@ -924,7 +1003,8 @@
       const label=items.length>1?'<strong>'+escapeHtml(item.name)+'</strong> · ':'';
       return '<p class="student-guided-instructions">'+label+escapeHtml(text)+'</p>';
     }).join('');
-    return '<div class="student-guided-instruction-box"><strong>Técnica da semana '+escapeHtml(week)+'</strong>'+labels+explanations+'</div>';
+    return '<div class="student-guided-instruction-box"><strong>Técnica da semana '+escapeHtml(week)+'</strong>'+labels+
+      (explanations?'<details class="student-guided-options"><summary>Instruções por escrito</summary>'+explanations+'</details>':'')+'</div>';
   }
   function guidedPanel(guide){
     const context=guideContext(guide);
@@ -941,21 +1021,28 @@
       `<option value="${week}"${weekMode==='manual'&&guide.week===week?' selected':''}>Semana ${week}</option>`).join('');
     let step='';
     if(paused)step=guideButton('Retomar treino','resumeGuided()',true);
-    else if(finished)step=guideButton('Concluir treino','finishGuided()',true);
+    else if(finished){
+      const review=guidedReview(context);
+      step=(review?'<p class="student-guided-context" role="status">'+escapeHtml(review)+'</p>':'')+
+        guideButton(review?'Revisar e encerrar':'Concluir treino','finishGuided()',true);
+    }
     else{
       refreshGuideCatalog(guide.uid);
       const {alternatives,variant}=guidedVariant(exercise,guide);
       const name=variant?.name||exercise.name;
       const video=navigator.onLine!==false&&canUseCatalogVideos()&&extractYouTubeId(variant?variant.videoUrl:resolveExerciseVideoUrl(exercise));
       const techniques=guidedTechniques(exercise,guide.week);
+      const prescription=prescriptionCompactSummary(exercise,guide.week);
       step=`<div class="student-guided-step"><h3 tabindex="-1">${escapeHtml(name)}</h3>
         ${variant?`<p class="student-guided-context">Substitui ${escapeHtml(exercise.name)}</p>`:''}
-        ${guidedPrescription(exercise,guide.week)}
-        <div class="student-guided-actions student-guided-primary">${guideButton('Registrar séries','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Seguir','finishExercise()')}</div>
+        ${guidedPrescription(exercise,guide.week,prescription)}
+        <div class="student-guided-record" role="status">${guidedRecord(context,variant,prescription?.rx?.sets||[])}</div>
         ${techniques}${exercise.instructions?`<div class="student-guided-instruction-box"><strong>Orientação do treinador</strong><p class="student-guided-instructions">${escapeHtml(exercise.instructions)}</p></div>`:''}
+        <div class="student-guided-actions student-guided-primary">${guideButton('Registrar série','registerGuided()',true)}${guideButton(remaining.length===1?'Finalizar exercício':'Próximo exercício','finishExercise()')}</div>
+        ${guidedRestPanel(exercise,guide.week)}
         ${video?`<div class="student-guided-video"><button class="btn-ghost" type="button" aria-expanded="false" onclick="TeamBullsWorkoutCompletion.guidedVideo(this)">Ver vídeo de execução</button><template><iframe title="Vídeo de execução de ${escapeHtml(name)}" referrerpolicy="strict-origin-when-cross-origin" src="https://www.youtube-nocookie.com/embed/${escapeHtml(video)}?rel=0" allow="encrypted-media; picture-in-picture" allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation"></iframe></template><a href="https://www.youtube.com/watch?v=${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube</a></div>`:''}
         ${alternatives.length?`<label class="student-guided-substitution"><span>Substituir exercício</span><select class="form-input" onchange="TeamBullsWorkoutCompletion.selectGuidedVariant(this)"><option value="">${escapeHtml(exercise.name)} (prescrito)</option>${alternatives.map(item=>`<option value="${escapeHtml(item.id)}"${variant?.id===item.id?' selected':''}>${escapeHtml(item.name)}</option>`).join('')}</select></label>`:''}
-        ${guidedRestPanel(exercise,guide.week)}${guideQueueText(context)}
+        ${guideQueueText(context)}
         ${remaining.length>1?`<details class="student-guided-options"><summary>Pular exercício</summary><div class="student-guided-actions">${guideButton('Aparelho ocupado','postponeExercise(true)')}${guideButton('Desconforto ou outro problema','postponeExercise(false)')}</div></details>`:''}</div>`;
     }
     return `<div class="student-guided-card"><div class="student-guided-heading"><div><p class="student-guided-state">${paused?'Treino pausado':'Treino em andamento'}</p><strong>${escapeHtml(day.name)}</strong></div><span>Semana ${guide.week}</span></div>
@@ -966,6 +1053,9 @@
   const style=document.createElement('style');style.textContent=`
     .student-guided-card{border:1px solid var(--border-l);border-left:3px solid var(--accent);background:var(--surface);padding:12px;margin:12px 0}
     .student-guided-step .student-guided-prescription{display:grid;gap:7px;min-width:0}
+    .student-guided-record{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;min-width:0;overflow-wrap:anywhere;color:var(--text-dim);font:500 calc(.94rem * var(--font-scale,1))/1.35 'Barlow',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+    .student-guided-record strong{color:var(--text);font-weight:700}
+    .student-guided-record>strong{font-size:1.12em}
     .student-guided-week{display:grid;gap:4px;max-width:280px;margin:8px 0;font:600 calc(.815rem * var(--font-scale,1))/1.25 'Barlow',system-ui,sans-serif;color:var(--text-dim)}
     .student-guided-week select{width:100%;min-height:44px}
     .student-guided-step .student-guided-metrics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:0}
