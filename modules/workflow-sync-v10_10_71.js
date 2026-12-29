@@ -1,10 +1,15 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync8';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync9';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
-  function category(error){const value=String(error?.code||error?.message||'').toLowerCase();return /permission|unauth/.test(value)?'permission':/quota|storage|armazenamento/.test(value)?'storage':/conflict|conflito|weekly-(schedule|request|already)/.test(value)?'conflict':/offline|network|timeout|unavailable|conex/.test(value)?'network':'other';}
+  function category(error){
+    const value=String(error?.code||error?.message||'').toLowerCase();
+    if(value==='team-bulls/app-check-denied')return 'app-check-denied';
+    if(/^team-bulls\/app-check-(unavailable|failed|timeout)$/.test(value))return 'app-check-unavailable';
+    return /permission|unauth/.test(value)?'permission':/quota|storage|armazenamento/.test(value)?'storage':/conflict|conflito|weekly-(schedule|request|already)/.test(value)?'conflict':/offline|network|timeout|unavailable|conex/.test(value)?'network':'other';
+  }
   function diagnostic(){const base=window.TeamBullsSupportDiagnostics?.createSummary?.()||'Team Bulls — diagnóstico';const item=lastError||model()?.safeDiagnostic({action,stage:'interface',category:'other'});return base+'\nAção: '+item.action+'\nEtapa: '+item.stage+'\nCategoria: '+item.category+'\nHorário: '+item.at;}
   async function copy(){const text=diagnostic();try{await navigator.clipboard.writeText(text);if(typeof showToast==='function')showToast('Diagnóstico copiado. Compartilhe somente se desejar.');return true;}catch{const modal=dialog('Diagnóstico para suporte');const area=document.createElement('textarea');area.className='form-input';area.rows=14;area.readOnly=true;area.value=text;modal.body.append(area);area.focus();area.select();return false;}}
   function recordError(error,stage='interface',show=true,sourceAction=action){lastError=(!error&&lastError&&Date.now()-Date.parse(lastError.at)<10000)?lastError:model()?.safeDiagnostic({action:sourceAction,stage,category:category(error),at:Date.now()})||{action:'interface',stage:'interface',category:'other',at:new Date().toISOString()};if(!show)return;let host=document.getElementById('tb-workflow-error');if(!host){host=document.createElement('aside');host.id='tb-workflow-error';host.className='tb-workflow-error';host.innerHTML='<span>Precisa de ajuda com esta falha?</span><button type="button" data-copy-diagnostic>COPIAR DIAGNÓSTICO</button><button type="button" aria-label="Fechar diagnóstico" data-close-diagnostic>×</button>';document.body.append(host);host.querySelector('[data-copy-diagnostic]').onclick=()=>void copy();host.querySelector('[data-close-diagnostic]').onclick=()=>host.remove();}}
@@ -115,8 +120,9 @@
     }catch(error){if(current()){recordError(error,'retry-record');if(typeof showToast==='function')showToast(error.message||'Não foi possível confirmar o registro.',true);}}
     finally{busy.delete(identity);if(button.isConnected)button.disabled=false;}
   }
+  let queueReportDay='';
   function workQueue(force=false){
-    const uid=owner(),host=document.getElementById('tb-work-queue');
+    const uid=account(),host=document.getElementById('tb-work-queue');
     if(!host)return;
     const list=host.querySelector('[data-work-list]'),count=host.querySelector('[data-work-count]');
     const status=host.querySelector('[data-work-status]'),refresh=host.querySelector('[data-work-refresh]');
@@ -132,21 +138,25 @@
     refresh.onclick=()=>void workQueue(true);
     const api=window.TeamBullsTrainerIntelligenceData;
     if(queueRequest)return queueRequest;
-    if(!api?.loadDashboard||(!force&&Date.now()-queueAt<60000))return;
+    if(!api?.loadDashboard)return;
+    const reportDay=api.reportToday?.()||api.todayIso();
+    if(!force&&queueReportDay===reportDay&&Date.now()-queueAt<60000)return;
 
     status.textContent='Conferindo relatórios e datas…';
     refresh.disabled=true;
     const request=Promise.resolve().then(()=>api.loadDashboard(force)).then(data=>{
-      if(queueRequest!==request||owner()!==uid||!trainer())return;
+      if(queueRequest!==request||account()!==uid||!trainer())return;
       if(!data)throw new Error('Fila indisponível');
       const updates=summarizeUpdates(data,api);
       renderUpdateAlert(host,updates);
       const total=paintQueue(list,data,api,updates.latest);
-      count.textContent=total===1?'1 pendência':total+' pendências';
-      status.textContent=data.rows?.some(row=>row.reportCalendar?.unavailable)?'Algumas agendas não foram confirmadas. Atualize a fila para tentar novamente.':total?'':'Nenhuma pendência na fila.';
+      const incomplete=updates.partial||data.activityUnavailable;
+      count.textContent=incomplete?'Fila parcial':total===1?'1 pendência':total+' pendências';
+      status.textContent=incomplete?'Não foi possível conferir todas as agendas e entregas. Atualize a fila para tentar novamente.':total?'':'Nenhuma pendência na fila.';
+      queueReportDay=reportDay;
       queueAt=Date.now();
     }).catch(error=>{
-      if(queueRequest!==request||owner()!==uid||!trainer())return;
+      if(queueRequest!==request||account()!==uid||!trainer())return;
       status.textContent='Não foi possível atualizar. Tente novamente.';
       recordError(error,'trainer-queue',false);
     }).finally(()=>{
@@ -158,12 +168,22 @@
     return request;
   }
   function summarizeUpdates(data,api){
-    const candidates=[],today=api.todayIso();
-    let overdue=0;
+    const candidates=[],today=api.reportToday?.()||api.todayIso();
+    let overdue=0,partial=false;
     for(const row of data.rows||[]){
       const student=row.student;
       if(!student?.uid||student.status==='inactive')continue;
       if(row.reportCalendar){
+        if(row.reportCalendar.unavailable){partial=true;continue;}
+        if(api.pendingReport){
+          const item=api.pendingReport(row.reportCalendar);
+          if(item){
+            overdue+=item.overdue;
+            candidates.push({student,...item,label:item.kind==='monthly'?'Atualização mensal pendente':'Atualização semanal pendente'});
+          }
+          continue;
+        }
+        // Older installations can still be finishing the data module update.
         const {monthly,weekly}=row.reportCalendar;
         const item=monthly?.pending?monthly:weekly?.pending?weekly:null;
         if(item){
@@ -194,7 +214,7 @@
       candidates.push({student,kind:'weekly',label:'Atualização semanal pendente',date});
     }
     candidates.sort((a,b)=>b.date.localeCompare(a.date)||Number(b.kind==='monthly')-Number(a.kind==='monthly')||String(a.student.uid).localeCompare(String(b.student.uid)));
-    return{latest:candidates[0]||null,overdue};
+    return{latest:candidates[0]||null,overdue,partial};
   }
 
   function renderUpdateAlert(queue,summary){
@@ -219,15 +239,15 @@
     const [title,due,count]=button.children;
     title.textContent=item.label;
     due.textContent=(item.student.name||'Aluno')+' · '+item.date.split('-').reverse().join('/');
-    count.textContent=summary.overdue===1?'1 atualização em atraso.':summary.overdue+' atualizações em atraso.';
+    count.textContent=summary.partial?'Total em atraso ainda não confirmado.':summary.overdue===1?'1 atualização em atraso.':summary.overdue+' atualizações em atraso.';
     const uid=queueOwner;
-    button.onclick=()=>{if(owner()===uid)void openWork(item);};
+    button.onclick=()=>{if(account()===uid)void openWork(item);};
   }
 
   function paintQueue(list,data,api,latestUpdate){
     const items=[],today=api.todayIso();
     const roster=new Map((data.rows||[]).map(row=>[row.student.uid,row]));
-    for(const report of data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||today});
+    for(const report of data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||''});
     if(latestUpdate)items.push(latestUpdate);
     for(const row of data.rows||[]){if(row.protocolSchedule?.sourceWorkoutId&&model().iso(row.protocolSchedule.startDate)){const due=api.addDays(row.protocolSchedule.startDate,56);if(api.dayDiff(today,due)<=7)items.push({student:row.student,kind:'workout',label:due<today?'Treino com 8 semanas completas':'Treino próximo de 8 semanas',date:due,workoutId:row.protocolSchedule.sourceWorkoutId});}}
     items.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
@@ -271,13 +291,13 @@
     const button=row.querySelector('button');
     button.setAttribute('aria-label','Abrir: '+name+' · '+item.label);
     button.onclick=async()=>{
-      if(!button.isConnected||owner()!==queueOwner||!trainer())return;
+      if(!button.isConnected||account()!==queueOwner||!trainer())return;
       button.disabled=true;
       try{await openWork(item);}finally{button.disabled=false;}
     };
     return row;
   }
-  async function openWork(item){const uid=owner();if(!trainer())return;try{await viewStudent(item.student.uid,item.student.name,item.student.email||'',item.student.status||'active');if(owner()!==uid||!trainer()||VIEW_STUDENT?.uid!==item.student.uid)return;if(item.kind==='report'){const collection=item.report.type==='weekly_checkin'?'weeklyCheckins':'questionnaires',snapshot=await cloudGet(db.collection(collection).doc(item.report.sourceId),'abrir relatório da fila');if(owner()!==uid||VIEW_STUDENT?.uid!==item.student.uid||!snapshot.exists||snapshot.data().studentId!==item.student.uid)return;if(collection==='weeklyCheckins'){WEEKLY_CHECKINS=[{...snapshot.data(),id:snapshot.id}];await viewWeeklyCheckin(snapshot.id,{source:'trainer-inbox',studentId:item.student.uid});}else{TS_QUEST_CACHE=[{...snapshot.data(),id:snapshot.id}];viewQuestionnaire(snapshot.id,true);}}else if(item.kind==='workout')openTsWorkout(item.workoutId);else{const target=item.kind==='weekly'?'trainer-checkin-state':'trainer-protocol-review-state';document.getElementById(target)?.closest('section,article,div')?.scrollIntoView({block:'center'});}}catch(error){recordError(error,'open-work-item');}}
+  async function openWork(item){const uid=account();if(!uid||uid!==queueOwner||!trainer())return;try{await viewStudent(item.student.uid,item.student.name,item.student.email||'',item.student.status||'active');if(account()!==uid||!trainer()||VIEW_STUDENT?.uid!==item.student.uid)return;if(item.kind==='report'){const collection=item.report.type==='weekly_checkin'?'weeklyCheckins':'questionnaires',snapshot=await cloudGet(db.collection(collection).doc(item.report.sourceId),'abrir relatório da fila');if(account()!==uid||VIEW_STUDENT?.uid!==item.student.uid||!snapshot.exists||snapshot.data().studentId!==item.student.uid)return;if(collection==='weeklyCheckins'){WEEKLY_CHECKINS=[{...snapshot.data(),id:snapshot.id}];await viewWeeklyCheckin(snapshot.id,{source:'trainer-inbox',studentId:item.student.uid});}else{TS_QUEST_CACHE=[{...snapshot.data(),id:snapshot.id}];viewQuestionnaire(snapshot.id,true);}}else if(item.kind==='workout')openTsWorkout(item.workoutId);else{const target=item.kind==='weekly'?'trainer-checkin-state':'trainer-protocol-review-state';document.getElementById(target)?.closest('section,article,div')?.scrollIntoView({block:'center'});}}catch(error){recordError(error,'open-work-item');}}
   function entry(){const settings=document.querySelector('#screen-settings .settings-grid')||document.getElementById('screen-settings');if(settings&&!document.getElementById('tb-workflow-sync-entry')){const button=document.createElement('button');button.id='tb-workflow-sync-entry';button.className='btn-add-set';button.textContent='CENTRAL DE SINCRONIZAÇÃO E RASCUNHOS';button.onclick=()=>void open();settings.append(button);}void workQueue();}
   function install(){
     clearPreviousAccount();entry();if(typeof renderTrainer==='function'&&!renderTrainer.__tbWorkQueue){const base=renderTrainer;renderTrainer=async function(){const result=await base.apply(this,arguments);entry();return result;};renderTrainer.__tbWorkQueue=true;}

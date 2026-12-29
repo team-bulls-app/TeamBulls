@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__)return;
   window.__TEAM_BULLS_STUDENT_REPORT_SUBMIT_RECONCILIATION_1010579__=true;
 
-  const VERSION='10.10.57-submitstate22';
+  const VERSION='10.10.57-submitstate23';
   const READ_TIMEOUT=9000;
   const REST_GET_TIMEOUT=12000;
   const REST_COMMIT_TIMEOUT=35000;
@@ -97,22 +97,35 @@
     updateTransforms:timestampField?[serverTime(timestampField)]:[]
   });
 
+  const verificationReason=error=>error?.code==='team-bulls/app-check-denied'?'app-check-denied':
+    error?.code==='team-bulls/app-check-unavailable'?'app-check-unavailable':'';
+  const verificationNotice=error=>verificationReason(error)==='app-check-denied'
+    ?'A verificação de segurança foi recusada. Se o problema continuar, copie o diagnóstico para o suporte.'
+    :'A verificação de segurança está indisponível. Aguarde alguns instantes e tente novamente.';
+
   async function authHeaders(){
     const user=auth?.currentUser;if(!user)throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'),{code:'team-bulls/no-user'});
+    const scope=reportScope();
+    assertReportScope(scope);
     const idToken=await timeout(user.getIdToken(),8000,'validar sessão','team-bulls/auth-token-timeout');
+    assertReportScope(scope);
     const headers={'Content-Type':'application/json','Authorization':'Bearer '+idToken};
     let appCheckRequired=false;try{appCheckRequired=!!String(CFG?.appCheckSiteKey||'').trim();}catch(error){}
     if(appCheckRequired){
       try{
-        const appCheck=typeof firebase!=='undefined'&&typeof firebase.appCheck==='function'?firebase.appCheck():null;
+        const appCheck=window.TeamBullsAppCheck||
+          (typeof firebase!=='undefined'&&typeof firebase.appCheck==='function'?firebase.appCheck():null);
         if(!appCheck?.getToken)throw new Error('App Check ainda não está pronto.');
         const tokenResult=await timeout(appCheck.getToken(false),7000,'validar App Check','team-bulls/app-check-timeout');
-        if(!tokenResult?.token)throw new Error('Token App Check ausente.');
+        if(typeof tokenResult?.token!=='string'||!tokenResult.token.trim())throw new Error('Token App Check ausente.');
         headers['X-Firebase-AppCheck']=tokenResult.token;
       }catch(error){
-        const wrapped=new Error('A conexão segura ainda não foi validada. Aguarde alguns segundos e tente novamente.');
-        wrapped.code='team-bulls/app-check-unavailable';wrapped.cause=error;throw wrapped;
+        assertReportScope(scope);
+        // O diagnóstico recebe somente o tipo da falha, sem o conteúdo da resposta do provedor.
+        const reason=verificationReason(error)||'app-check-unavailable';
+        throw Object.assign(new Error(verificationNotice(error)),{code:'team-bulls/'+reason});
       }
+      assertReportScope(scope);
     }
     return headers;
   }
@@ -310,7 +323,7 @@
 
   function friendly(error){
     const code=String(error?.code||'');
-    if(code==='team-bulls/app-check-unavailable')return error.message;
+    if(verificationReason(error))return verificationNotice(error);
     if(code==='team-bulls/offline')return 'Sem internet. As fotos e respostas continuam no formulário. Tente enviar quando a conexão voltar.';
     if(code==='team-bulls/auth-token-timeout'||code==='team-bulls/no-user')return 'Não foi possível validar sua sessão. Confira a conexão e tente novamente.';
     if(code==='team-bulls/rest-timeout'||code==='team-bulls/rest-network')return 'A conexão falhou antes do envio. As fotos e respostas continuam no formulário. Tente novamente.';
@@ -490,6 +503,7 @@
   }
   function verificationMessage(result,error){
     if(result==='absent')return 'Aguarde a confirmação e toque em Verificar envio.';
+    if(verificationReason(error))return verificationNotice(error);
     if(navigator.onLine===false)return 'Sem internet. Toque em Verificar envio quando a conexão voltar.';
     const code=String(error?.code||'');
     if(error?.status===401||code.includes('unauthenticated')||code==='team-bulls/no-user')
@@ -571,6 +585,7 @@
       showVerification(attempt);
       const confirmed=await checkAttempt(attempt,{quiet:attempt.background});
       if(attempt.conflict&&attempt.background)throw deliveryConflict();
+      if(attempt.background&&verificationReason(attempt.lookupError))throw attempt.lookupError;
       return confirmed;
     }
     return settleDelivery(attempt,'confirmed');
@@ -808,9 +823,11 @@
       if(pending){
         pending.background=true;
         const result=await checkAttempt(pending,{quiet:true});
+        if(!scope.current())return 'retry';
         if(result===true)return finish(pending.scope.deliveryNotice);
         if(pending.conflict&&pending.writes?.length)return hold('duplicate');
         if(!pending.conflict&&!pending.retryAvailable){
+          if(verificationReason(pending.lookupError))throw pending.lookupError;
           if(pending.lookupError?.status===403||String(pending.lookupError?.code||'').includes('permission-denied'))return hold('permission',pending.lookupError);
           return 'retry';
         }
@@ -842,6 +859,13 @@
     }catch(error){
       if(!scope.current())return 'retry';
       const code=String(error?.code||'');
+      const reason=verificationReason(error);
+      if(reason){
+        if(uncertain.has(key))stage='report-confirmation';
+        recordReportError(error,stage,kind);
+        if(visible())reportStatus(kind,outbox().failureText(reason),stage,error);
+        return {state:'retry',reason};
+      }
       if(code==='team-bulls/report-conflict')return hold('duplicate',error);
       const transient=navigator.onLine===false||[0,401,408,409,429,500,502,503,504].includes(error?.status)
         ||/unavailable|aborted|unauthenticated|timeout|offline|network|connection|conexão/.test(code+' '+String(error?.message||'').toLowerCase());

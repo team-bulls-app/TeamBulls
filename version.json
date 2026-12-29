@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122802,
-  "revision": "sync-recovery-1",
-  "publishedAt": "2026-12-29T12:28:31Z",
+  "build": 2026122901,
+  "revision": "verification-inbox-1",
+  "publishedAt": "2026-12-29T18:35:15Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Retomada de relatórios e treinos, conferência de pendências e ajustes no calendário do treinador."
+  "message": "Avisos de verificação no cadastro e nos relatórios, retomada de envios pendentes e correção de prazos no painel do treinador."
 }

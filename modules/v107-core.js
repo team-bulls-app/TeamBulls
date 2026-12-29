@@ -354,7 +354,7 @@
   window.addEventListener('pagehide',()=>{if(lastCloudSuccess)storageSet(PREFIX+'last_cloud_success',String(lastCloudSuccess));});
 
   /* App Check compatível com reCAPTCHA Enterprise, com fallback para chave v3. */
-  initOptionalAppCheck=async function(){
+  if(!window.TeamBullsAppCheck)initOptionalAppCheck=async function(){
     const key=String(CFG.appCheckSiteKey||'').trim();
     if(!key){TB.state.appCheck='chave não configurada';return false;}
     if(typeof firebase==='undefined'){TB.state.appCheck='Firebase indisponível';return false;}

@@ -1238,19 +1238,83 @@ async function ensureStorageService(){
   try{storageService=firebase.storage();return storageService;}catch(error){console.warn('Storage indisponível',error);return null;}
 }
 async function initOptionalAppCheck(){
-  const key=String(CFG.appCheckSiteKey||'').trim();if(!key||typeof firebase==='undefined')return false;
-  const ok=await loadSdkOnce('https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check-compat.js',()=>typeof firebase.appCheck==='function');
-  if(!ok)return false;
-  try{firebase.appCheck().activate(key,true);return true;}catch(error){console.warn('App Check não iniciado',error);return false;}
+  return window.TeamBullsAppCheck.prepare();
 }
-let appCheckReady=false,appCheckFlight=null;
-function prepareConnectionAttestation(){
-  if(appCheckReady||!CFG.appCheckSiteKey||navigator.onLine===false)return Promise.resolve();
-  if(!appCheckFlight){
-    appCheckFlight=Promise.resolve().then(()=>initOptionalAppCheck()).then(ready=>{appCheckReady=!!ready;})
-      .catch(()=>{}).finally(()=>{appCheckFlight=null;});
+// A ativação do provedor não comprova que o aparelho conseguiu um token.
+// As instalações anteriores ainda podem carregar os inicializadores de compatibilidade.
+initOptionalAppCheck.__tbEnterpriseProvider=true;
+window.TeamBullsAppCheck=(()=>{
+  let service=null,preparing=null,request=null,refreshing=false;
+  let state='idle',at=0,retryAfter=0;
+  const labels={idle:'aguardando',ready:'iniciado, sem validação confirmada',verified:'validação confirmada',
+    denied:'validação recusada',unavailable:'validação indisponível'};
+  function record(next){
+    state=next;at=Date.now();
+    retryAfter=next==='denied'?at+30000:next==='unavailable'?at+5000:0;
+    if(window.TeamBulls107?.state)window.TeamBulls107.state.appCheck=labels[next];
   }
-  return withTimeout(appCheckFlight,2500,'App Check').catch(()=>{});
+  function failure(){
+    const denied=state==='denied';
+    return Object.assign(new Error(denied?'Verificação de segurança recusada. Aguarde e tente novamente.':
+      'Verificação de segurança indisponível. Tente novamente em instantes.'),
+      {code:denied?'team-bulls/app-check-denied':'team-bulls/app-check-unavailable'});
+  }
+  const valid=result=>typeof result?.token==='string'&&!!result.token.trim();
+  function rejected(error){
+    // Somente erros originados no SDK de App Check. Um 403 de outra operação
+    // (por exemplo vínculo ou período incorreto) mantém a classificação original.
+    const status=Number(error?.customData?.httpStatus??error?.customData?.httpStatusCode??error?.status);
+    const denied=status===403||status===401||error?.code==='team-bulls/app-check-denied';
+    if(denied||state!=='denied'||Date.now()>=retryAfter)record(denied?'denied':'unavailable');
+  }
+  async function activate(){
+    const key=String(CFG.appCheckSiteKey||'').trim();
+    if(!key||typeof firebase==='undefined'||navigator.onLine===false)return false;
+    const ok=await loadSdkOnce('https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check-compat.js',()=>typeof firebase.appCheck==='function');
+    if(!ok)return false;
+    const appCheck=firebase.appCheck(),Provider=firebase.appCheck.ReCaptchaEnterpriseProvider;
+    appCheck.activate(typeof Provider==='function'?new Provider(key):key,true);
+    service=appCheck;
+    record('ready');
+    // O SDK cuida da renovação. O diagnóstico guarda somente estado e horário.
+    try{service.onTokenChanged?.({next:result=>{if(valid(result))record('verified');},error:rejected});}catch{}
+    return true;
+  }
+  function prepare(){
+    if(service)return Promise.resolve(true);
+    if(!preparing)preparing=activate().catch(()=>false).then(ok=>{
+      if(!ok)record('unavailable');
+      return ok;
+    }).finally(()=>{preparing=null;});
+    return preparing;
+  }
+  async function getToken(forceRefresh=false){
+    if(navigator.onLine===false)throw failure();
+    if(request){
+      if(!forceRefresh||refreshing)return request;
+      await request;
+      return getToken(true);
+    }
+    if(!service){
+      if(!await prepare())throw failure();
+      return getToken(forceRefresh);
+    }
+    if(Date.now()<retryAfter&&Date.now()>=at)throw failure();
+    refreshing=!!forceRefresh;
+    request=withTimeout(Promise.resolve().then(()=>service.getToken(!!forceRefresh)),8000,'validar aparelho')
+      .then(result=>{
+        if(!valid(result))throw new Error('Token ausente');
+        record('verified');
+        return result;
+      }).catch(error=>{rejected(error);throw failure();})
+      .finally(()=>{request=null;refreshing=false;});
+    return request;
+  }
+  return Object.freeze({prepare,getToken,status:()=>({state,label:labels[state],at})});
+})();
+function prepareConnectionAttestation(){
+  if(!CFG.appCheckSiteKey||navigator.onLine===false)return Promise.resolve();
+  return withTimeout(initOptionalAppCheck(),2500,'App Check').catch(()=>{});
 }
 function initFirebase(){
   if(auth && db) return true; // já inicializado, não inicializa de novo

@@ -71,7 +71,7 @@
          getToken(false) reutiliza somente token válido e o próprio SDK renova se
          estiver ausente/expirado; refresh forçado fica reservado à recuperação 403. */
       if(typeof initOptionalAppCheck==='function')await withTimeout(initOptionalAppCheck(),8000,'App Check do cadastro');
-      const service=typeof firebase!=='undefined'&&typeof firebase.appCheck==='function'?firebase.appCheck():null;
+      const service=window.TeamBullsAppCheck||(typeof firebase!=='undefined'&&typeof firebase.appCheck==='function'?firebase.appCheck():null);
       if(!service||typeof service.getToken!=='function'){
         const error=new Error('A proteção de segurança do aplicativo não iniciou neste aparelho.');
         error.code='team-bulls/app-check-unavailable';throw error;
@@ -230,13 +230,17 @@
         'auth/email-already-in-use':'Este e-mail já possui uma conta. Antes de usar outro convite, tente entrar normalmente ou recuperar a senha.',
         'auth/invalid-email':'E-mail inválido.','auth/weak-password':'Senha muito fraca.',
         'team-bulls/invalid-invite':'Convite inválido, expirado ou já utilizado. Peça um novo ao treinador.',
-        'team-bulls/app-check-unavailable':'A proteção de segurança do Team Bulls não iniciou neste aparelho [REG-APP-INIT]. Não foi criada nenhuma conta; atualize a tela e tente novamente com este mesmo convite. Se persistir, verifique bloqueadores, DNS e navegador.',
-        'team-bulls/app-check-failed':'Este aparelho não conseguiu concluir a validação de segurança [REG-APP-TOKEN]. Não foi criada nenhuma conta e o convite não foi consumido. Atualize a tela e tente novamente com este mesmo convite.',
+        'team-bulls/app-check-denied':'A verificação de segurança foi recusada [REG-APP-DENIED]. Aguarde antes de tentar de novo. Se continuar, informe esse código ao treinador.',
+        'team-bulls/app-check-unavailable':'A verificação de segurança está indisponível [REG-APP-INIT]. Aguarde alguns instantes e tente novamente.',
+        'team-bulls/app-check-failed':'O aparelho não concluiu a verificação de segurança [REG-APP-TOKEN]. Tente novamente em instantes.',
         'team-bulls/auth-email-claim':'A autenticação foi criada sem a confirmação de e-mail exigida pelo perfil [REG-AUTH-EMAIL]. A tentativa foi cancelada com segurança.',
         'team-bulls/timeout':'O servidor demorou além do esperado. A tentativa foi tratada de forma conservadora; use este mesmo convite e siga a orientação exibida antes de tentar novamente.'
       };
       const message=isPermissionDenied(error)?registrationPermissionMessage(stage):(messages[error?.code]||error?.message||'Não foi possível criar a conta.');
-      showAuthError('reg-error',message);
+      const verification=String(error?.code||'').startsWith('team-bulls/app-check-');
+      const guidance=stage==='app-check'?' A conta ainda não foi criada. Use o mesmo convite.':
+        ' Não solicite outro convite. Se o e-mail já estiver cadastrado, tente entrar ou recuperar a senha.';
+      showAuthError('reg-error',verification?message+guidance:message);
     }finally{
       resumeAuthListenerAfterRegistration(authListenerSuspended);
       btn.disabled=false;btn.textContent='CRIAR NOVO REGISTRO';
