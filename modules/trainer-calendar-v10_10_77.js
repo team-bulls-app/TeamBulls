@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerCalendar)return;
-  const VERSION='10.10.77-calendar3',SCREEN='screen-trainer-calendar';
+  const VERSION='10.10.77-calendar4',SCREEN='screen-trainer-calendar';
   const kinds={report:'Relatórios',due:'Vencimentos',payment:'Pagamentos',protocol:'Protocolos'};
   const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
   const compare=new Intl.Collator('pt-BR').compare;
@@ -20,7 +20,7 @@
   const active=view=>!!view&&state===view&&actor()===view.uid&&view.revision===authRevision()&&view.service===db&&screen.classList.contains('active');
   async function read(ref){
     const snapshot=await withTimeout(ref.get({source:'server'}),10000,'carregar calendário');
-    if(snapshot.metadata?.fromCache)throw new Error('Calendário aguardando confirmação.');
+    if(snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites)throw new Error('Calendário aguardando confirmação.');
     return snapshot;
   }
   const denied=error=>['permission-denied','unauthenticated'].includes(error?.code);
@@ -99,7 +99,7 @@
       errors.add('relatórios');return;
     }
     const monthly=window.TeamBullsMonthlyReports.cycle(monthlySchedule,date,monthlyReports);
-    if(monthly)add(id,monthly.dueDate,'report','Relatório mensal',true);
+    if(monthly)add(id,monthly.dueDate,'report','Relatório mensal',true,monthly.overdueCount,monthly.pending);
     if(weeklySchedule===undefined||!checkins){errors.add('semanais');return;}
     if(monthly?.pending||!weeklySchedule||weeklySchedule.enabled===false)return;
     const request=computeCheckinRequest(weeklySchedule,rows,{date,monthlySchedule,monthlyReports});
@@ -107,7 +107,7 @@
     const day=request.resumeDate||request.dueDate;
     // A próxima semana após o mensal depende da data efetiva de entrega.
     if(monthly&&day>=monthly.dueDate)return;
-    add(id,day,'report',request.kind==='manual'?'Relatório extra':'Relatório semanal',true);
+    add(id,day,'report',request.kind==='manual'?'Relatório extra':'Relatório semanal',true,request.overdueCount);
   }
 
   function updateDay(view){
@@ -119,7 +119,9 @@
     return true;
   }
   function resume(){
-    if(document.hidden||!active(state)||!updateDay(state))return;
+    if(document.hidden||!state)return;
+    if(!active(state)){install();return;}
+    if(!updateDay(state))return;
     render();
     void load(state);
   }
@@ -144,8 +146,8 @@
       }
       people.sort((a,b)=>compare(a.name,b.name));
       const students=new Map(people.map(item=>[item.id,item])),events=[],errors=new Set();
-      const add=(id,day,kind,title,due=false)=>{
-        if(valid(day))events.push({id,day,kind,title,due});
+      const add=(id,day,kind,title,due=false,overdueCount=0,released=false)=>{
+        if(valid(day))events.push({id,day,kind,title,due,overdueCount,released});
       };
       // Revoga imediatamente a visualização de alunos sem vínculo na atualização.
       view.events=view.events.filter(row=>students.has(row.id));
@@ -178,6 +180,7 @@
       await Promise.all([billing,...Array.from({length:Math.min(4,people.length)},worker)]);
       if(!active(view)||date!==view.today)return false;
       view.events=events.sort((a,b)=>a.day.localeCompare(b.day)||compare(students.get(a.id).name,students.get(b.id).name)||compare(a.title,b.title));
+      view.partial=errors.size>0;
       view.ready=true;
       status.textContent=errors.size?'Dados incompletos de '+[...errors].join(', ')+'. Toque em Atualizar para conferir novamente.':'';
       render();
@@ -196,16 +199,24 @@
         view.readToken=null;
         view.loading=refresh.disabled=false;
         // Uma leitura iniciada na véspera não pode substituir a agenda de hoje.
-        if(active(view)&&date!==view.today)void load(view);
+        // A sessão pode expirar depois de preencher o filtro de alunos,
+        // antes do aviso de troca de tela. Retirar os nomes imediatamente.
+        if(!active(view))install();
+        else if(date!==view.today)void load(view);
       }
     }
   }
 
   function render(){
     if(!active(state)||!state.ready)return;
-    const {students,events,month,day,today,kind,late,limit}=state,selected=node('[data-tc-person]').value;
+    const {students,events,month,day,today,kind,late,limit,partial}=state,selected=node('[data-tc-person]').value;
     const matches=events.filter(item=>(!kind||kind===item.kind)&&(!selected||item.id===selected));
-    const overdue=matches.filter(item=>item.due&&item.day<today);
+    // A ficha mostra uma obrigação atual e a contagem dos períodos vencidos.
+    // O último prazo pode ser hoje e ainda existir atraso de ciclos anteriores.
+    const delays=item=>item.due?Math.max(Number(item.day<today),item.overdueCount):0;
+    const overdue=matches.filter(item=>delays(item)>0);
+    const count=overdue.reduce((sum,item)=>sum+delays(item),0);
+    const countLabel=partial?(count?count+'+':'?'):count;
     const monthly=matches.filter(item=>item.day.startsWith(month+'-'));
     const shown=late?overdue:day?monthly.filter(item=>item.day===day):monthly;
     const dates=new Map();
@@ -231,12 +242,14 @@
         previous=item.day;
         agenda+='<h3>'+(item.day===today?'Hoje · ':'')+fmt(item.day)+'</h3>';
       }
-      const badge=!item.due?'':item.day<today?'Em atraso':item.day===today?'Hoje':'Previsto';
+      const badge=!item.due?'':item.day<today?'Em atraso':item.day===today?'Hoje':item.released?'Liberado':'Previsto';
+      const details=delays(item)>Number(item.day<today)?' · '+delays(item)+' em atraso':'';
       agenda+='<button type="button" class="tc-event" data-tc-open="'+html(item.id)+'" data-tc-color="'+item.kind+'">'+
-        '<span><b>'+html(students.get(item.id).name)+'</b><small>'+html(item.title)+'</small></span>'+
+        '<span><b>'+html(students.get(item.id).name)+'</b><small>'+html(item.title)+details+'</small></span>'+
         (badge?'<em class="'+(item.day<today?'tc-late':'')+'">'+badge+'</em>':'')+'<span aria-hidden="true">›</span></button>';
     }
-    if(!agenda)agenda='<p>'+(students.size?'Nenhum evento para esta seleção.':'Nenhum aluno ativo vinculado.')+'</p>';
+    if(!agenda)agenda='<p>'+(partial?'Ainda não foi possível confirmar todos os eventos.':students.size?'Nenhum evento para esta seleção.':'Nenhum aluno ativo vinculado.')+'</p>';
+    const total=partial?'Contagem parcial':shown.length+(shown.length===1?' evento':' eventos');
     if(shown.length>limit)agenda+='<button type="button" data-tc-action="more">Mostrar mais</button>';
     const buttons=Object.entries({all:'Todos',...kinds}).map(([type,label])=>'<button type="button" data-tc-kind="'+type+'" aria-pressed="'+((kind||'all')===type)+'">'+
       (type==='all'?'':'<i data-tc-color="'+type+'"></i>')+label+'</button>').join('');
@@ -246,8 +259,8 @@
       '<div class="tc-row"><button type="button" data-tc-action="prev" aria-label="Mês anterior">‹</button><h2>'+html(name)+'</h2><button type="button" data-tc-action="next" aria-label="Próximo mês">›</button></div>'+
       '<div class="tc-grid">'+grid+'</div>'+
       '<div class="tc-actions"><button type="button" data-tc-action="today">Hoje</button><button type="button" data-tc-action="month" aria-pressed="'+(!late&&!day)+'">Mês inteiro</button>'+
-      '<button type="button" data-tc-action="late" aria-pressed="'+late+'">Atrasos ('+overdue.length+')</button></div></section>'+
-      '<section class="tc-card tc-agenda"><div class="tc-row"><h2 aria-live="polite">'+heading+'</h2><span>'+shown.length+(shown.length===1?' evento':' eventos')+'</span></div>'+agenda+'</section></div>';
+      '<button type="button" data-tc-action="late" aria-pressed="'+late+'">Atrasos ('+countLabel+')</button></div></section>'+
+      '<section class="tc-card tc-agenda"><div class="tc-row"><h2 aria-live="polite">'+heading+'</h2><span>'+total+'</span></div>'+agenda+'</section></div>';
   }
 
   function select(event){

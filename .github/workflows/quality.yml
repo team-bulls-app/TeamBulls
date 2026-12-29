@@ -33,6 +33,8 @@ jobs:
           node scripts/student-workflow-check.mjs
           node scripts/trainer-calendar-capacity-check.mjs
           node scripts/device-timings-check.mjs
+          node scripts/manual-migration-check.mjs
+          node scripts/report-outbox-storage-check.mjs
           node scripts/session-variant-protocol-check.mjs
           node scripts/session-variant-protocol-browser-check.mjs
           node scripts/runtime-home-recovery-browser-check.mjs

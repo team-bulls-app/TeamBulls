@@ -2,7 +2,7 @@
 (()=>{
   'use strict';
   if(window.TeamBullsSyncHealth)return;
-  const version='10.10.77-health2',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
+  const version='10.10.77-health3',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
   const day=86400000,retention=30*day,deviceLimit=12;
   const queues=[
     ['reports','Relatórios'],['drafts','Backup de rascunhos'],['sets','Séries'],
@@ -80,15 +80,16 @@
     return {available:true,pending:pending.length,failed:missing===null?-1:failed+missing};
   }
   async function collect(scope){
-    const [reports,drafts,setsReady,meals]=await Promise.all([
+    const [reports,drafts,setsReady,workoutsReady,meals]=await Promise.all([
       bounded(()=>reportStats(scope.uid),5500).catch(()=>null),
       bounded(()=>window.TeamBullsCloudDrafts?.summary?.(),5500).catch(()=>null),
       bounded(async()=>{await window.TeamBullsSessionPerformance?.ready?.(scope.uid);return true;},5500).catch(()=>false),
+      bounded(async()=>await window.TeamBullsWorkoutCompletion?.ready?.(scope.uid)!==false,5500).catch(()=>false),
       freeMealStats(scope).catch(()=>null)
     ]);
     if(session('student')?.key!==scope.key)return null;
     const stats=window.TeamBullsSupportDiagnostics?.syncStats?.()||{};
-    const groups={reports,drafts,sets:setsReady&&stats.sessions,workouts:stats.workouts,foods:stats.foods,
+    const groups={reports,drafts,sets:setsReady&&stats.sessions,workouts:workoutsReady&&stats.workouts,foods:stats.foods,
       meals:meals===undefined?stats.freeMeals:meals};
     const counters={};
     for(const [name] of queues){
@@ -169,12 +170,13 @@
     generation++;owner='';rows=[];filter=-1;
     if(!screen)return;
     find('input').value='';
+    find('.sh-area').value='';
     for(const selector of ['.sh-stats','.sh-list','.sh-status'])find(selector).replaceChildren();
   }
   function parseDevice(doc,now){
     const data=doc.data(),at=millis(data.updatedAt);
     if(!at||at<now-retention)return null;
-    const values=queues.map(([key,label])=>({label,pending:count(data[key+'Pending']),failed:count(data[key+'Failed'])}));
+    const values=queues.map(([key,label])=>({key,label,pending:count(data[key+'Pending']),failed:count(data[key+'Failed'])}));
     const stale=now-at>day||at>now+300000;
     return {at,values,stale};
   }
@@ -186,7 +188,8 @@
     const failed=total('failed'),pending=total('pending');
     const partial=limited||devices.length!==fresh.length||values.some(value=>value.pending<0||value.failed<0);
     const state=failed?0:pending?1:!fresh.length?2:partial?3:4;
-    return {...student,devices,state,failed,pending,partial,failedRead,limited};
+    const areas=queues.filter(([key])=>values.some(value=>value.key===key&&(value.failed>0||value.pending>0)));
+    return {...student,devices,state,failed,pending,partial,failedRead,limited,areas,search:normalize(student.name)};
   }
   function detail(device,index){
     const section=node('section','sh-device');
@@ -214,6 +217,7 @@
     if(row.failed)totals.push('Falhas '+row.failed);
     if(row.partial&&row.state<2)totals.push('Leitura parcial');
     if(totals.length)identity.append(node('small','sh-alert',totals.join(' · ')));
+    if(row.areas.length)identity.append(node('small','',row.areas.map(([,label])=>label).join(' · ')));
     card.append(summary);
     card.addEventListener('toggle',()=>{
       if(!card.open||card.childElementCount>1||!current(generation))return;
@@ -226,17 +230,36 @@
   function render(){
     if(!current(generation))return;
     const search=normalize(find('input').value),stats=find('.sh-stats'),list=find('.sh-list');
+    const area=find('.sh-area').value,token=generation;
+    const subset=area?rows.filter(row=>row.areas.some(([key])=>area===key)):rows;
     stats.replaceChildren();
     ['Todos',...heading].forEach((label,index)=>{
-      const key=index-1,amount=key<0?rows.length:rows.filter(item=>item.state===key).length;
+      const key=index-1,amount=key<0?subset.length:subset.filter(item=>item.state===key).length;
       const button=node('button','sh-state-'+key);
       button.type='button';button.setAttribute('aria-pressed',String(key===filter));
       button.append(node('b','',String(amount)),node('span','',label));
       button.addEventListener('click',()=>{filter=key;render();stats.children[index].focus();});
       stats.append(button);
     });
-    const matches=rows.filter(row=>(filter===-1||row.state===filter)&&normalize(row.name).includes(search));
-    list.replaceChildren(...matches.map(studentCard));
+    const matches=subset.filter(row=>(filter===-1||row.state===filter)&&row.search.includes(search));
+    list.replaceChildren();
+    let shown=0;
+    const more=node('button','btn-ghost sh-more');
+    more.type='button';
+    function appendPage(){
+      if(!current(token))return;
+      const cards=matches.slice(shown,shown+40).map(studentCard);
+      shown+=cards.length;
+      more.remove();
+      list.append(...cards);
+      if(shown<matches.length){
+        more.textContent='Mostrar mais · '+shown+' de '+matches.length;
+        list.append(more);
+      }
+      if(shown>40)cards[0]?.querySelector('summary')?.focus({preventScroll:true});
+    }
+    more.addEventListener('click',appendPage);
+    appendPage();
     if(!matches.length)list.append(node('p','sh-empty',rows.length?'Nenhum aluno neste filtro.':'Nenhum aluno ativo encontrado.'));
   }
   async function refresh(){
@@ -248,7 +271,11 @@
     button.disabled=true;
     rows=[];find('.sh-list').replaceChildren();find('.sh-stats').replaceChildren();
     status.textContent='Consultando alunos ativos…';
-    const read=query=>bounded(()=>query.get({source:'server'}),10000);
+    const read=async query=>{
+      const data=await bounded(()=>query.get({source:'server'}),10000);
+      if(data?.metadata?.fromCache||!Array.isArray(data?.docs))throw new Error('Consulta não confirmada.');
+      return data;
+    };
     try{
       if(navigator.onLine===false)throw new Error('offline');
       const users=await read(db.collection('users').where('trainerId','==',scope.uid).where('role','==','student'));
@@ -268,7 +295,10 @@
           try{
             const snapshot=await read(devices(student.uid).orderBy('updatedAt','desc').limit(deviceLimit+1));
             row=result(student,snapshot.docs);
-          }catch{row=result(student,[],true);}
+          }catch(error){
+            if(['permission-denied','unauthenticated'].includes(error?.code))throw error;
+            row=result(student,[],true);
+          }
           if(!current(token))return;
           rows.push(row);
           status.textContent=`Consultando alunos · ${rows.length} de ${students.length}`;
@@ -281,10 +311,17 @@
       status.textContent='Consulta em '+dateFormat.format(new Date())+' · Brasília'+(errors?' · Consultas indisponíveis '+errors:'');
       render();
       return true;
-    }catch{
-      if(current(token))status.textContent='Não foi possível consultar a nuvem. Verifique sua conexão e tente atualizar.';
+    }catch(error){
+      if(current(token)){
+        const denied=['permission-denied','unauthenticated'].includes(error?.code);
+        clear();button.disabled=false;
+        status.textContent=denied?'Acesso alterado. Atualize para conferir a carteira.':'Não foi possível consultar a nuvem. Verifique sua conexão e tente atualizar.';
+      }
       return false;
-    }finally{if(current(token))button.disabled=false;}
+    }finally{
+      if(current(token))button.disabled=false;
+      else if(token===generation&&owner!==session('trainer')?.key)clear();
+    }
   }
   function open(){
     if(!session('trainer')||typeof showScreen!=='function')return false;
@@ -298,10 +335,14 @@
           <p>O aparelho informa as filas ao abrir o app ou recuperar a conexão. Leituras com mais de 24 horas ficam fora das contagens.</p>
           <div class="sh-status" role="status"></div><div class="sh-stats" aria-label="Filtrar alunos por situação"></div>
           <input type="search" maxlength="100" autocomplete="off" aria-label="Buscar aluno" placeholder="Buscar aluno">
+          <select class="sh-area form-input" aria-label="Pendências e falhas por área"><option value="">Todas as áreas</option></select>
           <p>Abra um aluno para ver as filas por aparelho. Uma falha também pode contar como pendência. O traço indica dado indisponível.</p>
           <div class="sh-list"></div>
         </div></main>`;
       document.getElementById('app').append(screen);
+      const area=find('.sh-area');
+      for(const [key,label] of queues)area.append(new Option(label+' com pendência ou falha',key));
+      area.addEventListener('change',()=>{filter=-1;if(!find('.sh-refresh').disabled)render();});
       find('.btn-icon').addEventListener('click',()=>{if(session('trainer'))goTrainer();});
       find('.sh-refresh').addEventListener('click',refresh);
       find('input').addEventListener('input',()=>{if(!find('.sh-refresh').disabled)render();});
@@ -326,7 +367,8 @@
         .sh-body h1{font:800 27px/1.1 'Barlow Condensed',sans-serif;margin:0 0 8px}
         .sh-body p,.sh-status,.sh-body small{display:block;color:var(--text-dim,#adaba9);font:400 14px/1.45 'Barlow',sans-serif;margin:6px 0}
         .sh-status{font-size:13px}.sh-refresh{margin-left:auto;min-height:40px}
-        .sh-body input{width:100%;font-size:16px;min-height:44px}
+        .sh-body input,.sh-area,.sh-more{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font-size:16px;min-height:44px}
+        .sh-area,.sh-more{margin-top:10px}
         .sh-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:16px 0}
         .sh-stats button,.sh-student{background:var(--card,#171413);border:1px solid var(--border-l,#3d3232);border-radius:10px;color:var(--text,#f2eeee)}
         .sh-stats button{cursor:pointer;text-align:left;padding:10px;font:600 14px/1.15 'Barlow',sans-serif}

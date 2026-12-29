@@ -43,15 +43,20 @@ async function setup(page){
     });
     function query(name,id='',where=[]){
       return {
-        where:(key,op,value)=>query(name,id,[...where,[key,value]]),
+        where:(key,op,value)=>query(name,id,[...where,[key,value,op]]),
         doc:key=>query(name,key),
         collection:key=>query(key),
         async get({source}){
           reads.push({name,id,where,source});
           if(window.gate)await window.gate;
           if(failures.includes(name))throw new Error('offline');
-          if(id)return {exists:!!records[name][id],data:()=>records[name][id]};
-          return {docs:Object.entries(records[name]).filter(([,row])=>where.every(([field,value])=>row[field]===value)).map(([id,row])=>({id,data:()=>row}))};
+          if(window.denied===name)throw Object.assign(new Error('negado'),{code:'permission-denied'});
+          const metadata={hasPendingWrites:window.pending===name};
+          if(id)return {metadata,exists:!!records[name][id],data:()=>records[name][id]};
+          return {metadata,docs:Object.entries(records[name]).filter(([key,row])=>where.every(([field,value,op])=>{
+            const actual=field==='__name__'?key:row[field];
+            return op==='in'?value.includes(actual):actual===value;
+          })).map(([id,row])=>({id,data:()=>row}))};
         }
       };
     }
@@ -168,4 +173,69 @@ test('a consulta iniciada na véspera é refeita se a data mudar durante a leitu
   });
   await expect(page.locator('[aria-current="date"]')).toHaveAttribute('data-tc-day','2026-12-17');
   expect(await page.evaluate(()=>reads.filter(item=>item.name==='users').length)).toBe(2);
+});
+
+test('um único prazo de hoje preserva a quantidade de semanas vencidas da ficha',async({page})=>{
+  await setup(page);
+  await page.evaluate(()=>{
+    records.weeklyCheckins={};
+    records.checkinSchedules.b.nextDueDate='2026-12-02';
+    return TeamBullsTrainerCalendar.open();
+  });
+  await page.locator('[data-tc-person]').selectOption('b');
+  await page.locator('[data-tc-kind="report"]').click();
+  const late=page.locator('[data-tc-action="late"]');
+  await expect(late).toHaveText('Atrasos (2)');
+  await late.click();
+  await expect(page.locator('.tc-agenda button')).toHaveCount(1);
+  await expect(page.locator('.tc-agenda h3')).toHaveText('Hoje · 16/12/2026');
+  await expect(page.locator('.tc-agenda button')).toContainText('Relatório semanal · 2 em atraso');
+  await page.evaluate(()=>{window.pending='questionnaires';});
+  await page.locator('[data-tc-refresh]').click();
+  await expect(late).toHaveText('Atrasos (?)');
+  await expect(page.locator('.tc-agenda')).toContainText('Contagem parcial');
+  await expect(page.locator('.tc-agenda')).not.toContainText(/Relatório semanal|Nenhum evento/);
+  await page.evaluate(()=>{window.pending='';});
+  await page.locator('[data-tc-refresh]').click();
+  await expect(late).toHaveText('Atrasos (2)');
+});
+
+test.describe('agenda consultada de outro fuso',()=>{
+  test.use({timezoneId:'Pacific/Auckland'});
+  test('mensal liberado antes do prazo, entrega em Brasília e perda de vínculo em lote',async({page})=>{
+    await setup(page);
+    await page.evaluate(()=>{
+      window.firebase={firestore:{FieldPath:{documentId:()=>'__name__'}}};
+      window.reportToday=()=>'2027-01-28';
+      records.protocolReviewSchedules.a.startDate='2027-01-01';
+      Object.assign(records.questionnaires.m,{dueDate:'2027-01-31',earlyReleaseAt:'2027-01-28T12:00:00Z'});
+      return TeamBullsTrainerCalendar.open();
+    });
+    await page.locator('[data-tc-person]').selectOption('a');
+    await page.locator('[data-tc-kind="report"]').click();
+    const agenda=page.locator('.tc-agenda'),refresh=page.locator('[data-tc-refresh]');
+    await expect(agenda.locator('button')).toHaveCount(1);
+    await expect(agenda).toContainText('Relatório mensal');
+    await expect(agenda).toContainText('Liberado');
+    await expect(agenda.locator('h3')).toHaveText('31/01/2027');
+    expect(await page.evaluate(()=>reads.filter(row=>row.where[0]?.[2]==='in').length)).toBe(4);
+    await page.evaluate(()=>{
+      Object.assign(records.questionnaires.m,{answered:true,answeredAt:'2027-01-29T01:10:00Z',submittedDate:'2027-01-07'});
+    });
+    await refresh.click();
+    await expect(agenda).toContainText('Mensal entregue');
+    await expect(agenda.locator('h3')).toHaveText('Hoje · 28/01/2027');
+    await page.locator('[data-tc-action="next"]').click();
+    await expect(agenda.locator('h3')).toHaveText(['04/02/2027','28/02/2027']);
+    await page.evaluate(()=>{window.denied='checkinSchedules';});
+    await refresh.click();
+    await expect(page.locator('[data-tc-status]')).toContainText('Não foi possível');
+    await expect(page.locator('[data-tc-body]')).toBeEmpty();
+    await expect(page.locator('[data-tc-person] option')).toHaveCount(0);
+    await page.evaluate(()=>{window.denied='';delete records.users.a;});
+    await refresh.click();
+    await expect(page.locator('[data-tc-person] option')).toHaveCount(2);
+    await expect(page.locator('[data-tc-person]')).not.toContainText('Ana');
+    await expect(agenda).not.toContainText('Ana');
+  });
 });

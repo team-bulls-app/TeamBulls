@@ -28,13 +28,23 @@
   const progressKey=uid=>'workout-progress:'+String(uid);
   const fallbackKey=uid=>'team_bulls_workout_progress_v2_'+encodeURIComponent(uid);
   const guideKey=uid=>'team_bulls_guided_workout_v1_'+encodeURIComponent(uid);
-  const snapshots=new Map(),progressLoads=new Map();
+  const snapshots=new Map(),progressLoads=new Map(),verifiedProgress=new Map();
+  const sessionRevision=()=>typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
+  const usesIndexed=()=>typeof openMediaDb==='function'&&'indexedDB' in window;
   let progressChannel=null;
   try{if(typeof BroadcastChannel==='function')progressChannel=new BroadcastChannel('team-bulls-workout-progress-v2');}catch(error){}
-  function readJson(key){
-    try{return JSON.parse(localStorage.getItem(key)||'null');}catch(error){return null;}
+  function readJson(key,check){
+    try{
+      const raw=localStorage.getItem(key);
+      if(raw==null)return null;
+      const value=JSON.parse(raw);
+      if(isRecord(value))return value;
+    }catch(error){}
+    if(check)check.available=false;
+    return null;
   }
   const isRecord=value=>value&&typeof value==='object'&&!Array.isArray(value);
+  const validCopy=(value,uid)=>value?.uid===uid&&Number.isSafeInteger(value.revision)&&value.revision>0&&isRecord(value.states)&&isRecord(value.completions);
   function validGuide(guide,uid){
     return guide?.uid===uid&&guide.id&&validDate(guide.date)&&Array.isArray(guide.done)&&Array.isArray(guide.deferred)?guide:null;
   }
@@ -55,18 +65,19 @@
     const lastFinish=(other.lastFinish?.completedAtMs||0)>(latest.lastFinish?.completedAtMs||0)?other.lastFinish:latest.lastFinish;
     return {...latest,lastFinish,guide:guideSource.guide,guideRevision:guideSource.guideRevision,states:merge(latest.states,other.states),completions:merge(latest.completions,other.completions)};
   }
-  function latestProgress(uid,...candidates){
+  function latestProgress(uid,check,...candidates){
     const valid=candidates.filter(value=>value?.uid===uid&&value.revision>0).sort((a,b)=>b.revision-a.revision);
     if(valid.length)return valid.reduce(mergeProgress);
-    return progressData({...readJson(storageKey(uid)),guide:readJson(guideKey(uid))},uid);
+    return progressData({...readJson(storageKey(uid),check),guide:readJson(guideKey(uid),check)},uid);
   }
-  function readLocal(uid){
+  function readLocal(uid,check,...extra){
     if(!uid)return progressData(null,uid);
-    const fallback=readJson(fallbackKey(uid));
-    return latestProgress(uid,snapshots.get(uid),fallback?.uid===uid?progressData(fallback,uid):null);
+    const fallback=readJson(fallbackKey(uid),check);
+    if(check&&fallback&&!validCopy(fallback,uid))check.available=false;
+    return latestProgress(uid,check,...extra,snapshots.get(uid),validCopy(fallback,uid)?progressData(fallback,uid):null);
   }
   async function progressTransaction(uid,write,callback){
-    if(typeof openMediaDb!=='function')return null;
+    if(!usesIndexed())return null;
     let database;
     try{database=await withTimeout(openMediaDb(),2500,'abrir progresso do treino');}catch(error){return null;}
     if(!database)return null;
@@ -81,29 +92,49 @@
         request.onsuccess=()=>{
           try{
             const value=request.result;
-            result=callback(value?.uid===uid?progressData(value,uid):null);
+            if(value!==undefined&&!validCopy(value,uid)){tx.abort();return;}
+            result=callback(value?progressData(value,uid):null);
             if(write&&result?.next)store.put(result.next,key);
           }catch(error){tx.abort();}
         };
         // Abortar a transação evita confirmar um fallback enquanto a gravação
         // original ainda pode ser aplicada.
-        timer=setTimeout(()=>{try{tx.abort();}catch(error){}},2500);
+        timer=setTimeout(()=>{try{tx.abort();finish(null);}catch(error){if(!write)finish(null);}},2500);
       }catch(error){finish(null);}
     });
   }
   function ensureProgress(uid){
-    if(!uid)return Promise.resolve(null);
-    if(progressLoads.has(uid))return progressLoads.get(uid);
-    const pending=progressTransaction(uid,false,indexed=>latestProgress(uid,indexed,readLocal(uid))).then(snapshot=>{
-      const value=latestProgress(uid,snapshot,readLocal(uid));snapshots.set(uid,value);return value;
-    }).finally(()=>progressLoads.delete(uid));
-    progressLoads.set(uid,pending);
+    if(!uid)return Promise.resolve(false);
+    const revision=sessionRevision(),running=progressLoads.get(uid);
+    if(running&&running.revision===revision)return running.pending;
+    // A leitura sem registro é válida. Uma transação que nem chegou a ler não é.
+    const pending=progressTransaction(uid,false,indexed=>({indexed})).then(result=>{
+      if(revision!==sessionRevision())return false;
+      const check={available:!!result||!usesIndexed()};
+      const value=readLocal(uid,check,result?.indexed);
+      snapshots.set(uid,value);
+      if(check.available)verifiedProgress.set(uid,revision);
+      else verifiedProgress.delete(uid);
+      return check.available;
+    }).finally(()=>{if(progressLoads.get(uid)?.pending===pending)progressLoads.delete(uid);});
+    progressLoads.set(uid,{revision,pending});
     return pending;
+  }
+  function ownProgress(uid){
+    if(!uid||uid!==ownerUid()||currentUser()?.role==='trainer')return false;
+    return mode()!=='cloud'||(typeof auth!=='undefined'&&auth?.currentUser?.uid===uid);
+  }
+  async function ready(uid=ownerUid()){
+    if(!ownProgress(uid))return false;
+    const revision=sessionRevision();
+    return await ensureProgress(uid)&&revision===sessionRevision()&&ownProgress(uid);
   }
   async function mutateProgress(uid,mutate){
     let observed=null;
     const apply=previous=>{
-      observed=latestProgress(uid,previous,readLocal(uid));
+      const check={available:true};
+      observed=readLocal(uid,check,previous);
+      if(!check.available)return {status:'unavailable',snapshot:observed};
       const draft={...observed,states:{...observed.states},completions:{...observed.completions}};
       if(!mutate(draft))return {status:'unchanged',snapshot:observed};
       draft.revision=Math.max(Date.now(),observed.revision+1);
@@ -112,6 +143,9 @@
     };
     let result=await progressTransaction(uid,true,apply);
     if(!result){
+      // Se a leitura principal falhou, não substitua um treino que pode estar
+      // apenas no IndexedDB. O espelho continua disponível após erro de escrita.
+      if(usesIndexed()&&!observed){verifiedProgress.delete(uid);return 'unavailable';}
       result=apply(observed);
       if(result.next){
         try{localStorage.setItem(fallbackKey(uid),JSON.stringify(result.next));}
@@ -119,7 +153,8 @@
       }
     }
     const next=result.next||result.snapshot;
-    snapshots.set(uid,latestProgress(uid,next,readLocal(uid)));
+    snapshots.set(uid,readLocal(uid,null,next));
+    if(result.status==='unavailable')verifiedProgress.delete(uid);
     if(result.status==='saved')progressChannel?.postMessage(uid);
     return result.status;
   }
@@ -177,8 +212,7 @@
   async function syncStudentProgress(uid){
     const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
     const current=()=>mode()==='cloud'&&shouldSync(uid)&&(revision===null||revision===AUTH_STATE_REVISION)&&auth?.currentUser?.uid===uid;
-    await ensureProgress(uid);
-    if(!current())return false;
+    if(!await ready(uid)||!current())return false;
     const data=readLocal(uid),lookups=new Map();
     let ok=true;
     for(const [bucket,collection] of [['states','workoutCycleStates'],['completions','workoutCompletions']]){
@@ -224,8 +258,7 @@
     const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
     const current=()=>ownerUid()===uid&&(revision===null||revision===AUTH_STATE_REVISION);
     const promise=(async()=>{
-      await ensureProgress(uid);
-      if(!current())return false;
+      if(!await ready(uid)||!current())return false;
       if(mode()!=='cloud'||navigator.onLine===false){cycleLoadedAt.set(key,Date.now());return true;}
       try{
         const [states,completions]=await Promise.all([
@@ -235,7 +268,7 @@
         if(!current()||mode()!=='cloud')return false;
         const startDate=cycleStartDate(workout),cloudState=states.find(item=>item.studentUid===uid&&item.startDate===startDate);
         const days=new Map(workoutDays(workout).map(day=>[String(day.id),day]));
-        await mutateProgress(uid,local=>{
+        const saved=await mutateProgress(uid,local=>{
           if(!current()||mode()!=='cloud')return false;
           const cycle=cycleKey(workout);
           if(cloudState){
@@ -253,6 +286,7 @@
           }
           return true;
         });
+        if(saved==='unavailable')return false;
         if(current())void syncPending(uid).catch(()=>{});
         return true;
       }catch(error){
@@ -359,7 +393,14 @@
     showToast(synced?'✓ Progresso do treino sincronizado':'O progresso continua salvo neste aparelho. Tente sincronizar de novo.',!synced);
     return synced;
   }
-  function diagnostics(){const data=readLocal(ownerUid()),items=[...Object.values(data.states),...Object.values(data.completions)],pending=items.filter(item=>item?.pendingSync),failed=pending.filter(item=>!!item.syncError);return{pending:pending.length,failed:failed.length};}
+  function diagnostics(){
+    const uid=ownerUid(),unknown={available:false,pending:0,failed:0};
+    if(!ownProgress(uid)||progressLoads.has(uid)||verifiedProgress.get(uid)!==sessionRevision())return unknown;
+    const check={available:true},data=readLocal(uid,check);
+    if(!check.available)return unknown;
+    const pending=[...Object.values(data.states),...Object.values(data.completions)].filter(item=>item?.pendingSync);
+    return {available:true,pending:pending.length,failed:pending.filter(item=>!!item.syncError).length};
+  }
 
   function readGuide(uid=ownerUid()){
     return uid&&currentUser()?.role!=='trainer'?readLocal(uid).guide:null;
@@ -491,8 +532,9 @@
   }
   async function startGuidedFromHome(allowRest=false){
     const uid=ownerUid();
-    await ensureProgress(uid);
-    if(ownerUid()!==uid||activeScreenId()!=='screen-home')return false;
+    const loaded=await ready(uid);
+    if(!ownProgress(uid)||activeScreenId()!=='screen-home')return false;
+    if(!loaded){showToast('Não foi possível ler o progresso neste aparelho. Tente iniciar novamente.',true);return false;}
     if(readGuide(uid))return resumeGuided();
     const workout=homeWorkout();
     if(!workout||!studentCanComplete(uid)||!beginAction('begin-guided'))return false;
@@ -533,8 +575,9 @@
     const navigation=typeof NAVIGATION_SEQ==='number'?NAVIGATION_SEQ:null;
     const current=()=>ownerUid()===uid&&CUR_WORKOUT===workout?.id&&CUR_DAY===dayName&&activeScreenId()==='screen-day'&&
       (authRevision===null||authRevision===AUTH_STATE_REVISION)&&(navigation===null||navigation===NAVIGATION_SEQ);
-    await ensureProgress(uid);
-    if(!current())return false;
+    const loaded=await ready(uid);
+    if(!current()||!ownProgress(uid))return false;
+    if(!loaded){showToast('Não foi possível ler o progresso neste aparelho. Tente iniciar novamente.',true);return false;}
     const day=workoutDays(workout).find(item=>normalizedDay(item.name)===normalizedDay(dayName)),guide=readGuide(uid);
     if(guide)return sameDay(guide,workout,day)?resumeGuided():false;
     if(!day||!studentCanComplete(uid)||!beginAction('begin-guided'))return false;
@@ -1372,9 +1415,14 @@
   if(progressChannel)progressChannel.onmessage=event=>refreshFromStorage(event.data);
   window.addEventListener('pageshow',()=>refreshFromStorage(ownerUid()));
   window.TeamBullsWorkoutCompletion=Object.freeze({
-    syncItems:()=>{const owner=ownerUid();return owner?[...Object.entries(readLocal(owner).states),...Object.entries(readLocal(owner).completions)].map(([id,entry])=>({id,type:'workout',label:entry.dayName||'Progresso do protocolo',date:entry.completedDate,status:entry.pendingSync?(entry.syncError?'failed':'pending'):'confirmed'})):[];},
+    syncItems:()=>{
+      const owner=ownerUid();
+      if(!ownProgress(owner))return [];
+      const data=readLocal(owner);
+      return [...Object.entries(data.states),...Object.entries(data.completions)].map(([id,entry])=>({id,type:'workout',label:entry.dayName||'Progresso do protocolo',date:entry.completedDate,status:entry.pendingSync?(entry.syncError?'failed':'pending'):'confirmed'}));
+    },
     retry:async id=>{const owner=ownerUid(),data=readLocal(owner);if(!owner||!(data.states[id]||data.completions[id]))return false;return syncPending(owner);},
-    currentWeek,renderStudentDay,retrySync,syncPending,diagnostics,dietForDate,
+    currentWeek,renderStudentDay,retrySync,syncPending,ready,diagnostics,dietForDate,
     startGuidedWorkout,startGuidedFromHome,resumeGuided,pauseGuided,cancelGuided,finishGuided,
     guidedRestKey,startGuidedRest,displayRest,registerGuided,finishExercise,postponeExercise,resumeWaitingExercise,guidedVideo,selectGuidedVariant,showGuidedHistory,showFullDay,dayState,
     updateGuidedWeekForWorkout,selectGuidedWeek,sessionWeekOverride,setSessionWeek,awaitSessionWeek

@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox4';
+  const version='10.10.76-reportoutbox5';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const weeklyRetryPolicy=2;
   const storage=()=>window.TeamBullsWorkflowStorage;
@@ -98,7 +98,11 @@
       for(const row of rows){
         if(owner()!==uid||!transport.active()||!online())break;
         const target=scope(uid,row.id);
-        const job=await storage().get(target);
+        // Após uma suspensão, o banco principal pode falhar e a reserva conter
+        // uma versão mais antiga. Retome apenas este item na próxima tentativa.
+        let job;
+        try{job=await storage().get(target,{requireRead:true});}
+        catch{retry=true;continue;}
         if(owner()!==uid||!transport.active()||!online())break;
         // A lista já viu o trabalho. Uma leitura local interrompida não remove a pendência.
         if(!job){retry=true;continue;}
@@ -107,11 +111,11 @@
           const result=await transport.send(job);
           if(owner()!==uid)break;
           if(result==='confirmed'){
-            const removed=await storage().remove(target);
+            const removed=await storage().remove(target,{expectedDelivery:job});
             delivered=removed||delivered;
             retry=!removed||retry;
           }else if(result?.state==='blocked'){
-            const saved=await storage().put(target,{...job,status:'report-blocked',reason:result.reason,retryPolicy:weeklyRetryPolicy});
+            const saved=await storage().put(target,{...job,status:'report-blocked',reason:result.reason,retryPolicy:weeklyRetryPolicy},{expectedDelivery:job});
             if(!saved?.ok||!saved.media)retry=true;
           }else retry=true;
         }catch{retry=true;}
@@ -164,10 +168,12 @@
     if(!uid||!transport?.active()||!storage())return false;
     const target=scope(uid,id);
     const resume=async()=>{
-      const job=await storage().get(target);
+      let job;
+      try{job=await storage().get(target,{requireRead:true});}
+      catch{wake();return false;}
       if(owner()!==uid||job?.source!==source||job.status==='report-incomplete')return false;
       if(job.status==='report-blocked'){
-        const result=await storage().put(target,{...job,status:'report-queued',reason:''});
+        const result=await storage().put(target,{...job,status:'report-queued',reason:''},{expectedDelivery:job});
         if(!result?.ok||!result.media)return false;
       }
       wake();return true;

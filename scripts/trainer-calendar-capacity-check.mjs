@@ -12,7 +12,7 @@ function setup({batch=true}={}){
   const callbacks={},elements=new Map();
   const node=key=>{
     if(!elements.has(key))elements.set(key,{
-      value:'',innerHTML:'',appendChild(){},parentElement:{appendChild(){}},classList:{contains:()=>true},
+      value:'',innerHTML:'',appendChild(){},parentElement:{appendChild(){}},classList:{contains:()=>true,remove(){}},
       addEventListener:(name,fn)=>{callbacks[key+name]=fn;},querySelector:node,
       replaceChildren(...options){this.innerHTML='';this.options=options;this.value='';}
     });
@@ -27,9 +27,11 @@ function setup({batch=true}={}){
       reads.push({name,id,where,source});
       peak=Math.max(peak,++inFlight);
       try{
+        if(name!=='users'&&context.afterRoster)await context.afterRoster;
         await context.gate;
         if(name===context.deny)throw Object.assign(new Error('negado'),{code:'permission-denied'});
         if(name===context.cached)return {metadata:{fromCache:true},docs:[]};
+        if(name===context.unconfirmed)return {metadata:{hasPendingWrites:true},docs:[]};
         if(name==='users')return {docs:users};
         if(name==='payments')return {docs:[]};
         const [key,op,filter]=where[0]||[];
@@ -63,6 +65,7 @@ function setup({batch=true}={}){
   context.window=context;
   vm.runInContext(source,context);
   return {open:context.TeamBullsTrainerCalendar.open,reads,callbacks,context,peak:()=>peak,
+    people:()=>node('[data-tc-person]').options?.length||0,
     body:()=>node('[data-tc-body]').innerHTML,status:()=>node('[data-tc-status]').textContent};
 }
 
@@ -108,3 +111,28 @@ release();
 assert.equal(await operation,false);
 assert.equal(changed.body(),'');
 assert.equal(changed.reads.length,1);
+// O vencimento atual ocorre hoje, mas há três períodos anteriores em atraso.
+// Continuamos mostrando uma linha por pedido, mais os extras ainda em aberto.
+const dueToday=setup();
+dueToday.context.computeCheckinRequest=()=>({pending:true,dueDate:'2026-12-16',overdueCount:3});
+assert.equal(await dueToday.open(),true);
+assert.match(dueToday.body(),/6000 eventos/);
+assert.ok(dueToday.body().includes('Atrasos (4800)'),'Preservar a contagem acumulada da ficha, inclusive no dia do vencimento');
+const unconfirmed=setup();
+unconfirmed.context.unconfirmed='questionnaires';
+assert.equal(await unconfirmed.open(),true);
+assert.match(unconfirmed.status(),/Dados incompletos/);
+assert.ok(!unconfirmed.body().includes('Atrasos (0)'),'Uma consulta não confirmada não prova que não há atrasos');
+assert.ok(!unconfirmed.body().includes('Relatório semanal'),'Não liberar a próxima semana sem saber se o mensal foi entregue');
+// A conta mudou depois de os nomes terem sido exibidos e antes da resposta
+// das consultas agrupadas, sem aguardar o próximo aviso de troca de tela.
+const expired=setup();
+expired.context.afterRoster=new Promise(resolve=>{release=resolve;});
+const pending=expired.open();
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(expired.people(),ids.length+1);
+expired.context.auth.currentUser=null;
+release();
+assert.equal(await pending,false);
+assert.equal(expired.people(),0);
+assert.equal(expired.body(),'');

@@ -143,6 +143,109 @@ vm.runInContext(read('modules/student-training-calendar-v10_10_70.js'),progress)
 const api=progress.window.TeamBullsWorkoutCompletion;
 const storeKey='team_bulls_workout_progress_v2_student';
 const guide=()=>JSON.parse(stored.get(storeKey)||'null')?.guide;
+// A cópia local pode continuar gravável mesmo quando não conseguimos lê-la.
+// Não substituir o conteúdo, publicar fila vazia nem confirmar uma sincronização.
+{
+  const saved=JSON.stringify({uid:'student',revision:3,states:{},completions:{
+    local:{studentUid:'student',dayName:'Treino anterior',pendingSync:true,syncError:'offline'}
+  }});
+  const disk=new Map([[storeKey,saved]]);
+  let unreadable=true,opens=0,release,canOpen=false,abortWrite=false;
+  let indexed={uid:'student',revision:4,states:{},completions:{
+    primary:{studentUid:'student',dayName:'Treino no banco',pendingSync:true}
+  }};
+  const transaction=mode=>{
+    let next=null,aborted=false;
+    const tx={
+      abort(){aborted=true;queueMicrotask(()=>tx.onabort());},
+      objectStore:()=>({
+        get(key){
+          const req={result:indexed};
+          queueMicrotask(()=>{
+            req.onsuccess();
+            if(aborted)return;
+            if(mode==='readwrite'&&abortWrite)return tx.abort();
+            if(next)indexed=next;
+            tx.oncomplete();
+          });
+          return req;
+        },
+        put(value){next=value;}
+      })
+    };
+    return tx;
+  };
+  const local=vm.createContext({...progress,window:{addEventListener(){},indexedDB:{}},navigator:{onLine:true},
+    setTimeout,clearTimeout,withTimeout:p=>p,
+    localStorage:{
+      getItem:key=>{if(key===storeKey&&unreadable)throw Error('read denied');return disk.get(key);},
+      setItem:(key,value)=>disk.set(key,value)
+    },
+    openMediaDb:async()=>{opens++;if(!canOpen)return null;return{transaction:(_store,mode)=>transaction(mode)};}
+  });
+  vm.runInContext(read('modules/student-training-calendar-v10_10_70.js'),local);
+  const workflow=local.window.TeamBullsWorkoutCompletion;
+  assert.equal(workflow.diagnostics().available,false);
+  assert.equal(await workflow.syncPending('student'),false);
+  assert.equal(workflow.diagnostics().available,false);
+  assert.equal(await workflow.startGuidedFromHome(),false);
+  assert.match(messages.at(-1),/ler o progresso/);
+  assert.equal(disk.get(storeKey),saved);
+  assert.equal(remote.size,0);
+  unreadable=false;
+  assert.equal(await workflow.ready('student'),false,'IndexedDB inacessível não é uma leitura vazia');
+  assert.equal(workflow.diagnostics().available,false);
+  canOpen=true;
+  const connect=local.openMediaDb;
+  local.openMediaDb=async()=>{await new Promise(resolve=>{release=resolve;});return connect();};
+  const before=opens,first=workflow.ready('student'),second=workflow.ready('student');
+  assert.equal(workflow.diagnostics().available,false);
+  release();
+  assert.equal(await first,true);
+  assert.equal(await second,true);
+  assert.equal(opens,before+1,'Duas consultas simultâneas compartilham a mesma leitura');
+  assert.equal(workflow.diagnostics().pending,2);
+  assert.equal(workflow.diagnostics().failed,1);
+  local.auth={currentUser:null};
+  assert.equal(workflow.diagnostics().available,false);
+  assert.equal(await workflow.ready(),false);
+  assert.equal(workflow.syncItems().length,0);
+  local.auth=progress.auth;
+  const stale=workflow.ready('student');
+  local.AUTH_STATE_REVISION++;
+  local.CURRENT_USER={uid:'other',role:'student',status:'active'};
+  release();
+  assert.equal(await stale,false);
+  assert.equal(await workflow.ready('student'),false);
+  assert.equal(workflow.diagnostics().available,false);
+  local.CURRENT_USER=progress.CURRENT_USER;
+  local.openMediaDb=connect;
+  assert.equal(await workflow.ready(),true);
+  unreadable=true;
+  assert.equal(workflow.diagnostics().available,false);
+  assert.equal(await workflow.ready(),false);
+  unreadable=false;
+  assert.equal(await workflow.ready(),true);
+  assert.equal(workflow.diagnostics().pending,2);
+  const prior=indexed;
+  indexed={...prior,uid:'different'};
+  assert.equal(await workflow.ready(),false);
+  assert.equal(workflow.diagnostics().available,false);
+  indexed=undefined;
+  assert.equal(await workflow.ready(),true,'Leitura sem linha em IndexedDB é diferente de falha');
+  indexed=prior;
+  disk.set(storeKey,'{broken');
+  assert.equal(await workflow.startGuidedFromHome(),false);
+  assert.equal(disk.get(storeKey),'{broken');
+  disk.set(storeKey,saved);
+  local.navigator.onLine=false;
+  abortWrite=true;
+  assert.equal(await workflow.startGuidedFromHome(),true,'Erro de escrita após leitura íntegra permite salvar a cópia alternativa');
+  assert.equal(typeof JSON.parse(disk.get(storeKey)).guide.id,'string');
+  assert.equal(Object.keys(JSON.parse(disk.get(storeKey)).completions).length,2);
+  assert.equal(indexed.revision,4);
+  assert.equal(remote.size,0);
+}
 assert(await api.startGuidedFromHome());
 assert.equal(activeScreen,'screen-home','Starting at home must not navigate');
 assert.equal(guide().dayId,'day','Prior session selects the next unfinished day');
