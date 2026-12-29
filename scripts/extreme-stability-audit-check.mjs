@@ -78,14 +78,33 @@ for(const field of ['cacheExercises','cacheWorkouts']){
 }
 // Exercise the actual manual-sync button handler rather than a copied implementation.
 {
- const line=read('modules/v107-operations.js').split('\n').find(line=>line.includes('window.v107RunSync=async function()'));assert(line);
- const messages=[],saved=[],c={CURRENT_USER:{uid:'s',role:'student'},MODE:'cloud',navigator:{onLine:true},TB:{ensureCloud:async()=>true},
-   loading(){},migrateLocalToCloud:async()=>{},loadCloudHome:async()=>false,renderSync:async()=>{},storageSet:(...args)=>saved.push(args),showToast:message=>messages.push(message),alert:message=>messages.push(message),TeamBullsWorkoutCompletion:{syncPending:async()=>{}}};
+ const module=read('modules/v107-operations.js');
+ const line=module.slice(module.indexOf('  function syncIdentity()'),module.indexOf('  async function renderSync('))+
+   module.slice(module.indexOf('  let manualSync='),module.indexOf('  function updateTabVisibility()'));
+ assert(line.includes('window.v107RunSync=async function()'));
+ const messages=[],saved=[],clean={available:true,pending:0,failed:0};
+ const c={CURRENT_USER:{uid:'s',role:'student'},MODE:'cloud',navigator:{onLine:true},TB:{ensureCloud:async()=>true},
+   renderSequence:1,renderIsCurrent:token=>token===c.renderSequence,AUTH_STATE_REVISION:1,auth:{currentUser:{uid:'s'}},
+   loading(){},migrateLocalToCloud:async()=>true,loadCloudHome:async()=>false,renderSync:async()=>{},storageSet:(...args)=>saved.push(args),
+   showToast:message=>messages.push(message),alert:message=>messages.push(message),TeamBullsWorkoutCompletion:{syncPending:async()=>true},
+   TeamBullsSupportDiagnostics:{syncStats:()=>({sessions:clean,workouts:clean})}};
  c.window=c;vm.createContext(c);vm.runInContext(line,c);await c.v107RunSync();
  assert.equal(saved.length,0,'An unconfirmed refresh must not stamp a successful synchronization');
- assert(!messages.some(message=>message.includes('Sincronização concluída')));
- c.loadCloudHome=async()=>true;await c.v107RunSync();assert.equal(saved.length,1);assert(messages.some(message=>message.includes('Sincronização concluída')));
- c.CURRENT_USER={uid:'coach',role:'trainer'};c.VIEW_STUDENT={uid:'s'};c.renderTrainerStudent=async()=>false;await c.v107RunSync();assert.equal(saved.length,1,'An unconfirmed trainer refresh cannot stamp success either');
+ assert(!messages.some(message=>message.includes('sincronizados')));
+ c.loadCloudHome=async()=>true;assert(await c.v107RunSync());assert.equal(saved.length,1);assert(messages.some(message=>message.includes('Treinos sincronizados')));
+ for(const field of ['available','pending','failed']){
+   const original=clean[field];clean[field]=field==='available'?false:1;
+   assert.equal(await c.v107RunSync(),false);
+   assert.equal(saved.length,1);
+   clean[field]=original;
+ }
+ c.TeamBullsWorkoutCompletion.syncPending=async()=>false;assert.equal(await c.v107RunSync(),false);
+ c.TeamBullsWorkoutCompletion.syncPending=async()=>true;c.migrateLocalToCloud=async()=>false;assert.equal(await c.v107RunSync(),false);
+ assert.equal(saved.length,1);
+ let release;c.migrateLocalToCloud=()=>new Promise(done=>{release=done;});
+ const first=c.v107RunSync();await Promise.resolve();assert.equal(await c.v107RunSync(),false);
+ c.AUTH_STATE_REVISION++;release(true);assert.equal(await first,false);assert.equal(saved.length,1);
+ c.CURRENT_USER={uid:'coach',role:'trainer'};c.auth.currentUser.uid='coach';c.VIEW_STUDENT={uid:'s'};c.renderTrainerStudent=async()=>false;await c.v107RunSync();assert.equal(saved.length,1,'An unconfirmed trainer refresh cannot stamp success either');
 }
 // Test the actual report transport. Only quick transient reads may retry;
 // writes, auth denials, offline devices and long timeouts never replay here.

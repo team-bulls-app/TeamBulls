@@ -838,9 +838,34 @@ function openGerInfo(){
 ══════════════════════════════════════════════════ */
 async function migrateLocalToCloud(userId,{background=true}={}){
   if(MIGRATION_RUNNING)return false;
-  localLoad();
-  const workouts=(LOCAL_DB.workouts||[]).filter(w=>!w.userId||w.userId===userId);
-  if(!workouts.length){storageRemove('teamms_migration_pending');storageRemove('teamms_migration_owner');return true;}
+  const revision=AUTH_STATE_REVISION,service=db,key=localKeyFor(userId);
+  const current=()=>!!userId&&LOCAL_OWNER_UID===userId&&AUTH_STATE_REVISION===revision&&service===db&&
+    MODE==='cloud'&&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===userId&&auth?.currentUser?.uid===userId;
+  if(!current())return false;
+  // O espelho da última consulta não é uma edição. Reenviá-lo pode desfazer uma série alterada em outro aparelho.
+  let snapshot,source;
+  try{
+    const pendingOwner=localStorage.getItem('teamms_migration_owner');
+    if(pendingOwner&&pendingOwner!==userId)return false;
+    const pending=localStorage.getItem('teamms_migration_pending')==='1';
+    if(!pending&&localStorage.getItem('teamms_cloud_mirror_'+userId)==='1')return true;
+    snapshot=localStorage.getItem(key);
+    if(snapshot===null&&pending)return false;
+    source=snapshot===null?LOCAL_DB:JSON.parse(snapshot);
+    if(!Array.isArray(source?.workouts)||source.workouts.some(w=>!w||w.userId&&w.userId!==userId))return false;
+  }catch{return false;}
+  const workouts=source.workouts;
+  const unchanged=()=>{
+    if(!current()||(snapshot===null&&source!==LOCAL_DB))return false;
+    try{
+      const owner=localStorage.getItem('teamms_migration_owner');
+      return (!owner||owner===userId)&&localStorage.getItem(key)===snapshot;
+    }catch{return false;}
+  };
+  if(!workouts.length){
+    if(!unchanged())return false;
+    storageRemove('teamms_migration_pending');storageRemove('teamms_migration_owner');return true;
+  }
   MIGRATION_RUNNING=true;storageSet('teamms_migrating',String(Date.now()));
   if(!background)setLoadingMessage('sincronizando dados offline...');
   try{
@@ -849,6 +874,7 @@ async function migrateLocalToCloud(userId,{background=true}={}){
       db.collection('exercises').where('userId','==',userId).get(),
       db.collection('sessions').where('userId','==',userId).get()
     ]),CLOUD_READ_TIMEOUT_MS,'consulta para sincronização');
+    if(!unchanged()||[workoutSnap,exerciseSnap,sessionSnap].some(snap=>snap.metadata?.fromCache))return false;
     const cloudWorkouts=workoutSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
     const cloudExercises=exerciseSnap.docs.map(doc=>({...doc.data(),id:doc.id,_ref:doc.ref}));
     const cloudSessions=sessionSnap.docs.map(doc=>({...doc.data(),id:doc.id,_ref:doc.ref}));
@@ -868,6 +894,7 @@ async function migrateLocalToCloud(userId,{background=true}={}){
         const legacyFingerprints={};
         existingSessions.filter(session=>!session.migrationKey).forEach(session=>{const fp=sessionFingerprint(session);legacyFingerprints[fp]=(legacyFingerprints[fp]||0)+1;});
         for(const localSession of (localExercise.sessions||[])){
+          if(!current())return false;
           const date=String(localSession.date||''),sets=normalizePerformedSets(localSession.sets),week=Number(localSession.week),note=String(localSession.note||'').slice(0,2000);
           const exerciseName=String(localExercise.name||'').slice(0,100),performedExerciseItemId=String(localSession.performedExerciseItemId||'').slice(0,100),performedExerciseName=String(localSession.performedExerciseName||exerciseName).slice(0,100);
           if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!sets||!Number.isInteger(week)||week<1||week>8){allMatched=false;continue;}
@@ -882,13 +909,19 @@ async function migrateLocalToCloud(userId,{background=true}={}){
         }
       }
     }
+    if(!unchanged())return false;
     if(allMatched){
-      LOCAL_DB={...LOCAL_DB,workouts:[]};storageRemove(localKeyFor());storageSet('teamms_local_initialized_'+userId,'1');storageRemove('teamms_migration_pending');storageRemove('teamms_migration_owner');
+      // A dieta e as refeições pendentes compartilham a chave com os treinos.
+      const updated={...source,workouts:[]};
+      localStorage.setItem(key,JSON.stringify(updated));
+      LOCAL_DB=updated;storageSet('teamms_local_initialized_'+userId,'1');storageRemove('teamms_migration_pending');storageRemove('teamms_migration_owner');
     }else{storageSet('teamms_migration_pending','1');storageSet('teamms_migration_owner',userId);}
     if(totalSessions)showToast(totalSessions===1?'1 registro offline sincronizado.':totalSessions+' registros offline sincronizados.');
     return allMatched;
   }catch(error){
-    console.error('Migração falhou:',error);storageSet('teamms_migration_pending','1');storageSet('teamms_migration_owner',userId);
+    if(!current())return false;
+    console.warn('Migração de treinos pendente.');
+    if(unchanged()){storageSet('teamms_migration_pending','1');storageSet('teamms_migration_owner',userId);}
     if(!background)showToast('Não foi possível sincronizar agora. Os dados foram preservados.',true);
     return false;
   }finally{storageRemove('teamms_migrating');MIGRATION_RUNNING=false;}
@@ -965,8 +998,7 @@ function saveCloudBackup(){
   try{
     const safe=sanitizeWorkoutsForOffline(CLOUD_WORKOUTS);
     localStorage.setItem('teamms_cloud_'+CURRENT_USER.uid,JSON.stringify(safe));
-    replaceLocalForUser(CURRENT_USER.uid,safe);
-    localStorage.setItem('teamms_cloud_mirror_'+CURRENT_USER.uid,'1');
+    if(replaceLocalForUser(CURRENT_USER.uid,safe))localStorage.setItem('teamms_cloud_mirror_'+CURRENT_USER.uid,'1');
   }catch(e){console.warn('saveCloudBackup',e);}
 }
 function loadCloudBackup(uid){

@@ -210,23 +210,76 @@
   };
   window.v107MarkNoticeRead=async function(index){const item=noticeCache[index];if(!item||CURRENT_USER?.role!=='student')return;try{await cloudWrite(db.collection('notifications').doc(item.id).update({readAt:firebase.firestore.FieldValue.serverTimestamp()}),'marcar aviso como lido');await renderNotices();}catch(error){alert(error.message);}};
 
+  function syncIdentity(){
+    return JSON.stringify([CURRENT_USER?.uid,CURRENT_USER?.role,MODE,
+      typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:0,
+      CURRENT_USER?.role==='trainer'?VIEW_STUDENT?.uid:'']);
+  }
   async function renderSync(token){
+    const identity=syncIdentity();
+    if(CURRENT_USER?.role==='student'){
+      const uid=CURRENT_USER.uid;
+      await Promise.allSettled([window.TeamBullsWorkoutCompletion?.ready?.(uid),window.TeamBullsSessionPerformance?.ready?.(uid)]);
+      if(!renderIsCurrent(token,'sync')||identity!==syncIdentity())return;
+    }
     const el=host(),online=navigator.onLine,last=TB.lastCloudSuccess(),localWorkouts=LOCAL_DB?.workouts||[],pendingSessions=localWorkouts.reduce((sum,w)=>sum+(w.exercises||[]).reduce((n,e)=>n+(e.sessions||[]).length,0),0),cloudBackup=CURRENT_USER?.uid?storageGet('teamms_cloud_'+CURRENT_USER.uid):null;
-    const workoutProgress=window.TeamBullsWorkoutCompletion?.diagnostics?.()||{pending:0,failed:0};
     const syncDiagnostics=window.TeamBullsSupportDiagnostics?.syncStats?.()||{};
     const safeCount=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(10000,Math.trunc(Number(value)))):0;
     const queueLabel=value=>value?.available?safeCount(value.pending)+' pendentes · '+safeCount(value.failed)+' com erro':'indisponível';
     const sessionSync=syncDiagnostics.sessions||{},foodSync=syncDiagnostics.foods||{};
     const syncErrorLabel=value=>({network:'rede',permission:'acesso negado',storage:'armazenamento',conflict:'conflito',other:'outro'}[value]||'');
-    const syncDetails=CURRENT_USER?.role==='student'?'<article><span>Registros de séries</span><b>'+escHtml(queueLabel(sessionSync))+'</b></article><article><span>Escolhas de alimentos</span><b>'+escHtml(queueLabel(foodSync))+'</b></article><article><span>Refeições livres pendentes</span><b>'+ (syncDiagnostics.freeMeals?.available?safeCount(syncDiagnostics.freeMeals.pending):'indisponível')+'</b></article><article><span>Falhas ao carregar módulos</span><b>'+ (syncDiagnostics.runtime?.available?safeCount(syncDiagnostics.runtime.failed):'indisponível')+'</b></article><article><span>Duração da última tentativa de séries</span><b>'+ (sessionSync.lastDurationMs?safeCount(sessionSync.lastDurationMs)+' ms':'não registrada')+(sessionSync.lastError?' · falha: '+escHtml(syncErrorLabel(sessionSync.lastError)):'')+'</b></article><article><span>Falhas históricas ao salvar séries</span><b>'+safeCount(sessionSync.localSaveFailures)+(sessionSync.lastLocalSaveError?' · última: '+escHtml(syncErrorLabel(sessionSync.lastLocalSaveError)):'')+'</b></article>':'';
+    const syncDetails=CURRENT_USER?.role==='student'?'<article><span>Registros de séries</span><b>'+escHtml(queueLabel(sessionSync))+'</b></article><article><span>Escolhas de alimentos</span><b>'+escHtml(queueLabel(foodSync))+'</b></article><article><span>Refeições livres pendentes</span><b>'+ (syncDiagnostics.freeMeals?.available?safeCount(syncDiagnostics.freeMeals.pending):'indisponível')+'</b></article><article><span>Falhas ao carregar módulos</span><b>'+ (syncDiagnostics.runtime?.available?safeCount(syncDiagnostics.runtime.failed):'indisponível')+'</b></article><article><span>Duração da última tentativa de séries</span><b>'+ (Number.isSafeInteger(sessionSync.lastDurationMs)&&sessionSync.lastDurationMs>0?sessionSync.lastDurationMs+' ms':'não registrada')+(sessionSync.lastError?' · falha: '+escHtml(syncErrorLabel(sessionSync.lastError)):'')+'</b></article><article><span>Falhas históricas ao salvar séries</span><b>'+(sessionSync.available?safeCount(sessionSync.localSaveFailures):'indisponível')+(sessionSync.lastLocalSaveError?' · última: '+escHtml(syncErrorLabel(sessionSync.lastLocalSaveError)):'')+'</b></article>':'';
     let sw='não instalado';if('serviceWorker'in navigator){const registration=await navigator.serviceWorker.getRegistration().catch(()=>null);sw=registration?.active?'ativo':registration?.waiting?'aguardando atualização':'não ativo';}
     const estimate=navigator.storage?.estimate?await navigator.storage.estimate().catch(()=>null):null,used=estimate?.usage?Math.round(estimate.usage/1048576):null,quota=estimate?.quota?Math.round(estimate.quota/1048576):null;
-    if(!renderIsCurrent(token,'sync'))return;
+    if(!renderIsCurrent(token,'sync')||identity!==syncIdentity())return;
     el.innerHTML=`<div class="v107-section-head"><div><h2>CENTRAL DE SINCRONIZAÇÃO</h2><p>Mostra o estado real do aparelho e permite tentar novamente sem apagar dados.</p></div><button class="btn-primary" onclick="v107RunSync()">SINCRONIZAR AGORA</button></div>
-      <div class="v107-sync-grid"><article><span>Rede</span><b class="${online?'ok':'warn'}">${online?'ONLINE':'OFFLINE'}</b></article><article><span>Modo atual</span><b>${escHtml(MODE)} / ${escHtml(ACCESS_MODE||'normal')}</b></article><article><span>Última gravação</span><b>${last?TB.formatDateTime(last):'não registrada'}</b></article><article><span>Service Worker</span><b>${escHtml(sw)}</b></article><article><span>Estrutura local</span><b>${localWorkouts.length} treinos · ${pendingSessions} sessões</b></article><article><span>Conclusões de treino</span><b>${safeCount(workoutProgress.pending)} pendentes · ${safeCount(workoutProgress.failed)} com erro</b></article>${syncDetails}<article><span>Espelho da nuvem</span><b>${cloudBackup?'disponível':'não encontrado'}</b></article><article><span>Armazenamento</span><b>${used==null?'não informado':used+' MB de '+quota+' MB'}</b></article><article><span>App Check</span><b>${escHtml(TB.state.appCheck||'não configurado')}</b></article></div>
+      <div class="v107-sync-grid"><article><span>Rede</span><b class="${online?'ok':'warn'}">${online?'ONLINE':'OFFLINE'}</b></article><article><span>Modo atual</span><b>${escHtml(MODE)} / ${escHtml(ACCESS_MODE||'normal')}</b></article><article><span>Última gravação</span><b>${last?TB.formatDateTime(last):'não registrada'}</b></article><article><span>Service Worker</span><b>${escHtml(sw)}</b></article><article><span>Estrutura local</span><b>${localWorkouts.length} treinos · ${pendingSessions} sessões</b></article><article><span>Conclusões de treino</span><b>${escHtml(queueLabel(syncDiagnostics.workouts))}</b></article>${syncDetails}<article><span>Espelho da nuvem</span><b>${cloudBackup?'disponível':'não encontrado'}</b></article><article><span>Armazenamento</span><b>${used==null?'não informado':used+' MB de '+quota+' MB'}</b></article><article><span>App Check</span><b>${escHtml(TB.state.appCheck||'não configurado')}</b></article></div>
       <div class="v107-security-card"><strong>DADOS PRESERVADOS</strong><span>A sincronização não limpa treinos, sessões, fotos ou dietas.</span><small>As versões novas aparecem dentro do aplicativo e podem ser aplicadas sem desinstalar. A página de recuperação fica reservada para emergências.</small></div>`;
   }
-  window.v107RunSync=async function(){loading('Verificando e sincronizando...');try{if(!navigator.onLine)throw new Error('O aparelho está offline. Os dados continuam preservados localmente.');if(!await TB.ensureCloud())throw new Error('Não foi possível abrir a conexão segura.');if(CURRENT_USER?.role==='student'&&MODE==='cloud'){await migrateLocalToCloud(CURRENT_USER.uid,{background:false});await window.TeamBullsWorkoutCompletion?.syncPending(CURRENT_USER.uid);if(await loadCloudHome()===false)throw new Error('A conexão ainda não confirmou os dados. Os registros no aparelho foram preservados; tente novamente quando a conexão estabilizar.');}else if(CURRENT_USER?.role==='trainer'&&VIEW_STUDENT?.uid){if(await renderTrainerStudent({...VIEW_STUDENT})===false)throw new Error('Não foi possível confirmar a atualização do aluno. Os dados anteriores foram preservados.');}storageSet('team_bulls_v107_last_manual_sync',String(Date.now()));showToast('✓ Sincronização concluída');await renderSync();}catch(error){alert(error.message);await renderSync();}};
+  let manualSync=null;
+  window.v107RunSync=async function(){
+    const identity=syncIdentity(),uid=CURRENT_USER?.uid,token=renderSequence;
+    const current=()=>identity===syncIdentity()&&renderIsCurrent(token,'sync')&&
+      (MODE!=='cloud'||typeof auth==='undefined'||auth?.currentUser?.uid===uid);
+    if(!uid||!current()||manualSync===identity)return false;
+    manualSync=identity;
+    loading('Verificando e sincronizando...');
+    try{
+      if(!navigator.onLine)throw new Error('O aparelho está offline. Tente novamente quando a conexão voltar.');
+      if(!await TB.ensureCloud())throw new Error('Não foi possível abrir a conexão segura.');
+      if(!current())return false;
+      if(CURRENT_USER.role==='student'&&MODE==='cloud'){
+        const migrated=await migrateLocalToCloud(uid,{background:false});
+        if(!current())return false;
+        const progress=await window.TeamBullsWorkoutCompletion?.syncPending?.(uid);
+        if(!current())return false;
+        await window.TeamBullsSessionPerformance?.flush?.();
+        if(!current())return false;
+        if(migrated!==true||progress!==true)throw new Error('Há registros de treino sem confirmação. Consulte as pendências e tente novamente.');
+        const refreshed=await loadCloudHome();
+        if(!current())return false;
+        if(refreshed===false)throw new Error('A conexão ainda não confirmou os dados. Tente novamente quando a conexão estabilizar.');
+        const stats=window.TeamBullsSupportDiagnostics?.syncStats?.();
+        if([stats?.sessions,stats?.workouts].some(item=>!item?.available||item.pending!==0||item.failed!==0))
+          throw new Error('Há registros de treino sem confirmação. Consulte as pendências e tente novamente.');
+      }else if(CURRENT_USER.role==='trainer'&&VIEW_STUDENT?.uid){
+        if(await renderTrainerStudent({...VIEW_STUDENT})===false)throw new Error('Não foi possível confirmar a atualização do aluno.');
+      }else{
+        showToast('Conexão verificada. Consulte os envios de cada fila.');
+        return false;
+      }
+      if(!current())return false;
+      storageSet('team_bulls_v107_last_manual_sync',String(Date.now()));
+      showToast(CURRENT_USER.role==='student'?'✓ Treinos sincronizados. Confira os demais envios na Central.':'✓ Ficha atualizada');
+      return true;
+    }catch(error){
+      if(current())alert(error.message||'Não foi possível confirmar a sincronização.');
+      return false;
+    }finally{
+      if(manualSync===identity)manualSync=null;
+      if(current())await renderSync(token);
+    }
+  };
 
   function updateTabVisibility(){
     const trainer=isTrainer();

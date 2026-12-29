@@ -1,14 +1,14 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite34';
+  const VERSION='10.10.58-intelsuite35';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
   // A prior boolean guard from an older loader must not suppress a cache-busted
   // replacement. Keep the marker truthy for older scripts and versioned for new ones.
   window.__TEAM_BULLS_INTELLIGENCE_SUITE_LOADER_101042__=VERSION;
-  const reportOutboxSpec=['./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox4',()=>window.TeamBullsReportOutbox?.version==='10.10.76-reportoutbox4'];
+  const reportOutboxSpec=['./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox5',()=>window.TeamBullsReportOutbox?.version==='10.10.76-reportoutbox5'];
   const specs={
     trainer:[
       ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly6',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly6'],
@@ -34,8 +34,8 @@
   };
   const workflowSpecs=[
     ['./modules/workflow-model-v10_10_71.js?v=10.10.72-workflowmodel2',()=>window.TeamBullsWorkflowModel?.version==='10.10.72-workflowmodel2'],
-    ['./modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage4',()=>window.TeamBullsWorkflowStorage?.version==='10.10.71-workflowstorage4'],
-    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync7',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync7'],
+    ['./modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage5',()=>window.TeamBullsWorkflowStorage?.version==='10.10.71-workflowstorage5'],
+    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync8',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync8'],
     ['./modules/workflow-drafts-v10_10_71.js?v=10.10.71-workflowdrafts7',()=>window.TeamBullsWorkflowDrafts?.version==='10.10.71-workflowdrafts7'],
     ['./modules/prescription-workflow-v10_10_71.js?v=10.10.72-prescriptionworkflow2',()=>window.TeamBullsPrescriptionWorkflow?.version==='10.10.72-prescriptionworkflow2'],
     ['./modules/isometry-series-timer-v10_10_71.js?v=10.10.71-isometrytimer2',()=>window.TeamBullsIsometrySeriesTimer?.version==='10.10.71-isometrytimer2'],
@@ -52,9 +52,9 @@
   }
   specs.trainer.push(['./modules/plan-history-v10_10_78.js?v=10.10.78-history1',()=>window.TeamBullsPlanHistory?.version==='10.10.78-history1']);
   for(const list of [specs.trainer,specs.student]){
-    list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health2',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health2']);
+    list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health3',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health3']);
   }
-  specs.trainer.push(['./modules/trainer-calendar-v10_10_77.js?v=10.10.77-calendar3',()=>window.TeamBullsTrainerCalendar?.version==='10.10.77-calendar3']);
+  specs.trainer.push(['./modules/trainer-calendar-v10_10_77.js?v=10.10.77-calendar4',()=>window.TeamBullsTrainerCalendar?.version==='10.10.77-calendar4']);
   const loading=new Map();let completedRole='';
   const role=()=>{try{const value=String(CURRENT_USER?.role||'');if(value==='trainer'&&MODE==='cloud')return'trainer';if(value==='student'&&MODE==='cloud')return'student';if(MODE==='local')return'local';}catch(error){}return'';};
   function loadOne(src,ready){

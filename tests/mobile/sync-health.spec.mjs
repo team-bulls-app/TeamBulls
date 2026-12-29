@@ -44,6 +44,7 @@ async function fixture(page,role='student'){
       return {data:()=>({...data,...values})};
     };
     const users=['Álvaro','Bia','Sem registro','Parcial','Erro de leitura','Antigo','Inativo','De outro treinador'];
+    window.healthUsers=users;
     const data=[
       [device(0,{reportsPending:2}),device(1000,{draftsPending:1,draftsFailed:1}),device(day*2,{setsPending:85})],
       [device(0)],[],[device(0,{foodsFailed:-1})],null,[device(day*3),device(day*31)],[],[]
@@ -62,6 +63,8 @@ async function fixture(page,role='student'){
             get:async options=>{
               if(options.source!=='server')throw new Error('cache');
               window.reads.push(owner);
+              if(window.denyUid===owner)throw Object.assign(new Error('acesso alterado'),{code:'permission-denied'});
+              if(window.extraHealthy&&Number(owner.slice(1))>=8)return {docs:[device(0)]};
               if(owner==='student1')return {docs:[{id:'old',ref:'old'},{id:'revived',ref:'revived'}]};
               const docs=data[Number(owner.substring(1))];
               if(!docs)throw new Error('unavailable');
@@ -266,4 +269,48 @@ test('saída da conta do treinador apaga o painel e não deixa os dados acessív
   });
   await expect(page.locator('#trainer-sync-health-entry,.sh-student')).toHaveCount(0);
   expect(await page.evaluate(()=>TeamBullsSyncHealth.open())).toBe(false);
+});
+
+test('saúde filtra por área, limita cartões sem perder a busca e remove vínculo vencido',async({page})=>{
+  await fixture(page,'trainer');
+  await page.evaluate(()=>{
+    window.extraHealthy=true;
+    healthUsers.push(...Array.from({length:95},(_,i)=>'Teste '+String(i).padStart(3,'0')));
+    return TeamBullsSyncHealth.open();
+  });
+  const cards=page.locator('.sh-student'),area=page.locator('.sh-area');
+  await expect(cards).toHaveCount(40);
+  await expect(page.locator('.sh-more')).toContainText('40 de 101');
+  const count=await page.evaluate(()=>reads.length);
+  await cards.first().locator('summary').click();
+  await page.locator('.sh-more').click();
+  await expect(cards).toHaveCount(80);
+  await expect(cards.first()).toHaveAttribute('open','');
+  const search=page.getByRole('searchbox');
+  await search.fill('Teste 094');
+  await expect(cards).toHaveCount(1);
+  await search.fill('');
+  await area.selectOption('reports');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Álvaro');
+  await expect(cards.first()).toContainText('Relatórios');
+  await area.selectOption('sets');
+  await expect(cards).toHaveCount(0);
+  expect(await page.evaluate(()=>reads.length)).toBe(count);
+  await page.evaluate(()=>{window.denyUid='s0';return TeamBullsSyncHealth.refresh();});
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator('.sh-status')).toContainText('Acesso alterado');
+  await page.evaluate(()=>{window.denyUid='';return TeamBullsSyncHealth.refresh();});
+  await expect(cards).toHaveCount(40);
+});
+
+test('falha ao abrir conclusões impede publicar zero na central',async({page})=>{
+  await fixture(page);
+  const counts=await page.evaluate(async()=>{
+    window.TeamBullsWorkoutCompletion={ready:async()=>false};
+    await TeamBullsSyncHealth.publish();
+    return writes.at(-1).values;
+  });
+  expect(counts.workoutsPending).toBe(-1);
+  expect(counts.workoutsFailed).toBe(-1);
 });

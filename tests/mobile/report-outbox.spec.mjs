@@ -346,6 +346,43 @@ test('uma falha de remoção mantém a entrega completa até o banco confirmar a
   expect(await pendingCopy(page)).toBeNull();
 });
 
+test('confirmação ou bloqueio atrasado preserva a nova versão das seis fotos do mesmo pedido',async({page})=>{
+  const commits=await fixture(page);
+  for(const outcome of ['confirmed','blocked']){
+    const result=await page.evaluate(async outcome=>{
+      const storage=TeamBullsWorkflowStorage,queue=TeamBullsReportOutbox;
+      seedPhotos();
+      await submitWeeklyCheckin();
+      const [record]=await queue.list();
+      const previous=await storage.get(record);
+      let calls=0;
+      queue.connect({active:()=>true,send:async job=>{
+        calls++;
+        // Simula uma regravação em outra aba com a mesma hora e respostas.
+        const clock=Date.now;
+        Date.now=()=>previous.updatedAt;
+        try{
+          const files=job.files.slice();
+          files[4]={...files[4],blob:new Blob(['corrigida-'+outcome],{type:'image/jpeg'})};
+          const saved=await storage.put(record,{...job,files});
+          if(!saved.ok||!saved.media)throw new Error('Não salvou a nova versão');
+        }finally{Date.now=clock;}
+        return outcome==='confirmed'?'confirmed':{state:'blocked',reason:'duplicate'};
+      }});
+      setReportOnline(true);
+      const delivered=await queue.drain();
+      setReportOnline(false);
+      return {calls,delivered};
+    },outcome);
+    expect(result).toEqual({calls:1,delivered:false});
+    await page.reload();
+    expect(await pendingCopy(page)).toMatchObject({status:'report-queued',answers:['Resposta semanal','73.4'],
+      photos:['photo-a','photo-b','photo-c','photo-d','corrigida-'+outcome,'photo-f']});
+    await page.evaluate(async()=>TeamBullsWorkflowStorage.remove((await TeamBullsReportOutbox.list())[0]));
+  }
+  expect(commits).toHaveLength(0);
+});
+
 test('transient local and incomplete network reads do not block the queued report',async({page})=>{
   const interruptedReads=[true,true];
   const commits=await fixture(page,{alreadyReceived:true,interruptedReads});
