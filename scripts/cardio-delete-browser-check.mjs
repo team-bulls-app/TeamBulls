@@ -74,7 +74,7 @@ try {
     await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
     assert.equal(await evaluate('document.querySelectorAll(".cardio-delete-btn").length'),2);
     const style=await evaluate(`(() => {const card=document.querySelector('.training-recommendations'),s=getComputedStyle(card),h=getComputedStyle(card.querySelector('h3'));return {radius:s.borderRadius,border:s.borderLeftWidth,font:h.fontFamily,overflow:document.documentElement.scrollWidth>innerWidth+1};})()`);
-    assert.equal(style.radius,'0px');assert.equal(style.border,'3px');assert(style.font.includes('Barlow Condensed'));assert(!style.overflow);
+    assert.equal(style.radius,'0px');assert.equal(style.border,'3px');assert(style.font.includes('Big Shoulders Stencil'));assert(!style.overflow);
     if(screenshotDir)fs.writeFileSync(path.join(screenshotDir,`${theme}-${width}.png`),Buffer.from((await command('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false})).data,'base64'));
     await evaluate('document.querySelectorAll(".cardio-delete-btn")[1].click();document.getElementById("cancel").click()');assert.equal(await evaluate('CARDIO_DOCUMENT.substitutions.length'),2);
     await evaluate('document.querySelectorAll(".cardio-delete-btn")[1].click();document.getElementById("confirm-ok-btn").click()');

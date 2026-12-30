@@ -557,6 +557,48 @@ test('confirmação ou bloqueio atrasado preserva a nova versão das seis fotos 
   expect(commits).toHaveLength(0);
 });
 
+for(const kind of ['w','q'])test('comprovante antigo não apaga a revisão mais recente ao reabrir '+(kind==='w'?'a semana com seis fotos':'um relatório escrito'),async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  const pending=await page.evaluate(async kind=>{
+    const storage=TeamBullsWorkflowStorage,queue=TeamBullsReportOutbox;
+    if(kind==='w'){seedPhotos();await submitWeeklyCheckin();}
+    else await submitQuestionnaireAnswers();
+    // A nuvem aceitou a primeira cópia, mas a conexão caiu antes da confirmação.
+    const original=window.fetch;
+    window.fetch=async(url,options)=>{
+      const response=await original(url,options);
+      if(url.endsWith(':commit'))setReportOnline(false);
+      return response;
+    };
+    setReportOnline(true);
+    await queue.drain();
+    const [row]=await queue.list(),job=await storage.get(row);
+    const [receipt]=await storage.list('receipt');
+    // Outra aba corrigiu o mesmo pedido, conservando a hora da tentativa.
+    if(kind==='w')job.files[4].blob=new Blob(['foto-corrigida'],{type:'image/jpeg'});
+    else{
+      job.payload.answers=['Resposta corrigida'];
+      // Também deve funcionar com comprovantes de versões antigas, sem revisão.
+      const previous=await storage.get(receipt);
+      delete previous.deliveryRevision;
+      await storage.put(receipt,previous);
+    }
+    const saved=await storage.put(row,job);
+    return {pending:receipt.status,saved:saved.ok&&saved.media};
+  },kind);
+  expect(pending).toEqual({pending:'pending',saved:true});
+  await page.reload();
+  await page.evaluate(async()=>{setReportOnline(true);await TeamBullsReportOutbox.drain();});
+  expect(await pendingCopy(page)).toEqual({
+    status:'report-blocked',reason:'duplicate',
+    answers:kind==='w'?['Resposta semanal','73.4']:['Resposta corrigida'],
+    photos:kind==='w'?['photo-a','photo-b','photo-c','photo-d','foto-corrigida','photo-f']:[]
+  });
+  expect(commits).toHaveLength(1);
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+  await expect(page.locator(kind==='w'?'#weekly-checkin-send-status':'#questionnaire-send-status')).not.toContainText('confirmado');
+});
+
 test('transient local and incomplete network reads do not block the queued report',async({page})=>{
   const interruptedReads=[true,true];
   const commits=await fixture(page,{alreadyReceived:true,interruptedReads});

@@ -14,7 +14,7 @@ test('prescription preview and warnings keep the app layout and partial meals ca
   const preview=page.locator('#modal-prescription-preview');
   await expect(preview.locator('.tb-flow-head')).toHaveCSS('display','flex');
   await expect(preview.locator('.tb-flow-row').first()).toHaveCSS('display','flex');
-  await expect(preview.locator('.tb-flow-head h2')).toHaveCSS('font-family',/Barlow Condensed/);
+  await expect(preview.locator('.tb-flow-head h2')).toHaveCSS('font-family',/Big Shoulders Stencil/);
   await preview.getByRole('button',{name:'FECHAR'}).click();
   await page.evaluate(async()=>TeamBullsPrescriptionWorkflow.review('workout'));
   const review=page.locator('#modal-prescription-review');

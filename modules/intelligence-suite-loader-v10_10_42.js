@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite36';
+  const VERSION='10.10.58-intelsuite37';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -27,7 +27,7 @@
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite5',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite5'],
       ['./modules/student-trainer-activity-bridge-v10_10_47.js?v=10.10.47-activitybridge3',()=>window.TeamBullsStudentTrainerActivityBridge?.version==='10.10.47-activitybridge3'],
       reportOutboxSpec,
-      ['./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate23',()=>window.TeamBullsStudentReportSubmitReconciliation?.version==='10.10.57-submitstate23'],
+      ['./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate24',()=>window.TeamBullsStudentReportSubmitReconciliation?.version==='10.10.57-submitstate24'],
       ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
       ['./modules/student-progress-hub-v10_10_42.js?v=10.10.66-studentprogress3',()=>window.TeamBullsStudentProgressHub?.version==='10.10.66-studentprogress3']
     ]

@@ -37,8 +37,18 @@ assert(sw.includes(`'./${indexConfigRefs[0]}'`)&&updater.includes(`'./${indexCon
 
 
 const styleRefs=[...index.matchAll(/href="(styles_v10_10_9\.css\?[^"]+)"/g)].map(match=>match[1]);
-assert(styleRefs.length>=2&&new Set(styleRefs).size===1&&styleRefs[0].endsWith('&sessionlayout=reflow1&phoneproportions=fluid1&trainingguidance=2&studentworkflow=1&trainercentral=1&battle=1&workqueue=2&cluster=1&workflowui=2&studentflow=1&tabscroll=1&reportdelivery=1'),'Pré-carregamento e folha de estilo precisam usar a revisão móvel.');
+assert(styleRefs.length>=2&&new Set(styleRefs).size===1&&styleRefs[0].endsWith('&sessionlayout=reflow1&phoneproportions=fluid1&trainingguidance=2&studentworkflow=1&trainercentral=1&battle=1&workqueue=2&cluster=1&workflowui=2&studentflow=1&tabscroll=1&reportdelivery=1&typography=1'),'Pré-carregamento e folha de estilo precisam usar a revisão móvel.');
 assert(updater.includes('./'+styleRefs[0])&&sw.includes('./'+styleRefs[0]),'CSS móvel precisa chegar pela atualização e pelo cache offline.');
+const fontRef='assets/fonts/team-bulls.css?v=1';
+const fonts=read(fontRef.split('?')[0]);
+assert(index.includes('href="'+fontRef+'"')&&!index.includes('href="https://fonts.')&&
+  [sw,updater].every(file=>file.includes("'./"+fontRef+"'")), 'A folha de fontes deve chegar com o app sem depender da rede externa.');
+for(const family of ['Barlow','DM Mono','Big Shoulders Stencil','Rubik Dirt']){
+  assert(fonts.includes("font-family: '"+family+"'"),'Fonte local ausente: '+family);
+}
+const fontFiles=[...fonts.matchAll(/url\('\.\/([a-z0-9-]+\.woff2)'\)/g)].map(m=>'assets/fonts/'+m[1]);
+assert(fontFiles.length===7&&fontFiles.every(file=>sw.includes("'./"+file+"'")&&
+  fs.readFileSync(file).subarray(0,4).toString()==='wOF2'), 'Verifique os arquivos de fonte e suas rotas offline.');
 
 const recoveredCoreRef='app_v10_10_9_core.js?v=10.10.9-sessionhistory2&diet=foodchoicesfallback2&syncdiag=1&theme=light13&exercise=groupcatalog1&access=online-recheck1&studentlabel=fix1&syncstatus=1&firebase=13.1.0&daysave=transaction1&profile=listener1&draft=exercise-recovery1&resume=passive2&delete=student-context2&device=local-access1&contrast=light15&progression=trainer1&guidance=cycle1&cardio=delete1&actions=audit1&deep=audit1&sessiondelete=durable1&protocol=activecycle1&substitutions=search1&studentadmin=roster1&recovery=bounded1&sessionvariant=choice1&workoutedit=metadata1&sessionlayout=reflow1&workoutdates=cycle2&trainingguidance=2&studentworkflow=1&trainercentral=1&photoReturn=1&muscles=groups2&panes=independent1&reports=monthly-priority1&feedback=protocol1&stability=session1&workflow=reliability1&cluster=1&studentflow=1&entryfix=1&dailytools=1&serieshelp=1&tabscroll=1&reportdelivery=1&upgrade=1&cycleweeks=1&photomemory=1&screenrefresh=1&reportdates=12';
 const dayCopyRef='./modules/diet-copy-v10_10_28.js?v=10.10.28-dietcopy2';
@@ -53,7 +63,7 @@ assert((index.match(new RegExp(recoveredCoreRef.replace(/[.*+?^${}()|[\]\\]/g,'\
 assert(updater.includes(`'./${recoveredCoreRef}'`)&&sw.includes(`'./${recoveredCoreRef}'`),'Runtime do listener e recuperação de rascunho precisam ser aquecidos pelo atualizador e pelo cache offline.');
 assert(index.includes(`modules/v107-core.js?v=10.10.9-snapshot1&firestore=recovery6`)&&updater.includes(`'./${recoveredModalRef}'`)&&sw.includes(`'./${recoveredModalRef}'`),'Recuperação de rascunho precisa usar a mesma revisão no HTML, atualizador e Service Worker.');
 assert(updater.includes(`'./${foregroundRecoveryRef}'`)&&sw.includes(`'./${foregroundRecoveryRef}'`)&&intelligence.includes(foregroundRecoveryRef),'Retomada passiva precisa chegar pelo atualizador, loader do app e Service Worker.');
-assert(version.revision==='verification-inbox-1','A revisão deve identificar a verificação do app e os prazos do treinador.');
+assert(version.revision==='typography-report-revision-1','A revisão deve identificar a tipografia local e a proteção da entrega mais recente.');
 for(const [loader,asset] of [
   [index,'v107-invites.js?v=10.10.9&registered=name2'],
   [intelligence,'workflow-sync-v10_10_71.js?v=10.10.72-workflowsync9'],
@@ -73,8 +83,8 @@ const weekLayoutRef='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.
 assert(usability.includes(weekLayoutRef)&&updater.includes(weekLayoutRef)&&sw.includes(weekLayoutRef),'Layout semanal deve usar a mesma revisão no loader, atualizador e cache.');
 const guidedCalendarRef='./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar15';
 assert(index.includes(guidedCalendarRef.slice(2))&&sw.includes(guidedCalendarRef)&&updater.includes(guidedCalendarRef),'Treino guiado precisa chegar no HTML, no cache e na atualização.');
-const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability32';
-assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability32'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
+const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability33';
+assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability33'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
 assert(usability.includes('trainer-update-organizer-v10_10_41.js?v=10.10.41-updateorganizer6')&&usability.includes("const EXPECTED_VERSION='10.10.41-updateorganizer6'"),'A agenda precisa exigir a revisão que protege a conclusão de protocolos antigos.');
 
 assert(config.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4'),'Loader ainda pede conversor HEIC antigo.');
@@ -83,13 +93,13 @@ assert(sw.includes('heic-report-conversion-v10_10_12.js?v=10.10.12-heic4')&&sw.i
 assert(heic.includes("const VERSION='10.10.12-heic4'")&&heic.includes('heicworker4'),'Conversor HEIC canônico não corresponde às referências publicadas.');
 assert(sw.includes("'/modules/heic-report-conversion-v10_10_12.js'")&&sw.includes("'/modules/heic-libheif-worker-v10_10_12.js'"),'HEIC precisa permanecer network-first.');
 
-assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite36')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite36'"),'Bootstrap ainda espera suíte de inteligência antiga.');
-assert(intelligence.includes("const VERSION='10.10.58-intelsuite36'"),'Suíte de inteligência canônica não está na revisão esperada.');
+assert(usability.includes('intelligence-suite-loader-v10_10_42.js?v=10.10.58-intelsuite37')&&usability.includes("const EXPECTED_VERSION='10.10.58-intelsuite37'"),'Bootstrap ainda espera suíte de inteligência antiga.');
+assert(intelligence.includes("const VERSION='10.10.58-intelsuite37'"),'Suíte de inteligência canônica não está na revisão esperada.');
 const scheduleRef='./modules/report-schedule-consistency-v10_10_11.js?v=10.10.11-reportschedule2';
 const monthlyRef='./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly6';
 assert(config.includes(scheduleRef)&&sw.includes(scheduleRef)&&updater.includes(scheduleRef),'A camada de calendário deve usar a mesma revisão no loader, cache e atualização.');
 assert(intelligence.includes(monthlyRef)&&sw.includes(monthlyRef)&&updater.includes(monthlyRef),'O relatório mensal deve chegar com o mesmo cálculo do ciclo no app instalado.');
-const reportReconciliationRef='./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate23';
+const reportReconciliationRef='./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate24';
 assert(intelligence.includes(reportReconciliationRef)&&sw.includes(reportReconciliationRef)&&updater.includes(reportReconciliationRef),'A recuperação de relatórios deve chegar pelo loader, atualizador e cache.');
 const reportOutboxRef='./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox6';
 assert(intelligence.includes(reportOutboxRef)&&sw.includes(reportOutboxRef)&&updater.includes(reportOutboxRef),'A fila offline precisa chegar pelo loader, atualizador e cache.');

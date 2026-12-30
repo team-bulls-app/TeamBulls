@@ -17,7 +17,7 @@ test('trainer queue stays compact and uses the dashboard layout and typography',
   await reports.getByText('Ver mais (2)').click();
   await expect(reports.locator('li:visible')).toHaveCount(7);
   const workout=groups.last().getByRole('button',{name:/Abrir.+Treino próximo/});
-  await expect(workout).toHaveCSS('font-family',/Barlow Condensed/);
+  await expect(workout).toHaveCSS('font-family',/Big Shoulders Stencil/);
   await expect(workout).toHaveCSS('min-height','44px');
   await workout.click();
   expect(await page.evaluate(()=>queueVisits)).toEqual([{student:'queue-student',workout:'w'}]);

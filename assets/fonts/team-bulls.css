@@ -1,0 +1,112 @@
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./barlow-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('./barlow-500.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./barlow-600.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Big Shoulders Stencil';
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url('./big-shoulders-stencil-900.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Rubik Dirt';
+  /* Subconjunto exclusivo de TEAM BULLS e TB. */
+  unicode-range: U+0020,U+0041-0042,U+0045,U+004C-004D,U+0053-0055;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./rubik-dirt-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./dm-mono-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('./dm-mono-500.woff2') format('woff2');
+}
+
+/* Títulos e ações. O prefixo body mantém a hierarquia quando o módulo
+   adiciona sua folha de estilo depois da folha principal. */
+body :is(.tb-diet-calc-head, .tb-stretch-title, .tb-stretch-item, .tb-stretch-home-access,
+  .tb-student-payments-hero, .tb-student-payment-status, .tb-student-payment-empty,
+  .tb-progress-hero, .tb-progress-section-title, .tb-student-goal, .tb-workout-library-hero,
+  .workout-completion-head, .home-daily-summary-head, .home-daily-summary-item,
+  .tb-command-hero, .tb-command-title, .tb-week-card, .tb-workspace-nav-copy,
+  .tb-feedback-archive-intro, .tb-sent-reports-intro, .tb-update-org-intro,
+  .tb-insights-head, .tb-actions-section-head, .tb-diet-individual, .tb-goal) > strong,
+body :is(.tb-anamnese, .tb-versions, .tb-stretch-sheet, .tb-profile-editor-card,
+  .tb-notice-screen-head, .sh-body, .tc-main, .tev-panel, .tb-command-head,
+  .tb-insights-card, .tb-review-step) :is(h1, h2, h3),
+body :is(.tb-actions-center-title, .tb-weekly-current-title, .tb-weekly-access-title,
+  .tb-evolution-title, .tb-portion-tool-title, .tb-payment-receipt-heading),
+body .tb-anamnese :is(button,.ta-picker),
+body [data-session-monitor] summary, body #tb-care-library summary,
+body #tb-student-report-alert .tb-report-alert-title, body #tb-trainer-update-alert strong,
+body #screen-day .tb-week-heading strong {
+  font-family: var(--tb-heading);
+  font-weight: 900;
+  line-height: 1.16;
+}
+body :is(.btn-primary, .btn-ghost, .btn-add-set, .btn-cancel, .btn-danger-solid, .fab) {
+  font-family: var(--tb-heading);
+  line-height: 1.2;
+}
+body :is(.tb-bulk-photo-picker button, .tb-live-energy-title, .tb-calc-auto-macros strong,
+  .tb-v17-feedback-copy strong, .tb-notice-card strong, .tb-avatar-button, .tb-trainer-profile-avatar,
+  .tb-trainer-profile-copy strong, .tb-achievement strong, .tb-radar-main strong,
+  .tb-feedback-card-main strong, .tb-sent-report-main strong, .tb-update-main strong,
+  .tb-update-org-missing strong, .tb-update-check, .tb-compare-box strong),
+body #screen-day :is(.tb-week-nav, .tb-week-row-arrow) { font-family: var(--tb-body); }
+
+/* Cargas, totais e tempos. Permitir quebra quando houver unidades longas. */
+body :is(.tb-calc-result strong, .tb-evolution-stat strong, .tb-live-energy-kcal,
+  .tb-calc-auto-item b, .tb-live-deficit-badge b, .tb-hydration-value, .tb-v17-weight-current,
+  .tb-student-payment-metric strong, .sh-stats b, .tb-command-stat strong, .tb-workspace-total-row strong,
+  .tev-metric strong, .tb-feedback-archive-stat strong, .tb-feedback-detail-meta strong,
+  .tb-summary-card strong, .tb-payment-due-preview strong, .tb-sent-reports-stat strong,
+  .tb-sent-report-detail-meta strong, .tb-update-org-stat strong, .diet-energy-metric strong,
+  .student-guided-prescribed-sets strong, .student-guided-record strong,
+  .student-guided-card [data-guide-clock], .set-edit-num, .set-edit-input, .rest-timer-display) {
+  font-family: var(--tb-number);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+body #screen-diet-detail #diet-energy-summary .diet-energy-metric > strong {
+  font-family: var(--tb-number) !important;
+  font-weight: 500 !important;
+  font-size: calc(13px * var(--font-scale, 1)) !important;
+  white-space: normal !important;
+}

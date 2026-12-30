@@ -39,7 +39,7 @@ assert.match(html, /id="btn-forgot-password" onclick="openPasswordReset\(\)"/);
 
 assert.match(mobileStyles, /@media\(max-width:899px\), \(pointer:coarse\)/);
 assert.match(mobileStyles, /overflow-y:auto/);
-assert.match(mobileStyles, /#screen-auth \.auth-logo\{[\s\S]*?text-align:center;[\s\S]*?font-family:'Barlow Condensed','Arial Narrow',sans-serif;[\s\S]*?font-size:clamp\(42px,11vw,48px\)/);
+assert.match(mobileStyles, /#screen-auth \.auth-logo\{[\s\S]*?text-align:center;[\s\S]*?font-family:var\(--tb-brand\);[\s\S]*?font-size:clamp\(31px,9\.6vw,44px\)/);
 assert.match(mobileStyles, /#screen-auth \.auth-logo::before\{content:none\}/);
 assert.match(mobileStyles, /#screen-auth \.auth-sub\{display:none\}/);
 assert.match(mobileStyles, /safe-area-inset-(top|bottom)/);
