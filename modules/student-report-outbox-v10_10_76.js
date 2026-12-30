@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox5';
+  const version='10.10.76-reportoutbox6';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const weeklyRetryPolicy=2;
   const storage=()=>window.TeamBullsWorkflowStorage;
@@ -12,6 +12,9 @@
   const scope=(uid,id)=>({owner:uid,subject:uid,kind:'delivery',id});
   const jobs=new Map();
   let transport=null,timer=0,flight=null,attempts=0,rerun=false;
+  // A verificação vale para o app. Não regrave seis anexos só para exibir uma espera temporária.
+  let verification=null;
+  const verificationReason=reason=>reason==='app-check-denied'||reason==='app-check-unavailable';
   const canSend=row=>row.status==='report-queued'||
     (row.reportKind==='w'&&row.status==='report-blocked'&&Number(row.retryPolicy||0)<weeklyRetryPolicy);
   const failureText=reason=>({
@@ -19,6 +22,8 @@
     period:'A solicitação original mudou. O relatório continua salvo neste aparelho.',
     duplicate:'Já existe uma entrega diferente para este período. Esta cópia continua salva neste aparelho.',
     permission:'O servidor recusou o envio. O relatório continua salvo neste aparelho.',
+    'app-check-denied':'A verificação de segurança foi recusada. O relatório está salvo no aparelho. O app tentará novamente. Se persistir, envie o diagnóstico ao suporte.',
+    'app-check-unavailable':'A verificação de segurança está indisponível. O relatório está salvo no aparelho. O app tentará novamente.',
     files:'O aparelho não encontrou a cópia completa das fotos. As respostas salvas foram mantidas.'
   }[reason]||'O envio precisa de conferência. O relatório continua salvo neste aparelho.');
 
@@ -27,7 +32,13 @@
     if(!uid||!store)return{available:!uid,rows:[]};
     const result=store.listWithStatus?await store.listWithStatus('delivery'):{available:true,rows:await store.list('delivery')};
     if(owner()!==uid)return{available:false,rows:[]};
-    return{available:result.available,rows:result.rows.filter(row=>row.source===source&&row.owner===uid)};
+    const rows=result.rows.filter(row=>row.source===source&&row.owner===uid);
+    if(verification?.uid===uid){
+      const index=rows.findIndex(item=>item.id===verification.id&&item.deliveryRevision===verification.revision&&
+        item.updatedAt===verification.updatedAt&&canSend(item));
+      if(index>=0)rows[index]={...rows[index],reason:verification.reason};
+    }
+    return{available:result.available,rows};
   }
 
   async function list(uid=owner()){
@@ -52,12 +63,14 @@
     const {available,rows}=await snapshot(uid).catch(()=>({available:false,rows:[]}));
     if(owner()!==uid||current!==paintId)return;
     const pending=rows.filter(canSend).length;
+    const waiting=rows.find(row=>canSend(row)&&verificationReason(row.reason))?.reason;
     const blocked=rows.length-pending;
     const reason=rows.find(row=>row.status==='report-blocked'&&!canSend(row))?.reason||
       (rows.some(row=>row.status==='report-incomplete')?'files':'');
     host.hidden=available&&!rows.length&&!offlineAccount();
     host.querySelector('p').textContent=[
-      pending?`${pending} ${pending===1?'relatório salvo e aguardando envio':'relatórios salvos e aguardando envio'}.`:'',
+      pending&&(!waiting||pending>1)?`${pending} ${pending===1?'relatório salvo e aguardando envio':'relatórios salvos e aguardando envio'}.`:'',
+      waiting?failureText(waiting):'',
       blocked?(reason&&blocked===1?failureText(reason):`${blocked} ${blocked===1?'relatório precisa':'relatórios precisam'} de conferência.`):'',
       rows.length===1?attemptLabel(rows[0].payload?.firstAttemptAtMs??rows[0].payload?.startedAt):'',
       !available?'Ainda não foi possível conferir toda a fila deste aparelho.':'',
@@ -67,6 +80,7 @@
   }
 
   function wake(){
+    if(verification&&verification.uid!==owner())verification=null;
     clearTimeout(timer);timer=0;
     if(online()&&owner()&&transport?.active()){
       if(flight)rerun=true;
@@ -110,6 +124,13 @@
         try{
           const result=await transport.send(job);
           if(owner()!==uid)break;
+          if(result?.state==='retry'&&verificationReason(result.reason)){
+            verification={uid,id:job.id,revision:job.deliveryRevision,updatedAt:job.updatedAt,reason:result.reason};
+            // A mesma verificação seria exigida em toda a fila. Aguarde o intervalo normal.
+            retry=true;
+            break;
+          }
+          verification=null;
           if(result==='confirmed'){
             const removed=await storage().remove(target,{expectedDelivery:job});
             delivered=removed||delivered;

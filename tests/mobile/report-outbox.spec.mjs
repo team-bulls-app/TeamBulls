@@ -110,6 +110,180 @@ async function pendingCopy(page){
   });
 }
 
+async function enableAppCheck(page){
+  await page.evaluate(()=>{
+    CFG.appCheckSiteKey='fixture';
+    window.TeamBulls107={state:{}};
+    window.loadSdkOnce=async()=>true;
+    window.withTimeout=promise=>promise;
+    window.verifications=0;
+    window.firebase={appCheck:Object.assign(()=>({
+      activate(){},
+      async getToken(){
+        if(++window.verifications===1)throw Object.assign(new Error('erro privado do teste'),{
+          code:'appCheck/initial-throttle',customData:{httpStatus:403}
+        });
+        return {token:'private-fixture-token'};
+      }
+    }),{ReCaptchaEnterpriseProvider:class{}})};
+  });
+  await page.addScriptTag({content:app.slice(app.indexOf('async function initOptionalAppCheck('),app.indexOf('function initFirebase(){'))});
+  await page.addScriptTag({content:read('modules/support-diagnostics-v10_10_9.js')});
+}
+
+test('a recusa do provedor no aparelho mantém o relatório até a próxima verificação válida',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  await enableAppCheck(page);
+  await page.evaluate(async()=>{seedPhotos();await submitWeeklyCheckin();setReportOnline(true);});
+  await expect(page.locator('#student-report-outbox')).toContainText('verificação de segurança foi recusada');
+  await page.evaluate(()=>TeamBullsReportOutbox.drain());
+  expect(await page.evaluate(()=>verifications)).toBe(1);
+  const summary=await page.evaluate(()=>TeamBullsSupportDiagnostics.createSummary());
+  expect(summary).toContain('validação recusada');
+  expect(summary).not.toMatch(/erro privado|fixture-token|Resposta semanal|photo-a/);
+  expect(commits).toHaveLength(0);
+  expect((await pendingCopy(page)).photos).toHaveLength(6);
+  await page.evaluate(()=>{advanceReportTime();setReportOnline(true);});
+  await expect.poll(()=>pendingCopy(page)).toBeNull();
+  expect(commits).toHaveLength(1);
+  expect(await page.evaluate(()=>TeamBullsSupportDiagnostics.createSummary())).toContain('validação confirmada');
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('6 fotos gravadas');
+});
+
+test('cadastro recusado não cria conta, não consome convite e mantém formulário',async({page})=>{
+  await fixture(page);
+  await enableAppCheck(page);
+  await page.evaluate(()=>{
+    document.body.innerHTML='<input id="reg-code" value="TB-ABCDE-FGHIJ-KLMNO"><input id="reg-name" value="Teste">'+
+      '<input id="reg-email" value="teste@example.invalid"><input type="password" id="reg-pass" value="Teste-123">'+
+      '<button id="btn-register"></button><div id="reg-error"></div>';
+    Object.assign(window,{doRegister(){},clearAuthError(){},showAuthError:(id,msg)=>document.getElementById(id).textContent=msg,
+      AUTH_HANDLED:false,ensureFirebaseReady:async()=>true,created:0,checked:0});
+    auth.createUserWithEmailAndPassword=()=>{created++;throw Error('inesperado');};
+    db.collection=()=>{checked++;throw Error('inesperado');};
+    setReportOnline(true);
+  });
+  await page.addScriptTag({content:read('modules/v107-invites.js')});
+  await page.evaluate(async()=>{await doRegister();await doRegister();});
+  await expect(page.locator('#reg-error')).toContainText('REG-APP-DENIED');
+  await expect(page.locator('#reg-code')).toHaveValue('TB-ABCDE-FGHIJ-KLMNO');
+  await expect(page.locator('#btn-register')).toBeEnabled();
+  expect(await page.evaluate(()=>[created,checked,verifications])).toEqual([0,0,1]);
+});
+
+test('verificação recusada antes do envio preserva seis fotos e retoma automaticamente na mesma conta',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  await page.evaluate(async()=>{
+    CFG.appCheckSiteKey='fixture';
+    window.codes=[];
+    window.TeamBullsWorkflowSync={recordError:({code})=>codes.push(code)};
+    window.TeamBullsAppCheck={getToken:async()=>{throw Object.assign(new Error('Mensagem privada'),{code:'team-bulls/app-check-denied'});}};
+    seedPhotos();
+    await submitWeeklyCheckin();
+    setReportOnline(true);
+  });
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('verificação de segurança foi recusada');
+  await expect(page.locator('#student-report-outbox')).toContainText('verificação de segurança foi recusada');
+  await expect(page.locator('body')).not.toContainText('Mensagem privada');
+  expect(await page.evaluate(()=>codes)).toContain('team-bulls/app-check-denied');
+  expect(commits).toHaveLength(0);
+  expect(await pendingCopy(page)).toMatchObject({status:'report-queued',answers:['Resposta semanal','73.4'],
+    photos:['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']});
+  const revision=await page.evaluate(async()=>{
+    const revision=(await TeamBullsReportOutbox.list())[0].deliveryRevision;
+    window.TeamBullsAppCheck.getToken=async()=>{throw Object.assign(new Error(),{code:'team-bulls/app-check-unavailable'});};
+    await TeamBullsReportOutbox.drain();
+    return revision;
+  });
+  await expect(page.locator('#student-report-outbox')).toContainText('verificação de segurança está indisponível');
+  expect(await page.evaluate(async()=>(await TeamBullsReportOutbox.list())[0].deliveryRevision)).toBe(revision);
+  await page.evaluate(async()=>{
+    setReportOnline(false);
+    setReportUser('student-b');
+    TeamBullsReportOutbox.wake();
+  });
+  await expect(page.locator('#student-report-outbox')).toBeHidden();
+  expect(await pendingCopy(page)).toBeNull();
+  await page.reload();
+  expect(await pendingCopy(page)).toMatchObject({status:'report-queued',answers:['Resposta semanal','73.4'],
+    photos:['photo-a','photo-b','photo-c','photo-d','photo-e','photo-f']});
+  await page.evaluate(()=>{
+    CFG.appCheckSiteKey='fixture';
+    window.TeamBullsAppCheck={getToken:async()=>({token:'fixture-app-check'})};
+    setReportOnline(true);
+  });
+  await expect.poll(()=>pendingCopy(page)).toBeNull();
+  expect(commits).toHaveLength(1);
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('6 fotos gravadas');
+});
+
+test('verificação recusada ao confirmar entrega interrompida não autoriza um segundo envio',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  await page.evaluate(async()=>{
+    CFG.appCheckSiteKey='fixture';
+    const original=window.fetch;
+    let deny=false;
+    window.TeamBullsAppCheck={getToken:async()=>{
+      if(deny)throw Object.assign(new Error('Privado'),{code:'team-bulls/app-check-denied'});
+      return {token:'fixture-app-check'};
+    }};
+    window.fetch=(url,options)=>{
+      if(url.endsWith(':commit'))deny=true;
+      return original(url,options);
+    };
+    await submitQuestionnaireAnswers();
+    setReportOnline(true);
+  });
+  await expect(page.locator('#student-report-outbox')).toContainText('verificação de segurança foi recusada');
+  expect(commits).toHaveLength(1);
+  expect(await pendingCopy(page)).toMatchObject({status:'report-queued',answers:['Resposta escrita']});
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+  await page.evaluate(async()=>{
+    advanceReportTime();
+    await TeamBullsReportOutbox.drain();
+    setReportOnline(false);
+  });
+  expect(commits).toHaveLength(1);
+  await page.reload();
+  await page.evaluate(()=>{
+    CFG.appCheckSiteKey='fixture';
+    window.TeamBullsAppCheck={getToken:async()=>({token:'fixture-app-check'})};
+    setReportOnline(true);
+  });
+  await expect.poll(()=>pendingCopy(page)).toBeNull();
+  expect(commits).toHaveLength(1);
+  await expect(page.locator('#questionnaire-send-status')).toContainText('1 resposta');
+});
+
+test('sessão trocada durante a verificação impede a consulta e uma permissão negada mantém a entrega bloqueada',async({page})=>{
+  const commits=await fixture(page);
+  const requests=await page.evaluate(async()=>{
+    CFG.appCheckSiteKey='fixture';
+    window.TeamBullsAppCheck={getToken:async()=>{
+      setReportUser('student-b');
+      return {token:'fixture-app-check'};
+    }};
+    let count=0;
+    window.fetch=async()=>{count++;return {ok:false,status:403,json:async()=>({})};};
+    await submitQuestionnaireAnswers();
+    setReportOnline(true);
+    await TeamBullsReportOutbox.drain();
+    setReportOnline(false);
+    return count;
+  });
+  expect(requests).toBe(0);
+  expect(await pendingCopy(page)).toBeNull();
+  await page.evaluate(()=>{
+    setReportUser('student-a');
+    window.TeamBullsAppCheck.getToken=async()=>({token:'fixture-app-check'});
+    setReportOnline(true);
+  });
+  await expect.poll(()=>pendingCopy(page)).toMatchObject({status:'report-blocked',reason:'permission',answers:['Resposta escrita']});
+  await expect(page.locator('#student-report-outbox')).toContainText('O servidor recusou o envio');
+  await expect(page.locator('#student-report-outbox')).not.toContainText('verificação de segurança');
+  expect(commits).toHaveLength(0);
+});
+
 test('uma entrega escrita diferente na nuvem mantém a cópia local após reabrir, sem sobrescrever nenhuma delas',async({page})=>{
   const commits=await fixture(page,{existing:(remote,path,question)=>{
     const fields=remote.get(question).fields;
@@ -381,6 +555,48 @@ test('confirmação ou bloqueio atrasado preserva a nova versão das seis fotos 
     await page.evaluate(async()=>TeamBullsWorkflowStorage.remove((await TeamBullsReportOutbox.list())[0]));
   }
   expect(commits).toHaveLength(0);
+});
+
+for(const kind of ['w','q'])test('comprovante antigo não apaga a revisão mais recente ao reabrir '+(kind==='w'?'a semana com seis fotos':'um relatório escrito'),async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  const pending=await page.evaluate(async kind=>{
+    const storage=TeamBullsWorkflowStorage,queue=TeamBullsReportOutbox;
+    if(kind==='w'){seedPhotos();await submitWeeklyCheckin();}
+    else await submitQuestionnaireAnswers();
+    // A nuvem aceitou a primeira cópia, mas a conexão caiu antes da confirmação.
+    const original=window.fetch;
+    window.fetch=async(url,options)=>{
+      const response=await original(url,options);
+      if(url.endsWith(':commit'))setReportOnline(false);
+      return response;
+    };
+    setReportOnline(true);
+    await queue.drain();
+    const [row]=await queue.list(),job=await storage.get(row);
+    const [receipt]=await storage.list('receipt');
+    // Outra aba corrigiu o mesmo pedido, conservando a hora da tentativa.
+    if(kind==='w')job.files[4].blob=new Blob(['foto-corrigida'],{type:'image/jpeg'});
+    else{
+      job.payload.answers=['Resposta corrigida'];
+      // Também deve funcionar com comprovantes de versões antigas, sem revisão.
+      const previous=await storage.get(receipt);
+      delete previous.deliveryRevision;
+      await storage.put(receipt,previous);
+    }
+    const saved=await storage.put(row,job);
+    return {pending:receipt.status,saved:saved.ok&&saved.media};
+  },kind);
+  expect(pending).toEqual({pending:'pending',saved:true});
+  await page.reload();
+  await page.evaluate(async()=>{setReportOnline(true);await TeamBullsReportOutbox.drain();});
+  expect(await pendingCopy(page)).toEqual({
+    status:'report-blocked',reason:'duplicate',
+    answers:kind==='w'?['Resposta semanal','73.4']:['Resposta corrigida'],
+    photos:kind==='w'?['photo-a','photo-b','photo-c','photo-d','foto-corrigida','photo-f']:[]
+  });
+  expect(commits).toHaveLength(1);
+  expect(await page.evaluate(()=>confirmedDrafts)).toEqual([]);
+  await expect(page.locator(kind==='w'?'#weekly-checkin-send-status':'#questionnaire-send-status')).not.toContainText('confirmado');
 });
 
 test('transient local and incomplete network reads do not block the queued report',async({page})=>{

@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122802,
-  "revision": "sync-recovery-1",
-  "publishedAt": "2026-12-29T12:28:31Z",
+  "build": 2026122902,
+  "revision": "typography-report-revision-1",
+  "publishedAt": "2026-12-30T00:05:35Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Retomada de relatórios e treinos, conferência de pendências e ajustes no calendário do treinador."
+  "message": "Nova tipografia nos dois temas, números mais compactos no treino, correção de prazos e proteção das respostas e fotos ao retomar relatórios."
 }

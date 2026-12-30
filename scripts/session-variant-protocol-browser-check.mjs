@@ -281,7 +281,7 @@ try{
     assert.deepEqual(drill.inWeek3,[]);
     assert.match(drill.guide,/semana 2.*Myo Reps.*Opcional.*Como fazer/i);
     assert.match(drill.detail,/Siga a técnica prescrita/);
-    assert.match(drill.nameFont,/Barlow Condensed/);
+    assert.match(drill.nameFont,/Big Shoulders Stencil/);
     assert(drill.font>=20,`Technique name must be prominent at ${width}px: ${JSON.stringify(drill)}`);
     await evaluate("document.documentElement.style.setProperty('--font-scale',1.35);void 0");
     const scaled=await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{

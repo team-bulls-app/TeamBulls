@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__)return;
   window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__=true;
 
-  const VERSION='10.10.66-inteldata7';
+  const VERSION='10.10.66-inteldata8';
   const TTL_MS=120000;
   const CONCURRENCY=5;
   let rosterCache={uid:'',at:0,items:[]};
@@ -25,7 +25,9 @@
   const trainingSessionKey=session=>{const date=iso(session?.date);if(!date)return'';const workout=String(session?.workoutId||'').trim();return`${date}|${workout||'unknown'}`;};
   const trainingSessionCount=sessions=>new Set((Array.isArray(sessions)?sessions:[]).map(trainingSessionKey).filter(Boolean)).size;
   const weeklyDelivery=report=>reportDeliveryDate(report,'weekly');
-  const reportToday=()=>reportDateFromTimestamp(new Date())||todayIso();
+  const reportToday=()=>typeof reportDateFromTimestamp==='function'&&reportDateFromTimestamp(new Date())||todayIso();
+  const confirmed=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
+  const currentDay=(value,date=reportToday())=>!value.reportCalendar?.date||value.reportCalendar.date===date;
   const byActivityDate=(a,b)=>iso(b.submittedDate).localeCompare(iso(a.submittedDate))||stamp(b.createdAt)-stamp(a.createdAt);
 
   function withSourceDates(uid,items,checkins=[]){
@@ -53,27 +55,30 @@
   }
 
   async function loadRoster(force=false){
-    const uid=trainerUid();if(!uid)return[];
+    const uid=trainerUid(),revision=AUTH_STATE_REVISION;if(!uid)return[];
     if(auth?.currentUser?.uid!==uid)return[];
-    if(!force&&rosterCache.uid===uid&&fresh(rosterCache))return clone(rosterCache.items);
+    if(!force&&rosterCache.uid===uid&&rosterCache.revision===revision&&fresh(rosterCache))return clone(rosterCache.items);
     const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos para central inteligente');
-    if(trainerUid()!==uid)return[];
+    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return[];
     const items=roster.map(row=>window.TeamBullsStudentAdministration?.identity(row)||row)
       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
-    rosterCache={uid,at:now(),items};return clone(items);
+    rosterCache={uid,revision,at:now(),items};return clone(items);
   }
 
   async function loadGlobal(force=false){
-    const uid=trainerUid();if(!uid)return{activity:[],payments:[]};
-    if(!force&&globalCache.uid===uid&&fresh(globalCache))return clone({...globalCache,activity:withSourceDates(uid,globalCache.activity)});
+    const uid=trainerUid(),revision=AUTH_STATE_REVISION;
+    const unavailable={activity:[],payments:[],activityUnavailable:true,paymentsUnavailable:true};
+    if(!uid||auth?.currentUser?.uid!==uid)return unavailable;
+    if(!force&&globalCache.uid===uid&&globalCache.revision===revision&&fresh(globalCache))return clone({...globalCache,activity:withSourceDates(uid,globalCache.activity)});
     const [activitySnap,paymentSnap]=await Promise.all([
       getRef(db.collection('trainerActivity').doc(uid).collection('events').orderBy('createdAt','desc').limit(200),'eventos recentes do treinador').catch(()=>null),
       getRef(db.collection('trainerBilling').doc(uid).collection('payments').orderBy('createdAt','desc').limit(500),'pagamentos recentes para radar').catch(()=>null)
     ]);
-    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid)return{activity:[],payments:[]};
+    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return unavailable;
+    const activityUnavailable=!confirmed(activitySnap),paymentsUnavailable=!confirmed(paymentSnap);
     const activity=(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id}));
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
-    globalCache={uid,at:now(),activity,payments};
+    globalCache={uid,revision,at:activityUnavailable||paymentsUnavailable?0:now(),activity,payments,activityUnavailable,paymentsUnavailable};
     return clone({...globalCache,activity:withSourceDates(uid,activity)});
   }
 
@@ -108,12 +113,12 @@
     const revision=AUTH_STATE_REVISION;
     const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
     if(!current())return null;
-    const cached=shallowCache.get(key);if(!force&&cached?.trainerUid===uid&&fresh(cached))return clone(cached.value);
+    const cached=shallowCache.get(key);
+    if(!force&&!Array.isArray(weeklyRows)&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
     // Compartilhe somente a consulta em curso do mesmo aluno e da mesma sessão.
     // O histórico já carregado pela ficha individual tem precedência.
-    if(Array.isArray(weeklyRows))return readShallow(uid,key,weeklyRows,current);
     const existing=shallowReads.get(key);
-    if(existing?.uid===uid&&existing.revision===revision){
+    if(!Array.isArray(weeklyRows)&&existing?.uid===uid&&existing.revision===revision){
       const result=await existing.task;
       return current()?clone(result):null;
     }
@@ -130,32 +135,47 @@
       getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(()=>null)
     ]);
     if(!current())return null;
-    const value={studentId:key,checkinSchedule:checkinDoc?.exists?{...checkinDoc.data(),studentId:key}:null,protocolSchedule:protocolDoc?.exists?{...protocolDoc.data(),studentId:key}:null};
-    const reports=window.TeamBullsMonthlyReports;
-    if(reports?.trainerCalendar){
-      value.reportCalendar=checkinDoc&&protocolDoc
-        ?await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(()=>({unavailable:true}))
-        :{unavailable:true};
+    function schedule(doc){
+      if(!confirmed(doc))return undefined;
+      if(!doc.exists)return null;
+      const row=doc.data();
+      if((row.trainerId&&row.trainerId!==uid)||(row.studentId&&row.studentId!==key))return undefined;
+      return {...row,studentId:key,trainerId:uid};
     }
+    const value={studentId:key,checkinSchedule:schedule(checkinDoc),protocolSchedule:schedule(protocolDoc)};
+    const reports=window.TeamBullsMonthlyReports;
+    if(value.checkinSchedule===undefined||value.protocolSchedule===undefined)value.reportCalendar={unavailable:true};
+    else if(reports?.trainerCalendar)value.reportCalendar=await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(()=>({unavailable:true}));
     if(!current())return null;
-    if(!value.reportCalendar?.unavailable)shallowCache.set(key,{trainerUid:uid,at:now(),value});
+    if(value.reportCalendar?.unavailable)shallowCache.delete(key);
+    else shallowCache.set(key,{trainerUid:uid,revision:AUTH_STATE_REVISION,at:now(),value});
     return clone(value);
   }
 
   async function loadDashboard(force=false){
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;
     const current=()=>uid&&trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
-    const empty={students:[],active:[],activity:[],payments:[],rows:[]};
+    const empty={students:[],active:[],activity:[],payments:[],rows:[],activityUnavailable:true,paymentsUnavailable:true};
     if(!current())return empty;
     const [students,global]=await Promise.all([loadRoster(force),loadGlobal(force)]),active=students.filter(item=>item.status!=='inactive');
     if(!current())return empty;
-    const rows=await mapLimit(active,CONCURRENCY,async student=>current()?{student,...await loadShallow(student.uid,force)}:null);
-    return current()?{students,active,activity:global.activity,payments:global.payments,rows}:empty;
+    const rows=await mapLimit(active,CONCURRENCY,async student=>{
+      if(!current())return null;
+      const details=await loadShallow(student.uid,force);
+      return {student,...(details||{reportCalendar:{unavailable:true}})};
+    });
+    if(!current())return empty;
+    const date=reportToday();
+    for(const row of rows)if(!currentDay(row,date))row.reportCalendar={unavailable:true};
+    return {students,active,activity:global.activity,payments:global.payments,activityUnavailable:global.activityUnavailable,paymentsUnavailable:global.paymentsUnavailable,rows};
   }
 
   async function loadDeepStudent(studentId,force=false){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
-    const cached=deepCache.get(key);if(!force&&cached?.trainerUid===uid&&fresh(cached))return clone(cached.value);
+    const revision=AUTH_STATE_REVISION;
+    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    if(!current())return null;
+    const cached=deepCache.get(key);if(!force&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
     const [sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap]=await Promise.all([
       getRef(db.collection('sessions').where('userId','==',key),'histórico de treino para análise').catch(()=>null),
       getRef(db.collection('weeklyCheckins').where('studentId','==',key),'relatórios para análise').catch(()=>null),
@@ -165,14 +185,16 @@
     ]);
     const sessions=(sessionsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
     const checkins=(checkinsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>weeklyDelivery(b).localeCompare(weeklyDelivery(a))||stamp(b.createdAt)-stamp(a.createdAt));
-    if(trainerUid()!==uid)return null;
-    const shallow=await loadShallow(key,force,checkinsSnap?checkins:undefined);
-    if(trainerUid()!==uid)return null;
+    if(!current())return null;
+    const historyUnavailable=![sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap].every(confirmed);
+    const shallow=await loadShallow(key,force,confirmed(checkinsSnap)?checkins:undefined);
+    if(!current()||!shallow)return null;
     const feedbacks=(feedbackSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
     const activity=withSourceDates(uid,(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})),checkins);
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt)||String(b.validFrom||'').localeCompare(String(a.validFrom||'')));
-    const value={studentId:key,...shallow,activity,payments,sessions,checkins,checkinsLoaded:!!checkinsSnap,feedbacks};
-    deepCache.set(key,{trainerUid:uid,at:now(),value});
+    const value={studentId:key,...shallow,historyUnavailable,activity,payments,sessions,checkins,checkinsLoaded:confirmed(checkinsSnap),feedbacks};
+    if(value.reportCalendar?.unavailable||historyUnavailable)deepCache.delete(key);
+    else deepCache.set(key,{trainerUid:uid,revision,at:now(),value});
     return clone(value);
   }
 
@@ -185,10 +207,23 @@
     return{kind:'ok',days};
   }
 
+  // The calendar already knows how many distinct periods were missed. A new
+  // request due today can coexist with overdue periods of the same schedule.
+  function pendingReport(calendar){
+    if(!calendar||calendar.unavailable)return null;
+    const {monthly,weekly}=calendar;
+    const item=monthly?.pending?monthly:weekly?.pending&&!weekly.suppressedByMonthly?weekly:null;
+    if(!item||!iso(item.dueDate))return null;
+    const overdue=Number.isSafeInteger(item.overdueCount)&&item.overdueCount>=0
+      ?item.overdueCount:Number(item.dueDate<(calendar.date||reportToday()));
+    return {kind:item===monthly?'monthly':'weekly',date:item.dueDate,overdue};
+  }
   function analyze(row,global={activity:[],payments:[]},deep=null){
     const student=row?.student||{},sid=String(student.uid||row?.studentId||''),todayDate=todayIso();
     const calendar=deep?.reportCalendar||row?.reportCalendar;
-    const weekly=calendar?iso(calendar.weekly?.resumeDate||calendar.weekly?.dueDate):weeklyDue(row?.checkinSchedule,deep?.checkinsLoaded?deep.checkins:undefined);
+    const weeklyDate=iso(calendar?.weekly?.resumeDate||calendar?.weekly?.dueDate);
+    const hideWeekly=calendar?.unavailable||calendar?.monthly?.pending||(calendar?.monthly?.dueDate&&weeklyDate>=calendar.monthly.dueDate);
+    const weekly=calendar?(hideWeekly?'':weeklyDate):weeklyDue(row?.checkinSchedule,deep?.checkinsLoaded?deep.checkins:undefined);
     const monthly=calendar?(calendar.monthly?{...calendar.monthly,nextDueDate:calendar.monthly.dueDate}:null):protocolState(row?.protocolSchedule);
     const sourceActivity=deep?.activity||global.activity||[],sourcePayments=deep?.payments||global.payments||[];
     const lastActivity=latestActivityFor(sid,sourceActivity,'weekly_checkin'),payment=latestPaymentFor(sid,sourcePayments),pay=paymentState(payment),signals=[];
@@ -196,12 +231,22 @@
     const lastReport=[latestWeekly?weeklyDelivery(latestWeekly):iso(lastActivity?.submittedDate),calendar?.monthly?.delivered||''].sort().at(-1);
     const reportDate=calendar?.date||todayDate;
     const weeklyDays=weekly?dayDiff(weekly,reportDate):null,monthlyDays=monthly?.nextDueDate?dayDiff(monthly.nextDueDate,reportDate):null,reportAge=lastReport?dayDiff(lastReport,reportToday()):null;
-    if(!row?.checkinSchedule)signals.push({key:'weekly_missing',points:12,label:'Sem programação semanal',action:'Configurar a agenda semanal'});
-    else if(weeklyDays>0)signals.push({key:'weekly_overdue',points:35,label:`Atualização semanal atrasada ${weeklyDays}d`,action:'Revisar atualização semanal'});
-    else if(weeklyDays!==null&&weeklyDays>=-2)signals.push({key:'weekly_soon',points:8,label:weeklyDays===0?'Atualização semanal hoje':'Atualização semanal próxima',action:'Preparar revisão semanal'});
-    if(!row?.protocolSchedule)signals.push({key:'monthly_missing',points:12,label:'Sem ciclo mensal configurado',action:'Configurar atualização completa'});
-    else if(monthly?.pending)signals.push({key:'monthly_overdue',points:40,label:`Atualização completa pendente${monthlyDays>0?` há ${monthlyDays}d`:''}`,action:'Executar atualização completa'});
-    else if(monthlyDays!==null&&monthlyDays>=-3)signals.push({key:'monthly_soon',points:8,label:'Atualização completa próxima',action:'Preparar atualização completa'});
+    const pending=pendingReport(calendar);
+    const weeklyOverdue=calendar?(pending?.kind==='weekly'?pending.overdue:0):Number(weeklyDays>0);
+    const monthlyOverdue=calendar?(pending?.kind==='monthly'?pending.overdue:0):Number(!!monthly?.pending&&monthlyDays>0);
+    if(calendar?.unavailable){
+      signals.push({key:'calendar_unavailable',points:0,label:'Agenda não confirmada',action:'Atualizar o radar para conferir a agenda'});
+    }else{
+      if(!row?.checkinSchedule)signals.push({key:'weekly_missing',points:12,label:'Sem programação semanal',action:'Configurar a agenda semanal'});
+      else if(weeklyOverdue)signals.push({key:'weekly_overdue',points:35,label:weeklyOverdue===1?'1 atualização semanal em atraso':weeklyOverdue+' atualizações semanais em atraso',action:'Revisar atualização semanal'});
+      else if(weeklyDays!==null&&weeklyDays>=-2&&weeklyDays<=0)signals.push({key:'weekly_soon',points:8,label:weeklyDays===0?'Atualização semanal hoje':'Atualização semanal próxima',action:'Preparar revisão semanal'});
+      if(!row?.protocolSchedule)signals.push({key:'monthly_missing',points:12,label:'Sem ciclo mensal configurado',action:'Configurar atualização completa'});
+      else if(monthlyOverdue)signals.push({key:'monthly_overdue',points:40,label:monthlyOverdue===1?'1 atualização mensal em atraso':monthlyOverdue+' atualizações mensais em atraso',action:'Executar atualização completa'});
+      else if(monthly?.pending)signals.push({key:'monthly_pending',points:8,label:monthlyDays===0?'Atualização mensal hoje':'Atualização mensal liberada',action:'Acompanhar o envio do mensal'});
+      else if(monthlyDays!==null&&monthlyDays>=-3)signals.push({key:'monthly_soon',points:8,label:'Atualização completa próxima',action:'Preparar atualização completa'});
+    }
+    const incomplete=!deep&&(global.activityUnavailable||global.paymentsUnavailable);
+    if(incomplete)signals.push({key:'data_unavailable',points:0,label:'Consulta parcial',action:'Atualizar o radar para conferir as pendências'});
     if(pay.kind==='late')signals.push({key:'payment_late',points:20,label:`Pagamento atrasado ${Math.abs(pay.days)}d`,action:'Verificar pagamento'});
     else if(pay.kind==='today'||pay.kind==='soon')signals.push({key:'payment_soon',points:5,label:pay.kind==='today'?'Pagamento vence hoje':`Pagamento vence em ${pay.days}d`,action:'Acompanhar pagamento'});
     if(reportAge!==null&&reportAge>10)signals.push({key:'report_gap',points:15,label:`Último relatório há ${reportAge}d`,action:'Verificar adesão e contato'});
@@ -215,9 +260,9 @@
       if(unread>0)signals.push({key:'feedback_unread',points:Math.min(12,4+unread*2),label:`${unread} feedback${unread===1?'':'s'} ainda não lido${unread===1?'':'s'}`,action:'Avaliar necessidade de contato'});
     }
     const score=Math.min(100,signals.reduce((sum,item)=>sum+item.points,0)),urgent=signals.some(item=>['weekly_overdue','monthly_overdue'].includes(item.key));
-    let light='green';if(urgent||score>=50)light='red';else if(newReport&&score<35)light='blue';else if(score>=20)light='yellow';
+    let light='green';if(urgent||score>=50)light='red';else if(newReport&&score<35)light='blue';else if(score>=20||incomplete||calendar?.unavailable||pending||monthly?.pending)light='yellow';
     const sorted=signals.slice().sort((a,b)=>b.points-a.points),nextAction=sorted[0]?.action||'Manter acompanhamento normal';
-    return{studentId:sid,student,score,light,signals:sorted,nextAction,weeklyDue:weekly,monthlyState:monthly,payment,paymentState:pay,lastReportDate:lastReport,newReport};
+    return{studentId:sid,student,score,light,signals:sorted,nextAction,weeklyDue:weekly,monthlyState:monthly,weeklyOverdue,monthlyOverdue,payment,paymentState:pay,lastReportDate:lastReport,newReport};
   }
 
   function weekWindow(offset=0){const end=addDays(reportToday(),-offset*7),start=addDays(end,-6);return{start,end};}
@@ -225,7 +270,11 @@
   function summary(rows,global){
     const analyses=rows.map(row=>analyze(row,global)),thisWeek=weekWindow(0),previous=weekWindow(1),weeklyEvents=(global.activity||[]).filter(item=>item.type==='weekly_checkin');
     const reportsNow=weeklyEvents.filter(item=>inWindow(item.submittedDate,thisWeek)).length,reportsPrev=weeklyEvents.filter(item=>inWindow(item.submittedDate,previous)).length;
-    return{active:rows.length,reportsNow,reportsPrev,reportsDelta:reportsNow-reportsPrev,red:analyses.filter(item=>item.light==='red').length,yellow:analyses.filter(item=>item.light==='yellow').length,blue:analyses.filter(item=>item.light==='blue').length,weeklyOverdue:analyses.filter(item=>item.signals.some(signal=>signal.key==='weekly_overdue')).length,monthlyOverdue:analyses.filter(item=>item.signals.some(signal=>signal.key==='monthly_overdue')).length,paymentsLate:analyses.filter(item=>item.paymentState.kind==='late').length,analyses};
+    return{active:rows.length,reportsNow,reportsPrev,reportsDelta:reportsNow-reportsPrev,red:analyses.filter(item=>item.light==='red').length,yellow:analyses.filter(item=>item.light==='yellow').length,blue:analyses.filter(item=>item.light==='blue').length,
+      calendarUnavailable:rows.some(row=>row.reportCalendar?.unavailable),
+      weeklyOverdue:analyses.reduce((sum,item)=>sum+item.weeklyOverdue,0),
+      monthlyOverdue:analyses.reduce((sum,item)=>sum+item.monthlyOverdue,0),
+      paymentsLate:analyses.filter(item=>item.paymentState.kind==='late').length,analyses};
   }
 
   function currentCycleBounds(schedule){
@@ -245,5 +294,5 @@
   }
   installLogout();window.addEventListener('team-bulls-runtime-ready',installLogout);
 
-  window.TeamBullsTrainerIntelligenceData=Object.freeze({version:VERSION,loadRoster,loadGlobal,loadShallow,loadDashboard,loadDeepStudent,analyze,summary,weeklyDue,protocolState,currentCycleBounds,latestPaymentFor,latestActivityFor,trainingSessionKey,trainingSessionCount,dayDiff,addDays,todayIso,invalidateStudent,clear});
+  window.TeamBullsTrainerIntelligenceData=Object.freeze({version:VERSION,loadRoster,loadGlobal,loadShallow,loadDashboard,loadDeepStudent,analyze,summary,pendingReport,weeklyDue,protocolState,currentCycleBounds,latestPaymentFor,latestActivityFor,trainingSessionKey,trainingSessionCount,dayDiff,addDays,todayIso,reportToday,invalidateStudent,clear});
 })();

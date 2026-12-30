@@ -60,6 +60,78 @@ const fresh={sessions,feedbacks:[],activity:[],payments:[]};
 assert.equal(api.analyze(row,old,fresh).newReport,false,'fresh student history must replace stale global slice');
 assert.equal(api.analyze(row,{activity:[{studentId:'a',type:'payment',read:false}],payments:[]}).newReport,false);
 
+// The trainer's radar and queue must use the same number of overdue periods as
+// the calendar, even when today's obligation is the newest one.
+let reportDay='2026-12-31';
+data.reportDateFromTimestamp=()=>reportDay;
+const due=(kind,dueDate,overdueCount)=>({
+  student:{uid:kind+dueDate},checkinSchedule:{enabled:true},protocolSchedule:schedule,
+  reportCalendar:{date:reportDay,[kind]:{dueDate,overdueCount,pending:true}}
+});
+const empty={activity:[],payments:[]};
+const early=due('monthly','2027-01-02',0),today=due('monthly',reportDay,0);
+const late=due('weekly',reportDay,3),monthly=due('monthly','2026-12-22',2);
+monthly.reportCalendar.weekly=late.reportCalendar.weekly;
+assert.equal(api.summary([early,today],empty).monthlyOverdue,0,'early release and due today are pending, not overdue');
+const totals=api.summary([late,monthly],empty);
+assert.equal(totals.weeklyOverdue,3,'weekly overdue periods still count when the latest request is due today');
+assert.equal(totals.monthlyOverdue,2,'count missed cycles, not students');
+assert.equal(api.analyze(monthly).weeklyDue,'','a pending monthly request has priority over the weekly schedule');
+assert.equal(api.analyze(late).light,'red');
+const unavailable={...row,reportCalendar:{unavailable:true}};
+assert(!api.analyze(unavailable).signals.some(item=>item.key.endsWith('_missing')),'an unread schedule must not trigger reconfiguration');
+assert.notEqual(api.analyze(unavailable).light,'green');
+assert.equal(api.summary([unavailable],empty).calendarUnavailable,true);
+
+let events='unavailable',scheduleReads=0,fromCache=false,wrongOwner=false;
+const ref=name=>({
+  doc(){return this;},collection:ref,where(){return this;},orderBy(){return this;},limit(){return this;},
+  async get(){
+    if(name==='events'&&events==='unavailable')throw Error('network unavailable');
+    if(name==='events'||name==='payments')return{docs:[],metadata:{fromCache:name==='events'&&events==='cache'}};
+    scheduleReads++;
+    return {exists:wrongOwner,metadata:{fromCache},data:()=>({studentId:'other',trainerId:'coach-2'})};
+  }
+});
+Object.assign(data,{AUTH_STATE_REVISION:1,auth:{currentUser:{uid:'trainer-1'}},db:{collection:ref},
+  readTrainerRoster:async()=>[{uid:'a'}],
+  TeamBullsMonthlyReports:{trainerCalendar:async()=>({date:reportDay,monthly:null,weekly:null})}});
+const incomplete=await api.loadDashboard();
+assert.equal(incomplete.activityUnavailable,true,'a failed activity query must not appear as an empty inbox');
+events='cache';
+assert.equal((await api.loadDashboard()).activityUnavailable,true,'offline cache cannot confirm all pending reports');
+events='confirmed';
+assert.equal((await api.loadDashboard()).activityUnavailable,false,'the next read retries incomplete queries');
+assert.equal(scheduleReads,2,'reuse confirmed schedules within the same day');
+reportDay='2027-01-01';
+assert.equal((await api.loadShallow('a')).reportCalendar.date,reportDay,'do not reuse a previous Brasília day across midnight');
+fromCache=true;
+assert.equal((await api.loadShallow('a',true)).reportCalendar.unavailable,true);
+fromCache=false;
+assert.equal((await api.loadShallow('a')).reportCalendar.date,reportDay);
+assert.equal(scheduleReads,8,'retry an incomplete schedule even when an older snapshot was valid');
+wrongOwner=true;
+const differentStudent=await api.loadShallow('a',true);
+assert.equal(differentStudent.reportCalendar.unavailable,true,'a schedule belonging to another student must not be used');
+assert.equal(differentStudent.checkinSchedule,undefined);
+wrongOwner=false;
+const delayed=api.loadDashboard(true);
+data.AUTH_STATE_REVISION++;
+const stale=await delayed;
+assert.equal(stale.rows.length,0);
+assert(stale.activityUnavailable);
+let rosterReads=0;
+data.readTrainerRoster=async()=>[{uid:'student-'+(++rosterReads)}];
+assert.equal((await api.loadRoster(true))[0].uid,'student-1');
+data.AUTH_STATE_REVISION++;
+assert.equal((await api.loadRoster())[0].uid,'student-2','a new session must verify the roster again, even with the same trainer');
+const lateRoster=deferred();
+data.readTrainerRoster=()=>lateRoster.promise;
+const loadingRoster=api.loadRoster(true);
+data.AUTH_STATE_REVISION++;
+lateRoster.resolve([{uid:'revoked'}]);
+assert.equal((await loadingRoster).length,0,'a response from a prior session must not replace the active roster');
+
 const reads=[];
 const insights=harness('modules/trainer-student-insights-v10_10_42.js',`
   render=()=>{};ensureEntry=()=>{};patchLogout();

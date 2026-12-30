@@ -1,7 +1,7 @@
 /* Pure prescription/reliability calculations. No storage or network access. */
 (function(root,factory){const api=Object.freeze(factory());if(typeof module==='object'&&module.exports)module.exports=api;if(root)root.TeamBullsWorkflowModel=api;})(typeof window!=='undefined'?window:globalThis,function(){
   'use strict';
-  const version='10.10.72-workflowmodel2';
+  const version='10.10.72-workflowmodel3';
   const text=value=>String(value??'').normalize('NFKC').trim();
   const key=value=>text(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').toLowerCase();
   const number=value=>Number(String(value??'').replace(',','.'));
@@ -82,7 +82,7 @@
   }
   function safeDiagnostic(input={}){
     const allowed=value=>/^[a-z0-9_:. -]{1,100}$/i.test(String(value||''))?String(value):'indisponivel';
-    return{action:allowed(input.action),stage:allowed(input.stage),category:['network','permission','storage','conflict','other'].includes(input.category)?input.category:'other',at:Number.isFinite(input.at)?new Date(input.at).toISOString():new Date().toISOString()};
+    return{action:allowed(input.action),stage:allowed(input.stage),category:['network','permission','storage','conflict','app-check-denied','app-check-unavailable','other'].includes(input.category)?input.category:'other',at:Number.isFinite(input.at)?new Date(input.at).toISOString():new Date().toISOString()};
   }
   return{version,key,stable,iso,labelCalculation,workoutSnapshot,dietSnapshot,reviewWorkout,reviewDiet,changes,comparePeriods,safeDiagnostic};
 });

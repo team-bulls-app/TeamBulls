@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsSupportDiagnostics)return;
-  const VERSION='10.10.9-diagnostics6';
+  const VERSION='10.10.9-diagnostics7';
   const cleanScreen=value=>/^[a-z0-9_-]{1,60}$/i.test(String(value||''))?String(value):'indisponível';
   const count=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(10000,Math.trunc(Number(value)))):0;
   const time=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(8640000000000000,Math.trunc(Number(value)))):0;
@@ -50,6 +50,7 @@
     let firebaseSdk='não carregado';try{if(typeof firebase!=='undefined')firebaseSdk=String(firebase.SDK_VERSION||'versão desconhecida').slice(0,30);}catch(error){}
     const stats=syncStats(),session=stats.sessions,runtime=stats.runtime;
     const measurements=window.TeamBullsStudentOfflineHealth?.metricLines()||[];
+    const verification=window.TeamBullsAppCheck?.status?.();
     const lastSessionAttempt=session?.lastAttemptAt?new Date(session.lastAttemptAt).toISOString():'não registrada';
     return[
       'Team Bulls — resumo técnico',
@@ -59,6 +60,7 @@
       `Perfil: ${role}`,
       `Modo de dados: ${mode}`,
       `Firebase SDK: ${firebaseSdk}`,
+      `Verificação do app: ${verification?.label||'não verificada'}${time(verification?.at)?' · '+new Date(verification.at).toISOString():''}`,
       `Instalação: ${installed?'app instalado':'navegador'}`,
       `Service Worker: ${serviceWorker}`,
       `Tela: ${cleanScreen(activeScreen)}`,

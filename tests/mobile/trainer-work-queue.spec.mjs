@@ -17,7 +17,7 @@ test('trainer queue stays compact and uses the dashboard layout and typography',
   await reports.getByText('Ver mais (2)').click();
   await expect(reports.locator('li:visible')).toHaveCount(7);
   const workout=groups.last().getByRole('button',{name:/Abrir.+Treino próximo/});
-  await expect(workout).toHaveCSS('font-family',/Barlow Condensed/);
+  await expect(workout).toHaveCSS('font-family',/Big Shoulders Stencil/);
   await expect(workout).toHaveCSS('min-height','44px');
   await workout.click();
   expect(await page.evaluate(()=>queueVisits)).toEqual([{student:'queue-student',workout:'w'}]);
@@ -88,4 +88,63 @@ test('the home alert shows only the newest update and counts every overdue perio
   await expect(queue.getByRole('heading',{name:'Revisões mensais',includeHidden:true})).toHaveCount(0);
   await alert.click();
   await expect.poll(()=>page.evaluate(()=>VIEW_STUDENT?.uid)).toBe('week-example');
+});
+
+test('queue and radar agree on pending versus overdue and distinguish an incomplete read',async({page})=>{
+  await page.goto('/trainer-queue');
+  const queue=page.locator('#tb-work-queue');
+  await expect(queue.locator('[data-work-count]')).toHaveText('9 pendências');
+  await page.addScriptTag({url:'/modules/trainer-intelligence-data-v10_10_42.js'});
+  await page.evaluate(()=>{
+    window.MODE='cloud';window.db={};
+    window.reportDay='2026-12-31';
+    window.reportDateFromTimestamp=()=>window.reportDay;
+    const app=document.createElement('div');app.id='app';document.body.append(app);
+    const row=(uid,calendar)=>({student:{uid,name:uid},checkinSchedule:{enabled:true},protocolSchedule:{},reportCalendar:{date:reportDay,...calendar}});
+    const late=row('Semanal',{weekly:{dueDate:reportDay,pending:true,overdueCount:3}});
+    const early=row('Mensal',{monthly:{dueDate:'2027-01-02',pending:true,overdueCount:0}});
+    window.dashboard={rows:[late,early],activity:[],payments:[]};
+    window.TeamBullsTrainerIntelligenceData={...TeamBullsTrainerIntelligenceData,loadDashboard:async()=>structuredClone(dashboard)};
+    return TeamBullsWorkflowSync.workQueue(true);
+  });
+  await page.addScriptTag({url:'/modules/trainer-command-center-v10_10_42.js'});
+  await page.evaluate(()=>TeamBullsTrainerCommandCenter.refresh());
+  const alert=page.locator('#tb-trainer-update-alert'),cards=page.locator('#tb-week-summary strong');
+  await expect(alert).toContainText('Mensal · 02/01/2027');
+  await expect(alert).toContainText('3 atualizações em atraso');
+  await expect(cards.nth(1)).toHaveText('3');
+  await page.evaluate(async()=>{
+    TeamBullsTrainerIntelligenceData.loadDeepStudent=async()=>({
+      ...dashboard.rows[0],reportCalendar:{date:reportDay,weekly:null,monthly:null},
+      sessions:[],feedbacks:[],checkins:[],activity:[],payments:[]
+    });
+    await TeamBullsTrainerCommandCenter.deepAnalyze('Semanal');
+  });
+  await expect(cards.nth(1)).toHaveText('0');
+  await page.evaluate(()=>TeamBullsTrainerCommandCenter.refresh());
+  await expect(cards.nth(1)).toHaveText('3');
+  expect(await page.evaluate(()=>TeamBullsTrainerCommandCenter.snapshot().analyses.find(a=>a.studentId==='Semanal').weeklyOverdue)).toBe(3);
+  await page.evaluate(async()=>{
+    reportDay='2027-01-01';
+    dashboard.rows[0].reportCalendar={unavailable:true};
+    dashboard.activityUnavailable=true;
+    await TeamBullsWorkflowSync.workQueue();
+    await TeamBullsTrainerCommandCenter.refresh();
+  });
+  await expect(alert).toContainText('Total em atraso ainda não confirmado');
+  await expect(queue.locator('[data-work-count]')).toHaveText('Fila parcial');
+  await expect(cards).toHaveText(['—','—','0','—']);
+  await page.evaluate(()=>{
+    dashboard={rows:[],activity:[],payments:[],activityUnavailable:true};
+    return TeamBullsWorkflowSync.workQueue(true);
+  });
+  await expect(queue.locator('[data-work-count]')).toHaveText('Fila parcial');
+  await expect(alert).toBeHidden();
+  await page.evaluate(async()=>{
+    dashboard={rows:[],activity:[],payments:[]};
+    await TeamBullsWorkflowSync.workQueue(true);
+    await TeamBullsTrainerCommandCenter.refresh();
+  });
+  await expect(queue.locator('[data-work-count]')).toHaveText('0 pendências');
+  await expect(cards).toHaveText(['0','0','0','0']);
 });

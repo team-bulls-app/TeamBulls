@@ -138,7 +138,7 @@ try {
         nutritionFont:nutritionSummary.fontFamily,nutritionSize:parseFloat(nutritionSummary.fontSize)};
     })()`);
     for(const item of metrics.output)if(item.ratio<4.5||item.backgroundImages.length)failures.push({width,bg,text,...item});
-    assert.match(metrics.nutritionFont,/Barlow Condensed/);
+    assert.match(metrics.nutritionFont,/Big Shoulders Stencil/);
     assert(metrics.nutritionSize>=18,`Nutrition summary should remain legible at ${width}px`);
     if(metrics.guidanceImage!=='none'||metrics.guidanceBackground.startsWith('rgba'))failures.push({width,bg,text,guidance:metrics});
     results.push({width,bg,text,minimum:Math.min(...metrics.output.map(x=>x.ratio))});
