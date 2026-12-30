@@ -25,9 +25,11 @@ function setup(){
     async put({id},data){rows.set(id,data);return {ok:true,media:true};}
   };
   const transport={active:()=>true,async send(row){sent.push(row.payload.answers[0]);return 'confirmed';}};
+  const handlers=new Map();
+  const listen=(name,fn)=>handlers.set(name,fn);
   const context={
     TeamBullsWorkflowStorage:storage,CURRENT_USER:{uid:'a',role:'student'},navigator:{onLine:true},
-    addEventListener(){},document:{addEventListener(){},getElementById(){return null;}},
+    addEventListener:listen,document:{addEventListener:listen,getElementById(){return null;}},
     setTimeout(fn,ms){timers.set(++tick,{fn,ms});return tick;},clearTimeout(id){timers.delete(id);}
   };
   context.window=context;
@@ -35,7 +37,72 @@ function setup(){
   const api=context.TeamBullsReportOutbox;
   api.connect(transport);
   timers.clear();
-  return {api,storage,transport,rows,failures,sent,timers,context};
+  return {api,storage,transport,rows,failures,sent,timers,context,handlers};
+}
+// Vários sinais podem chegar juntos quando a conexão volta e a aba reaparece.
+function observeQueue(){
+  const test=setup(),{context,storage,handlers,timers}=test;
+  let reads=0,updates=0,text='';
+  const label={get textContent(){return text;},set textContent(value){text=value;updates++;}};
+  const host={hidden:true,querySelector:()=>label};
+  context.document.getElementById=id=>id==='student-report-outbox'?host:null;
+  const list=storage.listWithStatus;
+  storage.listWithStatus=async()=>{reads++;return list();};
+  function resume(){
+    for(const event of ['online','pageshow','visibilitychange','team-bulls-student-runtime-ready','team-bulls-intelligence-ready','team-bulls-runtime-state']){
+      handlers.get(event)();
+    }
+  }
+  async function tick(){
+    for(const [id,{fn,ms}] of timers)if(ms===0){timers.delete(id);fn();}
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  return {...test,host,label,resume,tick,metrics:()=>({reads,updates})};
+}
+{
+  const {rows,host,metrics,resume,tick,sent}=observeQueue();
+  rows.clear();
+  resume();await tick();
+  assert.deepEqual(sent,[]);
+  assert.equal(host.hidden,true);
+  assert.deepEqual(metrics(),{reads:1,updates:0},'Uma fila vazia requer só uma consulta e nenhum aviso repetido');
+}
+{
+  const {rows,host,metrics,resume,tick,sent}=observeQueue();
+  resume();await tick();
+  assert.deepEqual(sent,['atual','outra entrega']);
+  assert.equal(rows.size,0);
+  assert.equal(host.hidden,true);
+  assert.deepEqual(metrics(),{reads:2,updates:2},'Exibir o resumo da fila e consultar novamente após as confirmações');
+}
+{
+  const {storage,context,resume,tick,label,sent,metrics}=observeQueue();
+  context.navigator.onLine=false;
+  resume();await tick();
+  assert.match(label.textContent,/2 relatórios salvos/);
+  resume();await tick();
+  assert.deepEqual(metrics(),{reads:2,updates:1},'A retomada posterior relê a fila, sem repetir o texto inalterado');
+  let finish;
+  storage.listWithStatus=()=>new Promise(resolve=>{finish=resolve;});
+  resume();await tick();
+  context.CURRENT_USER={uid:'a',role:'trainer'};
+  resume();
+  assert.equal(label.textContent,'','A mudança de perfil precisa ocultar o resumo anterior imediatamente');
+  finish({available:true,rows:[report('one','anterior')]});
+  await tick();
+  assert.equal(label.textContent,'');
+  assert.deepEqual(sent,[]);
+}
+{
+  const {rows,storage,resume,tick,sent}=observeQueue();
+  const list=storage.listWithStatus;
+  storage.listWithStatus=async()=>{
+    const initial=await list();
+    rows.set('q:one',report('one','revisada'));
+    return initial;
+  };
+  resume();await tick();
+  assert.deepEqual(sent,['revisada','outra entrega'],'O resumo compartilhado não autoriza enviar a versão antiga');
 }
 {
   const {api,rows,failures,sent,timers}=setup();

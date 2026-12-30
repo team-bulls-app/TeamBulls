@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync9';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync10';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){
@@ -120,7 +120,7 @@
     }catch(error){if(current()){recordError(error,'retry-record');if(typeof showToast==='function')showToast(error.message||'Não foi possível confirmar o registro.',true);}}
     finally{busy.delete(identity);if(button.isConnected)button.disabled=false;}
   }
-  let queueReportDay='';
+  let queueReportDay='',queueRender=0;
   function workQueue(force=false){
     const uid=account(),host=document.getElementById('tb-work-queue');
     if(!host)return;
@@ -129,6 +129,7 @@
     const active=trainer()&&!!uid;
     host.hidden=!active;
     if(queueOwner!==(active?uid:'')){
+      queueRender++;
       queueOwner=active?uid:'';queueAt=0;queueRequest=null;
       host.open=false;
       list.replaceChildren();count.textContent='';status.textContent='';refresh.disabled=false;
@@ -246,6 +247,8 @@
 
   function paintQueue(list,data,api,latestUpdate){
     const items=[],today=api.todayIso();
+    const uid=queueOwner,render=++queueRender;
+    const current=node=>render===queueRender&&uid===queueOwner&&account()===uid&&trainer()&&node.isConnected&&list.contains(node);
     const roster=new Map((data.rows||[]).map(row=>[row.student.uid,row]));
     for(const report of data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||''});
     if(latestUpdate)items.push(latestUpdate);
@@ -260,14 +263,21 @@
       section.innerHTML='<h3></h3><ul></ul>';
       section.querySelector('h3').textContent=title;
       const visible=section.querySelector('ul');
-      for(const item of entries.slice(0,5))visible.append(workRow(item));
+      for(const item of entries.slice(0,5))visible.append(workRow(item,current));
       if(entries.length>5){
         const more=document.createElement('details');
         more.className='trainer-work-more';
         more.innerHTML='<summary></summary><ul></ul>';
         more.querySelector('summary').textContent='Ver mais ('+(entries.length-5)+')';
-        const remaining=more.querySelector('ul');
-        for(const item of entries.slice(5))remaining.append(workRow(item));
+        // O evento nativo pode chegar depois de trocar de conta ou atualizar a fila.
+        // Monte somente as linhas do grupo aberto, uma vez por consulta.
+        more.addEventListener('toggle',function reveal(){
+          if(!more.open||!current(more))return;
+          const remaining=document.createDocumentFragment();
+          for(let i=5;i<entries.length;i++)remaining.append(workRow(entries[i],current));
+          more.querySelector('ul').append(remaining);
+          more.removeEventListener('toggle',reveal);
+        });
         section.append(more);
       }
       groups.append(section);
@@ -275,7 +285,7 @@
     list.replaceChildren(groups);
     return items.length;
   }
-  function workRow(item){
+  function workRow(item,current){
     const row=document.createElement('li');
     row.className='trainer-work-row';
     row.innerHTML='<div><strong></strong><span class="trainer-work-caption"></span><time class="trainer-work-date"></time></div><button type="button" class="btn-ghost">Abrir</button>';
@@ -291,7 +301,7 @@
     const button=row.querySelector('button');
     button.setAttribute('aria-label','Abrir: '+name+' · '+item.label);
     button.onclick=async()=>{
-      if(!button.isConnected||account()!==queueOwner||!trainer())return;
+      if(!current(button))return;
       button.disabled=true;
       try{await openWork(item);}finally{button.disabled=false;}
     };

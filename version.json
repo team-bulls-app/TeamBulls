@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026122902,
-  "revision": "typography-report-revision-1",
-  "publishedAt": "2026-12-30T00:05:35Z",
+  "build": 2026123001,
+  "revision": "dashboard-sync-1",
+  "publishedAt": "2026-12-30T14:37:46Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Nova tipografia nos dois temas, números mais compactos no treino, correção de prazos e proteção das respostas e fotos ao retomar relatórios."
+  "message": "A fila do treinador abre com menos consultas e mostra os demais itens ao tocar em Ver mais. O app evita verificações repetidas ao retomar o envio de relatórios."
 }
