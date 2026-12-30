@@ -412,6 +412,39 @@ test('written report with a lost acknowledgement is confirmed without a second u
   expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['q','written-report','student-a',expect.any(Number)]]);
 });
 
+test('retomada simultânea reaproveita o resumo e limpa o aviso antes de trocar de conta',async({page})=>{
+  const commits=await fixture(page,{alreadyReceived:true});
+  const notice=page.locator('#student-report-outbox');
+  await page.evaluate(async()=>{seedPhotos();await submitWeeklyCheckin();});
+  await expect(notice).toContainText('1 relatório salvo');
+  const state=await page.evaluate(async()=>{
+    const storage=window.TeamBullsWorkflowStorage;
+    window.deliveryReads=0;
+    window.TeamBullsWorkflowStorage={...storage,listWithStatus:async kind=>{
+      if(kind==='delivery')window.deliveryReads++;
+      return storage.listWithStatus(kind);
+    }};
+    setReportUser('student-b');
+    TeamBullsReportOutbox.wake();
+    const host=document.getElementById('student-report-outbox');
+    const cleared=host.hidden&&!host.querySelector('p').textContent;
+    setReportUser('student-a');
+    setReportOnline(true);
+    for(const name of ['pageshow','team-bulls-runtime-state','team-bulls-intelligence-ready','team-bulls-student-runtime-ready']){
+      window.dispatchEvent(new Event(name));
+    }
+    document.dispatchEvent(new Event('visibilitychange'));
+    await TeamBullsReportOutbox.drain();
+    return {cleared};
+  });
+  expect(state.cleared).toBe(true);
+  await expect(notice).toBeHidden();
+  await expect(page.locator('#weekly-checkin-send-status')).toContainText('6 fotos gravadas');
+  expect(commits).toHaveLength(1);
+  expect(await page.evaluate(()=>deliveryReads)).toBeLessThanOrEqual(3);
+  expect(await pendingCopy(page)).toBeNull();
+});
+
 test('banco fechado na suspensão reabre sem perder a fila e leitura indisponível não vira fila vazia',async({page})=>{
   const commits=await fixture(page);
   await page.evaluate(async()=>{

@@ -13,8 +13,13 @@ test('trainer queue stays compact and uses the dashboard layout and typography',
   await expect(groups.locator('h3')).toHaveText(['Relatórios','Revisões mensais','Treinos']);
   await expect(groups.nth(1).locator('time')).toHaveText('20/11/2026');
   const reports=groups.first();
+  await expect(reports.locator('li')).toHaveCount(5);
   await expect(reports.locator('li:visible')).toHaveCount(5);
   await reports.getByText('Ver mais (2)').click();
+  await expect(reports.locator('li:visible')).toHaveCount(7);
+  await reports.getByText('Ver mais (2)').press('Enter');
+  await expect(reports.locator('li:visible')).toHaveCount(5);
+  await reports.getByText('Ver mais (2)').press('Enter');
   await expect(reports.locator('li:visible')).toHaveCount(7);
   const workout=groups.last().getByRole('button',{name:/Abrir.+Treino próximo/});
   await expect(workout).toHaveCSS('font-family',/Big Shoulders Stencil/);
@@ -40,6 +45,52 @@ test('trainer queue stays compact and uses the dashboard layout and typography',
   const boxes=await Promise.all((await groups.all()).map(el=>el.boundingBox()));
   expect(boxes.map(box=>box.y)).toEqual([boxes[0].y,boxes[0].y,boxes[0].y]);
   expect(boxes[1].x).toBeGreaterThan(boxes[0].x+boxes[0].width);
+});
+
+test('a fila conta 1.200 treinos sem montar linhas ocultas e descarta expansões antigas',async({page})=>{
+  await page.goto('/trainer-queue');
+  const queue=page.locator('#tb-work-queue');
+  await expect(queue.locator('[data-work-count]')).toHaveText('9 pendências');
+  await page.evaluate(async()=>{
+    const api=TeamBullsTrainerIntelligenceData;
+    api.protocolState=()=>null;
+    window.studentCount=1200;
+    api.loadDashboard=async()=>({
+      rows:Array.from({length:studentCount},(_,i)=>({
+        student:{uid:'s'+i,name:'Exemplo '+i},
+        protocolSchedule:{sourceWorkoutId:'w'+i,startDate:'2026-10-01'}
+      })),
+      activity:[]
+    });
+    await TeamBullsWorkflowSync.workQueue(true);
+  });
+  await expect(queue.locator('[data-work-count]')).toHaveText('1200 pendências');
+  await expect(queue.locator('.trainer-work-row')).toHaveCount(5);
+  await queue.locator('.trainer-work-summary').click();
+  await expect(queue.getByText('Ver mais (1195)')).toBeVisible();
+  const obsolete=await page.evaluate(async()=>{
+    const old=document.querySelector('.trainer-work-more');
+    window.studentCount=7;
+    await TeamBullsWorkflowSync.workQueue(true);
+    old.open=true;
+    old.dispatchEvent(new Event('toggle'));
+    const more=document.querySelector('.trainer-work-more');
+    window.AUTH_STATE_REVISION=1;
+    more.open=true;
+    more.dispatchEvent(new Event('toggle'));
+    document.querySelector('.trainer-work-row button').click();
+    const stale=[old.querySelectorAll('li').length,more.querySelectorAll('li').length];
+    await TeamBullsWorkflowSync.workQueue(true);
+    return {stale,visits:queueVisits};
+  });
+  expect(obsolete).toEqual({stale:[0,0],visits:[]});
+  await queue.locator('.trainer-work-summary').click();
+  await queue.getByText('Ver mais (2)').click();
+  await queue.getByRole('button',{name:/Abrir: Exemplo 6/}).click();
+  expect(await page.evaluate(()=>queueVisits)).toEqual([{student:'s6',workout:'w6'}]);
+  await page.evaluate(()=>setQueueAccount('student-2','student'));
+  await expect(queue).toBeHidden();
+  await expect(queue.locator('.trainer-work-row')).toHaveCount(0);
 });
 
 test('refresh preserves the visible queue on failure and clears it on account change',async({page})=>{

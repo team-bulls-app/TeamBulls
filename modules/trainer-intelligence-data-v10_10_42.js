@@ -4,13 +4,15 @@
   if(window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__)return;
   window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__=true;
 
-  const VERSION='10.10.66-inteldata8';
+  const VERSION='10.10.66-inteldata9';
   const TTL_MS=120000;
   const CONCURRENCY=5;
+  const SCHEDULE_GROUP_SIZE=4;
+  let dashboardRead=null,cacheRevision=0;
   let rosterCache={uid:'',at:0,items:[]};
   let globalCache={uid:'',at:0,activity:[],payments:[]};
   const shallowCache=new Map(),shallowReads=new Map();
-  const deepCache=new Map();
+  const deepCache=new Map(),deepReads=new Map();
 
   const trainer=()=>{try{return CURRENT_USER?.role==='trainer'&&MODE==='cloud'&&!!db;}catch(error){return false;}};
   const trainerUid=()=>trainer()?String(CURRENT_USER?.uid||''):'';
@@ -48,18 +50,21 @@
   async function getRef(reference,label){return typeof cloudGet==='function'?cloudGet(reference,label):reference.get();}
 
   function clear(){
+    cacheRevision++;
+    dashboardRead=null;
     rosterCache={uid:'',at:0,items:[]};
     globalCache={uid:'',at:0,activity:[],payments:[]};
     shallowCache.clear();shallowReads.clear();
-    deepCache.clear();
+    deepCache.clear();deepReads.clear();
   }
 
   async function loadRoster(force=false){
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;if(!uid)return[];
+    const generation=cacheRevision,service=db;
     if(auth?.currentUser?.uid!==uid)return[];
     if(!force&&rosterCache.uid===uid&&rosterCache.revision===revision&&fresh(rosterCache))return clone(rosterCache.items);
     const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos para central inteligente');
-    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return[];
+    if(generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return[];
     const items=roster.map(row=>window.TeamBullsStudentAdministration?.identity(row)||row)
       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
     rosterCache={uid,revision,at:now(),items};return clone(items);
@@ -69,12 +74,13 @@
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;
     const unavailable={activity:[],payments:[],activityUnavailable:true,paymentsUnavailable:true};
     if(!uid||auth?.currentUser?.uid!==uid)return unavailable;
+    const generation=cacheRevision,service=db;
     if(!force&&globalCache.uid===uid&&globalCache.revision===revision&&fresh(globalCache))return clone({...globalCache,activity:withSourceDates(uid,globalCache.activity)});
     const [activitySnap,paymentSnap]=await Promise.all([
       getRef(db.collection('trainerActivity').doc(uid).collection('events').orderBy('createdAt','desc').limit(200),'eventos recentes do treinador').catch(()=>null),
       getRef(db.collection('trainerBilling').doc(uid).collection('payments').orderBy('createdAt','desc').limit(500),'pagamentos recentes para radar').catch(()=>null)
     ]);
-    if(trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return unavailable;
+    if(generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return unavailable;
     const activityUnavailable=!confirmed(activitySnap),paymentsUnavailable=!confirmed(paymentSnap);
     const activity=(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id}));
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
@@ -108,29 +114,66 @@
     return{intervalWeeks,intervalDays,elapsedCycle,lastCompletedCycle,pendingCycle,pending:pendingCycle>0,nextCycle,nextDueDate,daysUntil,weekNumber};
   }
 
-  async function loadShallow(studentId,force=false,weeklyRows){
+  const denied=error=>['permission-denied','unauthenticated'].includes(error?.code);
+  // Um grupo é criado para até quatro alunos da carteira. Registre apenas
+  // as fichas que não vieram do cache ou de uma consulta já em andamento.
+  function groupReader(field,current){
+    const ids=[];
+    let task;
+    async function source(name,label){
+      if(!current())return null;
+      try{
+        const ref=db.collection(name);
+        const single=ids.length===1;
+        const snap=await getRef(single?ref.doc(ids[0]):ref.where(field,'in',ids),label);
+        if(!current()||!confirmed(snap))return null;
+        if(single)return new Map([[ids[0],snap]]);
+        if(!Array.isArray(snap.docs))return null;
+        const byId=new Map();
+        for(const doc of snap.docs){
+          if(!ids.includes(doc.id)||byId.has(doc.id))return null;
+          byId.set(doc.id,doc);
+        }
+        return byId;
+      }catch(error){
+        if(denied(error))throw error;
+        return null;
+      }
+    }
+    return key=>{
+      ids.push(key);
+      // A próxima microtarefa recebe todos os IDs registrados pelo grupo.
+      if(!task)task=Promise.resolve().then(()=>Promise.all([
+        source('checkinSchedules','agendas semanais do painel'),
+        source('protocolReviewSchedules','agendas mensais do painel')
+      ]));
+      return task.then(sources=>sources.map(rows=>rows?(rows.get(key)??{exists:false}):null));
+    };
+  }
+
+  async function loadShallow(studentId,force=false,weeklyRows,readGroup){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
-    const revision=AUTH_STATE_REVISION;
-    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    const revision=AUTH_STATE_REVISION,generation=cacheRevision,service=db;
+    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision&&generation===cacheRevision&&db===service;
     if(!current())return null;
     const cached=shallowCache.get(key);
     if(!force&&!Array.isArray(weeklyRows)&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
     // Compartilhe somente a consulta em curso do mesmo aluno e da mesma sessão.
     // O histórico já carregado pela ficha individual tem precedência.
     const existing=shallowReads.get(key);
-    if(!Array.isArray(weeklyRows)&&existing?.uid===uid&&existing.revision===revision){
+    if(!Array.isArray(weeklyRows)&&existing?.uid===uid&&existing.revision===revision&&existing.service===service){
       const result=await existing.task;
       return current()?clone(result):null;
     }
-    const entry={uid,revision};
+    const entry={uid,revision,service};
     shallowReads.set(key,entry);
     try{
-      entry.task=readShallow(uid,key,weeklyRows,()=>current()&&shallowReads.get(key)===entry);
+      entry.task=readShallow(uid,key,weeklyRows,()=>current()&&shallowReads.get(key)===entry,readGroup);
       return await entry.task;
     }finally{if(shallowReads.get(key)===entry)shallowReads.delete(key);}
   }
-  async function readShallow(uid,key,weeklyRows,current){
-    const [checkinDoc,protocolDoc]=await Promise.all([
+  async function readShallow(uid,key,weeklyRows,current,readGroup){
+    const [checkinDoc,protocolDoc]=readGroup?await readGroup(key):await Promise.all([
       getRef(db.collection('checkinSchedules').doc(key),'agenda semanal para radar').catch(()=>null),
       getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(()=>null)
     ]);
@@ -145,7 +188,10 @@
     const value={studentId:key,checkinSchedule:schedule(checkinDoc),protocolSchedule:schedule(protocolDoc)};
     const reports=window.TeamBullsMonthlyReports;
     if(value.checkinSchedule===undefined||value.protocolSchedule===undefined)value.reportCalendar={unavailable:true};
-    else if(reports?.trainerCalendar)value.reportCalendar=await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(()=>({unavailable:true}));
+    else if(reports?.trainerCalendar)value.reportCalendar=await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(error=>{
+      if(readGroup&&denied(error))throw error;
+      return {unavailable:true};
+    });
     if(!current())return null;
     if(value.reportCalendar?.unavailable)shallowCache.delete(key);
     else shallowCache.set(key,{trainerUid:uid,revision:AUTH_STATE_REVISION,at:now(),value});
@@ -154,17 +200,46 @@
 
   async function loadDashboard(force=false){
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;
-    const current=()=>uid&&trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
-    const empty={students:[],active:[],activity:[],payments:[],rows:[],activityUnavailable:true,paymentsUnavailable:true};
+    const empty={students:[],active:[],activity:[],payments:[],rows:[],activityUnavailable:true,paymentsUnavailable:true,calendarUnavailable:true};
+    if(!uid||auth?.currentUser?.uid!==uid)return empty;
+    const service=db,date=reportToday(),generation=cacheRevision;
+    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision&&db===service&&generation===cacheRevision;
+    const activeRead=dashboardRead;
+    if(activeRead?.current()&&activeRead.date===date&&(!force||activeRead.force)){
+      const shared=await activeRead.task;
+      return current()&&date===reportToday()?clone(shared):empty;
+    }
+    const entry={force,current,date};
+    dashboardRead=entry;
+    try{
+      entry.task=readDashboard(force,current,empty).catch(error=>{
+        if(!denied(error))throw error;
+        // Um vínculo pode ter sido revogado durante a consulta. Retirar
+        // também os cartões já exibidos e exigir uma nova leitura da carteira.
+        if(current())clear();
+        return empty;
+      });
+      return await entry.task;
+    }finally{if(dashboardRead===entry)dashboardRead=null;}
+  }
+
+  async function readDashboard(force,current,empty){
     if(!current())return empty;
     const [students,global]=await Promise.all([loadRoster(force),loadGlobal(force)]),active=students.filter(item=>item.status!=='inactive');
     if(!current())return empty;
-    const rows=await mapLimit(active,CONCURRENCY,async student=>{
-      if(!current())return null;
-      const details=await loadShallow(student.uid,force);
-      return {student,...(details||{reportCalendar:{unavailable:true}})};
+    const field=typeof firebase!=='undefined'?firebase?.firestore?.FieldPath?.documentId?.():null;
+    const size=field?SCHEDULE_GROUP_SIZE:1,groups=[];
+    for(let i=0;i<active.length;i+=size)groups.push(active.slice(i,i+size));
+    const pages=await mapLimit(groups,field?2:CONCURRENCY,async group=>{
+      if(!current())return [];
+      const reader=groupReader(field,current);
+      return Promise.all(group.map(async student=>{
+        const details=await loadShallow(student.uid,force,undefined,reader);
+        return {student,...(details||{reportCalendar:{unavailable:true}})};
+      }));
     });
     if(!current())return empty;
+    const rows=pages.flat();
     const date=reportToday();
     for(const row of rows)if(!currentDay(row,date))row.reportCalendar={unavailable:true};
     return {students,active,activity:global.activity,payments:global.payments,activityUnavailable:global.activityUnavailable,paymentsUnavailable:global.paymentsUnavailable,rows};
@@ -172,10 +247,24 @@
 
   async function loadDeepStudent(studentId,force=false){
     const uid=trainerUid(),key=String(studentId||'');if(!uid||!key)return null;
-    const revision=AUTH_STATE_REVISION;
-    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision;
+    const revision=AUTH_STATE_REVISION,generation=cacheRevision,service=db;
+    const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision&&generation===cacheRevision&&db===service;
     if(!current())return null;
     const cached=deepCache.get(key);if(!force&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
+    const previous=deepReads.get(key);
+    if(previous?.current()&&(!force||previous.force)){
+      const shared=await previous.task;
+      return current()?clone(shared):null;
+    }
+    const entry={current,force};
+    deepReads.set(key,entry);
+    try{
+      entry.task=readDeepStudent(uid,key,revision,force,()=>current()&&deepReads.get(key)===entry);
+      return await entry.task;
+    }finally{if(deepReads.get(key)===entry)deepReads.delete(key);}
+  }
+
+  async function readDeepStudent(uid,key,revision,force,current){
     const [sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap]=await Promise.all([
       getRef(db.collection('sessions').where('userId','==',key),'histórico de treino para análise').catch(()=>null),
       getRef(db.collection('weeklyCheckins').where('studentId','==',key),'relatórios para análise').catch(()=>null),
@@ -183,9 +272,9 @@
       getRef(db.collection('trainerActivity').doc(uid).collection('events').where('studentId','==',key),'atividade do aluno para análise').catch(()=>null),
       getRef(db.collection('trainerBilling').doc(uid).collection('payments').where('studentId','==',key),'pagamentos do aluno para análise').catch(()=>null)
     ]);
+    if(!current())return null;
     const sessions=(sessionsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
     const checkins=(checkinsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>weeklyDelivery(b).localeCompare(weeklyDelivery(a))||stamp(b.createdAt)-stamp(a.createdAt));
-    if(!current())return null;
     const historyUnavailable=![sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap].every(confirmed);
     const shallow=await loadShallow(key,force,confirmed(checkinsSnap)?checkins:undefined);
     if(!current()||!shallow)return null;
@@ -271,7 +360,7 @@
     const analyses=rows.map(row=>analyze(row,global)),thisWeek=weekWindow(0),previous=weekWindow(1),weeklyEvents=(global.activity||[]).filter(item=>item.type==='weekly_checkin');
     const reportsNow=weeklyEvents.filter(item=>inWindow(item.submittedDate,thisWeek)).length,reportsPrev=weeklyEvents.filter(item=>inWindow(item.submittedDate,previous)).length;
     return{active:rows.length,reportsNow,reportsPrev,reportsDelta:reportsNow-reportsPrev,red:analyses.filter(item=>item.light==='red').length,yellow:analyses.filter(item=>item.light==='yellow').length,blue:analyses.filter(item=>item.light==='blue').length,
-      calendarUnavailable:rows.some(row=>row.reportCalendar?.unavailable),
+      calendarUnavailable:!!global.calendarUnavailable||rows.some(row=>row.reportCalendar?.unavailable),
       weeklyOverdue:analyses.reduce((sum,item)=>sum+item.weeklyOverdue,0),
       monthlyOverdue:analyses.reduce((sum,item)=>sum+item.monthlyOverdue,0),
       paymentsLate:analyses.filter(item=>item.paymentState.kind==='late').length,analyses};
@@ -284,7 +373,7 @@
     return{cycle,start,end,state,key:`${schedule.startDate}:${cycle}`};
   }
 
-  function invalidateStudent(studentId){const key=String(studentId||'');if(key){shallowCache.delete(key);shallowReads.delete(key);deepCache.delete(key);}}
+  function invalidateStudent(studentId){const key=String(studentId||'');if(key){dashboardRead=null;shallowCache.delete(key);shallowReads.delete(key);deepCache.delete(key);deepReads.delete(key);}}
 
   function installLogout(){
     if(typeof confirmLogout!=='function'||confirmLogout.__tbIntelligenceData)return;

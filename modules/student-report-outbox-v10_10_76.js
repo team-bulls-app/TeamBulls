@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox6';
+  const version='10.10.76-reportoutbox7';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const weeklyRetryPolicy=2;
   const storage=()=>window.TeamBullsWorkflowStorage;
@@ -47,7 +47,7 @@
     return rows;
   }
 
-  let paintId=0;
+  let paintId=0,shownUid='';
   function attemptLabel(value){
     if(!Number.isSafeInteger(value)||value<=0||value>Date.now())return '';
     const day=typeof reportDateFromTimestamp==='function'?reportDateFromTimestamp(value):'';
@@ -56,19 +56,19 @@
     return 'Primeira tentativa neste aparelho em '+[day.split('-').reverse().join('/'),time].filter(Boolean).join(' ')+'.';
   }
 
-  async function paint(){
+  function render(uid,{available,rows}){
+    if(owner()!==uid)return;
     const host=document.getElementById('student-report-outbox');
-    if(!host)return;
-    const uid=owner(),current=++paintId;
-    const {available,rows}=await snapshot(uid).catch(()=>({available:false,rows:[]}));
-    if(owner()!==uid||current!==paintId)return;
+    const label=host?.querySelector('p');
+    if(!label)return;
+    shownUid=uid;
     const pending=rows.filter(canSend).length;
     const waiting=rows.find(row=>canSend(row)&&verificationReason(row.reason))?.reason;
     const blocked=rows.length-pending;
     const reason=rows.find(row=>row.status==='report-blocked'&&!canSend(row))?.reason||
       (rows.some(row=>row.status==='report-incomplete')?'files':'');
-    host.hidden=available&&!rows.length&&!offlineAccount();
-    host.querySelector('p').textContent=[
+    const hidden=available&&!rows.length&&!offlineAccount();
+    const message=[
       pending&&(!waiting||pending>1)?`${pending} ${pending===1?'relatório salvo e aguardando envio':'relatórios salvos e aguardando envio'}.`:'',
       waiting?failureText(waiting):'',
       blocked?(reason&&blocked===1?failureText(reason):`${blocked} ${blocked===1?'relatório precisa':'relatórios precisam'} de conferência.`):'',
@@ -77,16 +77,36 @@
       available&&!rows.length&&offlineAccount()?'Sem pendências de envio neste aparelho.':'',
       offlineAccount()?'O histórico volta a aparecer quando a conexão for retomada.':''
     ].filter(Boolean).join(' ');
+    // A Central de Saúde observa mudanças neste texto. Preserve o DOM se nada mudou.
+    if(label.textContent!==message)label.textContent=message;
+    if(host.hidden!==hidden)host.hidden=hidden;
+  }
+
+  async function paint(){
+    if(!document.getElementById('student-report-outbox'))return;
+    const uid=owner(),current=++paintId;
+    const result=await snapshot(uid).catch(()=>({available:false,rows:[]}));
+    if(current===paintId)render(uid,result);
   }
 
   function wake(){
-    if(verification&&verification.uid!==owner())verification=null;
-    clearTimeout(timer);timer=0;
-    if(online()&&owner()&&transport?.active()){
-      if(flight)rerun=true;
-      else timer=setTimeout(()=>void drain(),0);
+    const uid=owner();
+    if(verification&&verification.uid!==uid)verification=null;
+    if(shownUid&&shownUid!==uid){
+      const host=document.getElementById('student-report-outbox');
+      if(host){host.hidden=true;const label=host.querySelector('p');if(label)label.textContent='';}
+      shownUid='';
     }
-    void paint().catch(()=>{});
+    // Reconexão, retorno da aba e carregamento dos módulos podem ocorrer juntos.
+    // O mesmo agendamento agrupa a leitura do aviso e da fila, inclusive offline.
+    ++paintId;
+    clearTimeout(timer);
+    if(flight)rerun=true;
+    timer=setTimeout(()=>{
+      timer=0;
+      if(!flight&&online()&&owner()&&transport?.active()&&storage())void drain();
+      else void paint().catch(()=>{});
+    },0);
   }
 
   function schedule(){
@@ -103,9 +123,18 @@
     const uid=owner();
     if(!uid||!online()||!transport?.active()||!storage())return false;
     if(flight)return flight;
+    clearTimeout(timer);timer=0;
+    let refresh=true;
     const run=async()=>{
-      const {available,rows:records}=await snapshot(uid);
+      const current=++paintId;
+      const result=await snapshot(uid);
+      if(owner()!==uid)return false;
+      // A ausência ou falha do aviso não pode impedir o envio.
+      if(current===paintId)try{render(uid,result);}catch{}
+      const {available,rows:records}=result;
       const rows=records.filter(canSend).reverse();
+      // O resumo serve para exibição. Cada envio ainda exige ler a revisão completa.
+      refresh=rows.length>0;
       // Uma consulta de metadados interrompida não significa fila vazia.
       // Envie o que for possível e retome a leitura com intervalo crescente.
       let retry=!available,delivered=false;
@@ -151,7 +180,7 @@
         if(flight===task)flight=null;
         const repeat=rerun||owner()&&owner()!==uid;
         rerun=false;
-        if(repeat)wake();else void paint().catch(()=>{});
+        if(repeat)wake();else if(refresh)void paint().catch(()=>{});
       });
     flight=task;
     return task;
