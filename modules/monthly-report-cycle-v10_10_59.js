@@ -2,15 +2,30 @@
 'use strict';
 (()=>{
   if(window.TeamBullsMonthlyReports)return;
-  const VERSION='10.10.59-monthly6';
+  const VERSION='10.10.59-monthly7';
   const schedules=new Map();
-  let syncPromise=null,syncTrainer='',syncedTrainer='',syncedAt=0;
+  let syncing=null,synced=null,syncedAt=0;
   const iso=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''));
   const monthly=report=>report?.reportType==='monthly';
   const scheduleToday=()=>typeof reportToday==='function'?reportToday():today();
   const trainer=()=>CURRENT_USER?.role==='trainer'&&MODE==='cloud'&&!!db&&auth?.currentUser?.uid===CURRENT_USER.uid;
   const student=uid=>CURRENT_USER?.role==='student'&&CURRENT_USER.uid===uid&&auth?.currentUser?.uid===uid&&MODE==='cloud';
-  const read=(ref,label)=>withTimeout(ref.get({source:'server'}),10000,label);
+  const revision=()=>typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION;
+  function session(){
+    const uid=CURRENT_USER.uid,role=CURRENT_USER.role,owner=CURRENT_USER.trainerId,service=db,serial=revision();
+    return ()=>db===service&&revision()===serial&&CURRENT_USER?.uid===uid&&CURRENT_USER.role===role&&
+      (role==='trainer'?trainer():student(uid)&&CURRENT_USER.trainerId===owner);
+  }
+  function check(current){
+    if(!current())throw new Error('A sessão mudou durante a consulta.');
+  }
+  async function read(ref,label){
+    const snapshot=await withTimeout(ref.get({source:'server'}),10000,label);
+    const unconfirmed=item=>item.metadata?.fromCache||item.metadata?.hasPendingWrites;
+    if(!snapshot||unconfirmed(snapshot)||snapshot.docs?.some(unconfirmed))
+      throw new Error('Aguarde a confirmação da agenda e tente novamente.');
+    return snapshot;
+  }
   const message=(text,error=false)=>{if(typeof showToast==='function')showToast(text,error);};
 
   const reportHistory=new Map();
@@ -117,13 +132,17 @@
     if(!current||report.studentId!==schedule.studentId||report.trainerId!==schedule.trainerId||report.monthlyCycleKey!==current.key||report.dueDate!==current.dueDate||report.id!==current.id)return'superseded';
     return current.pending?'pending':'scheduled';
   }
-  async function loadSchedule(uid){
+  async function loadSchedule(uid,save=true){
     if(!student(uid)&&!trainer())throw new Error('A sessão mudou. Entre novamente.');
-    const actor=CURRENT_USER.uid;
+    const current=session();
     const doc=await read(db.collection('protocolReviewSchedules').doc(uid),'confirmar ciclo mensal');
-    if(CURRENT_USER?.uid!==actor||auth?.currentUser?.uid!==actor)throw new Error('A sessão mudou durante a consulta.');
-    const schedule=doc.exists?{...doc.data(),studentId:uid}:null;
-    remember(uid,schedule);return schedule;
+    check(current);
+    const row=doc.exists?doc.data():null;
+    const owner=trainer()?CURRENT_USER.uid:CURRENT_USER.trainerId;
+    if(row&&((row.studentId&&row.studentId!==uid)||row.trainerId!==owner))throw new Error('Agenda fora da carteira atual.');
+    const schedule=row?{...row,studentId:uid}:null;
+    if(save)remember(uid,schedule);
+    return schedule;
   }
 
   function answeredDate(report){
@@ -170,35 +189,41 @@
   function readHistory(uid){
     // O painel e a preparação automática costumam abrir juntos. Compartilhar
     // apenas a leitura em andamento, por conta e aluno, sem cache de respostas.
-    const key=JSON.stringify([CURRENT_USER.uid,uid]);
-    if(historyReads.has(key))return historyReads.get(key);
+    const key=JSON.stringify([CURRENT_USER.uid,uid]),previous=historyReads.get(key);
+    if(previous?.current())return previous.task;
+    const current=session();
     const task=read(db.collection('questionnaires').where('studentId','==',uid).where('reportType','==','monthly'),'confirmar histórico mensal')
-      .then(snapshot=>snapshot.docs.map(doc=>({...doc.data(),id:doc.id}))).finally(()=>historyReads.delete(key));
-    historyReads.set(key,task);
+      .then(snapshot=>{check(current);return snapshot.docs.map(doc=>({...doc.data(),id:doc.id}));})
+      .finally(()=>{if(historyReads.get(key)?.task===task)historyReads.delete(key);});
+    historyReads.set(key,{current,task});
     return task;
   }
-  async function loadWeeklyContext(uid){
+  async function readContext(uid){
     if(!student(uid)&&!trainer())throw new Error('A sessão mudou. Entre novamente.');
-    const actor=CURRENT_USER.uid;
+    const current=session();
     const [schedule,history]=await Promise.all([
-      loadSchedule(uid),
+      loadSchedule(uid,false),
       readHistory(uid)
     ]);
-    if(CURRENT_USER?.uid!==actor||auth?.currentUser?.uid!==actor)throw new Error('A sessão mudou durante a consulta.');
+    check(current);
+    remember(uid,schedule);
     rememberReports(uid,history);
-    return schedule;
+    return {schedule,history};
+  }
+  async function loadWeeklyContext(uid){
+    return (await readContext(uid)).schedule;
   }
   async function trainerCalendar(uid,weeklySchedule,monthlySchedule,knownWeekly){
     if(!trainer()||!uid||monthlySchedule&&monthlySchedule.trainerId!==CURRENT_USER.uid)throw new Error('Agenda fora da carteira deste treinador.');
-    const actor=CURRENT_USER.uid;
+    const current=session();
     const history=monthlySchedule?await readHistory(uid):[];
-    if(!trainer()||actor!==CURRENT_USER.uid)throw new Error('A sessão mudou durante a consulta.');
+    check(current);
     const date=scheduleToday(),monthlyRequest=cycle(monthlySchedule,date,history);
     remember(uid,monthlySchedule);rememberReports(uid,history);
     let weeklyRequest=null;
     if(!monthlyRequest?.pending&&weeklySchedule?.enabled!==false&&weeklySchedule?.studentId===uid){
       const rows=Array.isArray(knownWeekly)?knownWeekly:(await read(db.collection('weeklyCheckins').where('studentId','==',uid),'confirmar histórico semanal')).docs.map(doc=>doc.data());
-      if(!trainer()||actor!==CURRENT_USER.uid)throw new Error('A sessão mudou durante a consulta.');
+      check(current);
       weeklyRequest=computeCheckinRequest(weeklySchedule,rows.filter(row=>row.studentId===uid),{date,monthlySchedule,monthlyReports:history});
       if(weeklyRequest?.suppressedByMonthly&&!weeklyRequest.resumeDate)weeklyRequest=null;
     }
@@ -210,20 +235,24 @@
     return rows.filter(report=>report.answered!==true&&status(report)==='pending');
   }
   async function refreshVisibleReports(uid){
-    if(!student(uid)||document.querySelector('.screen.active')?.id!=='screen-my-quest')return;
+    if(!student(uid))return;
+    const valid=session(),visible=()=>valid()&&document.querySelector('.screen.active')?.id==='screen-my-quest';
+    if(!visible())return;
     try{
       const snap=await read(db.collection('questionnaires').where('studentId','==',uid),'atualizar relatórios');
-      if(!student(uid)||document.querySelector('.screen.active')?.id!=='screen-my-quest')return;
+      if(!visible())return;
       MY_QUEST_CACHE=snap.docs.map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
       rememberReports(uid,MY_QUEST_CACHE);
       renderQuestList(MY_QUEST_CACHE,'my-quest-list','my-quest-empty',false);
-    }catch(error){message('Não foi possível atualizar a lista de relatórios. Abra a aba novamente.',true);}
+    }catch(error){if(visible())message('Não foi possível atualizar a lista de relatórios. Abra a aba novamente.',true);}
   }
   async function assertAvailable(report){
     if(!monthly(report))return true;
     const uid=String(report.studentId||'');
     if(!student(uid)||report.trainerId!==CURRENT_USER.trainerId)throw new Error('Este relatório não pertence à sua sessão atual.');
-    const schedule=await loadWeeklyContext(uid),fresh=reportHistory.get(uid)?.find(row=>row.id===report.id);
+    const valid=session(),{schedule,history}=await readContext(uid);
+    check(valid);
+    const fresh=history.find(row=>row.id===report.id);
     const state=fresh&&fresh.dueDate===report.dueDate&&fresh.monthlyCycleKey===report.monthlyCycleKey?status(fresh,schedule):'superseded';
     if(state==='scheduled')throw new Error('O relatório mensal será liberado em '+fmt(report.dueDate)+'.');
     if(state!=='pending')throw new Error('Este ciclo foi atualizado ou o relatório já foi enviado. Abra novamente a lista de relatórios.');
@@ -237,12 +266,22 @@
   function sameCycle(report,current,uid,trainerUid){
     return monthly(report)&&report.id===current.id&&report.studentId===uid&&report.trainerId===trainerUid&&report.monthlyCycleKey===current.key&&report.dueDate===current.dueDate;
   }
-  async function prepare(uid){
+  async function readPreparation(uid,valid){
+    const schedule=await loadSchedule(uid,false);
+    check(valid);
+    // Um aluno sem cronograma não tem pedido automático a preparar.
+    const history=schedule?await readHistory(uid):[];
+    check(valid);
+    return {schedule,history};
+  }
+  async function prepare(uid,initial){
     if(!trainer())throw new Error('A preparação do relatório exige a sessão do treinador.');
-    const trainerUid=CURRENT_USER.uid,[schedule,history]=await Promise.all([loadSchedule(uid),readHistory(uid)]);
-    if(!schedule)return null;
-    if(!trainer()||CURRENT_USER.uid!==trainerUid||schedule.studentId!==uid||schedule.trainerId!==trainerUid)throw new Error('Ciclo fora da carteira deste treinador.');
+    const trainerUid=CURRENT_USER.uid,valid=session();
+    const {schedule,history}=initial||await readPreparation(uid,valid);
+    check(valid);
+    remember(uid,schedule);
     rememberReports(uid,history);
+    if(!schedule)return null;
     if(typeof VIEW_STUDENT!=='undefined'&&VIEW_STUDENT?.uid===uid)window.TeamBullsTrainerOverdueReportStatus?.sync?.(schedule);
     const current=cycle(schedule,scheduleToday(),history);if(!current)return null;
     const existing=history.find(report=>report.id===current.id);
@@ -252,8 +291,15 @@
     }
     const {questions,sectionAt}=buildWeeklyCheckinQuestions();
     if(!questions.length||questions.length>60)throw new Error('Perguntas do relatório completo indisponíveis.');
-    const fresh=await loadWeeklyContext(uid);
-    if(!trainer()||CURRENT_USER.uid!==trainerUid||cycle(fresh)?.id!==current.id)throw new Error('O ciclo mudou durante a preparação. Tente sincronizar novamente.');
+    const {schedule:fresh,history:confirmedHistory}=await readContext(uid);
+    check(valid);
+    if(!trainer()||CURRENT_USER.uid!==trainerUid||cycle(fresh,scheduleToday(),confirmedHistory)?.id!==current.id)throw new Error('O ciclo mudou durante a preparação. Tente sincronizar novamente.');
+    // Outra aba pode ter criado o pedido desde a primeira consulta.
+    const found=confirmedHistory.find(report=>report.id===current.id);
+    if(found){
+      if(!sameCycle(found,current,uid,trainerUid))throw new Error('Identidade do relatório mensal divergente.');
+      return found;
+    }
     const payload={studentId:uid,trainerId:trainerUid,title:'Relatório mensal completo',reportType:'monthly',requestMode:'full',
       monthlyCycleKey:current.key,dueDate:current.dueDate,questions,sectionAt,answers:null,answered:false,
       requiresPhotos:true,requiredPhotoCount:6,allQuestionsRequired:true,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
@@ -262,12 +308,15 @@
       // Mesmo duas abas concorrentes não conseguem sobrescrever respostas/histórico.
       await cloudWrite(db.collection('questionnaires').doc(current.id).set(payload),'preparar relatório mensal');
     }catch(error){
+      check(valid);
       const confirmed=await findRequest(uid,current.id).catch(()=>null);
+      check(valid);
       if(!sameCycle(confirmed,current,uid,trainerUid))throw error;
       return confirmed;
     }
     const created={...payload,id:current.id};
-    if(trainer()&&CURRENT_USER.uid===trainerUid)rememberReports(uid,[...history,created]);
+    check(valid);
+    rememberReports(uid,[...confirmedHistory,created]);
     return created;
   }
   function ensureForStudent(uid){
@@ -278,8 +327,8 @@
   async function releaseForFullExtra(uid,mode,reportType){
     if(mode!=='full'||reportType!=='standard-extra')return null;
     if(!trainer())throw new Error('Entre como treinador para solicitar o relatório.');
-    const actor=CURRENT_USER.uid;
-    const same=()=>trainer()&&CURRENT_USER.uid===actor&&(typeof VIEW_STUDENT==='undefined'||!VIEW_STUDENT||VIEW_STUDENT.uid===uid);
+    const actor=CURRENT_USER.uid,valid=session();
+    const same=()=>valid()&&(typeof VIEW_STUDENT==='undefined'||!VIEW_STUDENT||VIEW_STUDENT.uid===uid);
     const schedule=await loadSchedule(uid);
     if(!same())throw new Error('A sessão mudou durante a consulta.');
     if(!schedule||schedule.trainerId!==actor)return null;
@@ -305,30 +354,52 @@
   }
   async function sync(){
     if(!trainer())return false;
-    const trainerUid=CURRENT_USER.uid;
-    if(syncPromise)return syncTrainer===trainerUid?syncPromise:syncPromise.then(()=>sync());
-    syncTrainer=trainerUid;
-    syncPromise=(async()=>{
+    if(syncing?.current())return syncing.task;
+    const trainerUid=CURRENT_USER.uid,current=session(),entry={current};
+    syncing=entry;
+    entry.task=(async()=>{
       // Rules 28 comprovam a carteira por role + trainerId em users. Os
       // cronogramas são lidos pelo UID de cada aluno, sem listagem global.
       const snap=await read(db.collection('users').where('trainerId','==',trainerUid).where('role','==','student'),'alunos dos ciclos mensais');
-      const active=snap.docs.filter(doc=>doc.data().status==='active');
+      if(!current())return false;
+      const active=snap.docs.filter(doc=>{
+        const row=doc.data();
+        return row.status==='active'&&row.trainerId===trainerUid&&row.role==='student';
+      });
       let failures=0;
-      // Sem limite de carteira e sem polling. Só cria o pedido do ciclo atual,
-      // inclusive futuro, para dispensar a presença do treinador no vencimento.
-      for(let offset=0;offset<active.length;offset+=3){
-        if(!trainer()||CURRENT_USER.uid!==trainerUid)return false;
-        await Promise.all(active.slice(offset,offset+3).map(async doc=>{
-          try{await ensureForStudent(doc.id);}catch(error){failures++;console.warn('[Team Bulls] pedido mensal não preparado',error?.code||error?.message);}
-        }));
+      // Mantém o limite de seis consultas simultâneas, sem ler o histórico
+      // antes da agenda. No máximo três pedidos em preparação por vez.
+      for(let offset=0;offset<active.length;offset+=6){
+        if(!current())return false;
+        const batch=active.slice(offset,offset+6);
+        const results=await Promise.allSettled(batch.map(doc=>readPreparation(doc.id,current)));
+        for(let start=0;start<batch.length;start+=3){
+          if(!current())return false;
+          await Promise.all(results.slice(start,start+3).map(async (result,index)=>{
+            try{
+              if(result.status==='rejected')throw result.reason;
+              await prepare(batch[start+index].id,result.value);
+            }catch(error){
+              if(!current())return;
+              failures++;
+              console.warn('[Team Bulls] pedido mensal não preparado',error?.code||error?.message);
+            }
+          }));
+        }
       }
+      if(!current())return false;
       if(failures){message('Não foi possível preparar '+failures+' relatório(s) mensal(is). Reabra o app conectado para tentar novamente.',true);return false;}
-      syncedTrainer=trainerUid;syncedAt=Date.now();return true;
-    })().catch(error=>{console.warn('[Team Bulls] sincronização dos ciclos mensais',error?.code||error?.message);message('Não foi possível preparar os relatórios mensais. Reabra o app conectado para tentar novamente.',true);return false;}).finally(()=>{syncPromise=null;});
-    return syncPromise;
+      synced=current;syncedAt=Date.now();return true;
+    })().catch(error=>{
+      if(!current())return false;
+      console.warn('[Team Bulls] sincronização dos ciclos mensais',error?.code||error?.message);
+      message('Não foi possível preparar os relatórios mensais. Reabra o app conectado para tentar novamente.',true);
+      return false;
+    }).finally(()=>{if(syncing===entry)syncing=null;});
+    return entry.task;
   }
   function resume(){
-    if(trainer()&&(syncedTrainer!==CURRENT_USER.uid||Date.now()-syncedAt>60000))sync();
+    if(trainer()&&(!synced?.()||Date.now()-syncedAt>60000))sync();
     else if(CURRENT_USER?.role==='student')window.TeamBullsStudentRequestRealtime?.recompute?.('monthly-ready');
   }
   window.TeamBullsMonthlyReports=Object.freeze({version:VERSION,cycle,studentCycle,status,remember,rememberReports,prioritizeWeekly,loadWeeklyContext,trainerCalendar,pending,loadSchedule,assertAvailable,ensureForStudent,releaseForFullExtra,sync,refreshVisibleReports});

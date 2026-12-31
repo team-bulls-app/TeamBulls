@@ -2,7 +2,7 @@
 (()=>{
   'use strict';
   if(window.TeamBullsSyncHealth)return;
-  const version='10.10.77-health3',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
+  const version='10.10.77-health4',screenId='screen-trainer-sync-health',entryId='trainer-sync-health-entry';
   const day=86400000,retention=30*day,deviceLimit=12;
   const queues=[
     ['reports','Relatórios'],['drafts','Backup de rascunhos'],['sets','Séries'],
@@ -83,7 +83,7 @@
     const [reports,drafts,setsReady,workoutsReady,meals]=await Promise.all([
       bounded(()=>reportStats(scope.uid),5500).catch(()=>null),
       bounded(()=>window.TeamBullsCloudDrafts?.summary?.(),5500).catch(()=>null),
-      bounded(async()=>{await window.TeamBullsSessionPerformance?.ready?.(scope.uid);return true;},5500).catch(()=>false),
+      bounded(async()=>await window.TeamBullsSessionPerformance?.ready?.(scope.uid)!==false,5500).catch(()=>false),
       bounded(async()=>await window.TeamBullsWorkoutCompletion?.ready?.(scope.uid)!==false,5500).catch(()=>false),
       freeMealStats(scope).catch(()=>null)
     ]);
@@ -163,12 +163,13 @@
     if(text!==undefined)element.textContent=text;
     return element;
   };
-  let screen,owner='',generation=0,rows=[],filter=-1;
+  let screen,owner='',generation=0,rows=[],filter=-1,checkedAt=0;
   const find=selector=>screen.querySelector(selector);
   const current=token=>token===generation&&screen?.classList.contains('active')&&session('trainer')?.key===owner;
   function clear(){
-    generation++;owner='';rows=[];filter=-1;
+    generation++;owner='';rows=[];filter=-1;checkedAt=0;
     if(!screen)return;
+    find('.sh-refresh').disabled=false;
     find('input').value='';
     find('.sh-area').value='';
     for(const selector of ['.sh-stats','.sh-list','.sh-status'])find(selector).replaceChildren();
@@ -273,7 +274,8 @@
     status.textContent='Consultando alunos ativos…';
     const read=async query=>{
       const data=await bounded(()=>query.get({source:'server'}),10000);
-      if(data?.metadata?.fromCache||!Array.isArray(data?.docs))throw new Error('Consulta não confirmada.');
+      const unconfirmed=snap=>snap?.metadata?.fromCache||snap?.metadata?.hasPendingWrites;
+      if(!Array.isArray(data?.docs)||unconfirmed(data)||data.docs.some(unconfirmed))throw new Error('Consulta não confirmada.');
       return data;
     };
     try{
@@ -308,6 +310,7 @@
       if(!current(token))return false;
       rows.sort((a,b)=>a.state-b.state||a.name.localeCompare(b.name,'pt-BR'));
       const errors=rows.filter(row=>row.failedRead).length;
+      checkedAt=Date.now();
       status.textContent='Consulta em '+dateFormat.format(new Date())+' · Brasília'+(errors?' · Consultas indisponíveis '+errors:'');
       render();
       return true;
@@ -396,8 +399,15 @@
     button.id=entryId;button.type='button';button.addEventListener('click',open);
     tabs.classList.add('tb-sync-tabs');tabs.append(button);
   }
-  function wake(){
+  function wake(event){
     install();
+    // A aba pode ter ficado suspensa por horas, inclusive após a retirada
+    // de um vínculo. Não consulte a carteira fora desta tela ou em paralelo.
+    if(session('trainer')&&screen?.classList.contains('active')&&!document.hidden&&
+      ['online','pageshow','visibilitychange'].includes(event?.type)){
+      const age=Date.now()-checkedAt;
+      if(!find('.sh-refresh').disabled&&(event.type==='online'||!checkedAt||age<0||age>=60000))void refresh();
+    }
     if(!session('student'))return;
     schedule();
     clearTimeout(followUp);followUp=setTimeout(()=>schedule(0),12000);
@@ -405,7 +415,7 @@
   window.TeamBullsSyncHealth=Object.freeze({version,open,refresh,publish});
   for(const event of ['team-bulls-runtime-state','team-bulls-runtime-ready','team-bulls-student-runtime-ready',
     'team-bulls-draft-sync','team-bulls-meal-completion-changed','online','pageshow'])window.addEventListener(event,wake);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
+  document.addEventListener('visibilitychange',event=>{if(!document.hidden)wake(event);});
   document.addEventListener('change',()=>schedule(),true);
   document.addEventListener('click',event=>{if(event.target?.closest?.('button,[role="button"]'))schedule();},true);
   function start(){

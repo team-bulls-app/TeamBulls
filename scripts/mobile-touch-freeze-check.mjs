@@ -77,3 +77,62 @@ for(const [file,id,renderName] of [['modules/diet-scroll-fix-v10_10_9.js','scree
   assertModule.equal(app.scrollTop,370,'A redraw must not undo a subsequent swipe');
 }
 console.log('PASS native scroll: interrupted reorder rolls back and redraws leave later gestures intact.');
+
+// Gesto real, com tempo e navegação controlados. Nenhuma conta ou rede externa.
+{
+  const events={},classes=new Set(),requests=[],timers=new Map();
+  const listen=(name,fn)=>{events[name]=fn;};
+  const indicator={classList:{
+    add:(...names)=>names.forEach(n=>classes.add(n)),remove:(...names)=>names.forEach(n=>classes.delete(n)),
+    toggle:(name,enabled)=>enabled?classes.add(name):classes.delete(name)
+  },style:{setProperty(){},removeProperty(){}}};
+  const scroller={isConnected:true,scrollTop:0,addEventListener:listen};
+  const screen={id:'screen-home'};
+  let modal=false;
+  const mock={
+    window:{innerWidth:390,__TEAM_BULLS_INTERACTION_V10101__:true,addEventListener:listen},
+    document:{readyState:'complete',hidden:false,documentElement:{classList:{contains:()=>false}},
+      querySelector:name=>name==='#app'?scroller:screen,querySelectorAll:()=>modal?[{}]:[],
+      getElementById:id=>id==='pull-refresh-indicator'?indicator:null,addEventListener:listen},
+    Element:class{},CURRENT_USER:{role:'student',uid:'a'},AUTH_STATE_REVISION:1,NAVIGATION_SEQ:1,
+    setTimeout(fn){timers.set(fn,fn);return fn;},clearTimeout:id=>timers.delete(id),
+    refreshStudentScreen:()=>new Promise(resolve=>requests.push(resolve))
+  };
+  const start=interaction.indexOf('(()=>{');
+  vm.runInNewContext(interaction.slice(start,interaction.indexOf('})();',start)+5),mock);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const pull=()=>{
+    const event=y=>({touches:[{clientY:y,clientX:20}],preventDefault(){}});
+    events.touchstart(event(5));events.touchmove(event(265));
+  };
+  const release=async()=>{events.touchend({touches:[]});await tick();};
+  const refresh=mock.window.TeamBullsRefresh.refresh;
+  pull();modal=true;await release();modal=false;
+  assert(!classes.has('armed')&&!classes.has('visible'),'Abrir um formulário durante o gesto deixou o aviso preso');
+  pull();mock.NAVIGATION_SEQ++;await release();
+  assert(!requests.length,'Um gesto antigo atualizou a nova tela');
+  requests.splice(0).forEach(resolve=>resolve(true));await tick();
+  pull();mock.AUTH_STATE_REVISION++;await release();
+  assert(!requests.length,'Uma sessão nova recebeu um gesto iniciado na anterior');
+  requests.splice(0).forEach(resolve=>resolve(true));await tick();
+  pull();mock.document.activeElement={matches:()=>true};await release();
+  mock.document.activeElement=null;
+  pull();events.pagehide();await release();
+  pull();mock.document.hidden=true;events.visibilitychange();mock.document.hidden=false;await release();
+  pull();events.touchmove({touches:[{clientY:8,clientX:20}]});await release();
+  assertModule.equal(requests.length,0,'Gesto interrompido ou editor ativo não podem iniciar a leitura');
+  pull();await release();pull();await release();
+  assertModule.equal(requests.length,1,'A mesma consulta em curso não pode ser repetida');
+  for(const fn of [...timers.values()])fn();
+  await tick();
+  assert(!classes.has('refreshing'),'A tela continua acessível com rede lenta');
+  mock.CURRENT_USER.uid='b';mock.AUTH_STATE_REVISION++;
+  const next=refresh();await tick();
+  assertModule.equal(requests.length,2,'A consulta suspensa de outra conta bloqueou a atualização');
+  requests[0](true);await tick();
+  assertModule.equal(await refresh(),false,'A conclusão antiga liberou a consulta nova antes da hora');
+  requests[1](true);assertModule.equal(await next,true);
+  mock.CURRENT_USER.role='trainer';
+  assertModule.equal(await refresh(),false);
+  console.log('PASS retomada da tela preserva o editor e separa consultas por navegação e conta.');
+}

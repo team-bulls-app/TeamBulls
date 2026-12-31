@@ -98,9 +98,20 @@
     },{passive:false});
   }
 
-  let refreshFlight=null;
+  // Um gesto só pertence à tela e à sessão em que começou. Uma consulta
+  // lenta continua protegida contra repetição apenas nesse contexto.
+  let refreshFlight=null,refreshIndicator=null;
+  function refreshContext(){
+    const user=typeof CURRENT_USER!=='undefined'?CURRENT_USER:null;
+    if(user?.role!=='student'||!user.uid||document.hidden||topModal()||isEditable(document.activeElement))return '';
+    return JSON.stringify([user.uid,typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION,
+      typeof NAVIGATION_SEQ==='undefined'?null:NAVIGATION_SEQ,document.querySelector('.screen.active')?.id]);
+  }
   async function refreshPage(){
-    if(refreshFlight||typeof refreshStudentScreen!=='function'||topModal()||CURRENT_USER?.role!=='student')return false;
+    const scope=refreshContext();
+    if(!scope||refreshFlight?.scope===scope||typeof refreshStudentScreen!=='function')return false;
+    const request={scope};
+    refreshFlight=request;refreshIndicator=request;
     window.TeamBullsRuntimeStabilityBoot?.release?.();
     window.__TEAM_BULLS_REFRESHING__=true;
     const indicator=document.getElementById('pull-refresh-indicator');
@@ -108,19 +119,23 @@
     indicator?.classList.add('refreshing','visible');
     if(label)label.textContent='Atualizando…';
     let timer;
-    refreshFlight=Promise.resolve().then(()=>refreshStudentScreen()).finally(()=>{refreshFlight=null;});
+    const task=Promise.resolve().then(()=>refreshContext()===scope?refreshStudentScreen():false)
+      .finally(()=>{if(refreshFlight===request)refreshFlight=null;});
     try{
-      return await Promise.race([refreshFlight,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
+      return await Promise.race([task,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
     }catch(error){
       console.warn('[Team Bulls] Não foi possível atualizar a tela.',error);
       return false;
     }finally{
       clearTimeout(timer);
-      window.__TEAM_BULLS_REFRESHING__=false;
-      indicator?.classList.remove('refreshing','visible','armed');
-      indicator?.style.removeProperty('--pull-distance');
-      indicator?.style.removeProperty('--pull-progress');
-      if(label)label.textContent='Puxe para atualizar';
+      if(refreshIndicator===request){
+        refreshIndicator=null;
+        window.__TEAM_BULLS_REFRESHING__=false;
+        indicator?.classList.remove('refreshing','visible','armed');
+        indicator?.style.removeProperty('--pull-distance');
+        indicator?.style.removeProperty('--pull-progress');
+        if(label)label.textContent='Puxe para atualizar';
+      }
     }
   }
   window.TeamBullsRefresh=Object.freeze({refresh:refreshPage});
@@ -128,14 +143,11 @@
   function bindPullToRefresh(){
     const scroller=appScroller(),indicator=document.getElementById('pull-refresh-indicator'),label=document.getElementById('pull-refresh-label');
     if(!scroller||!indicator)return;
-    let tracking=false,pulling=false,startX=0,startY=0,distance=0;
+    let tracking='',pulling=false,startX=0,startY=0,distance=0;
 
     const eligibleTarget=target=>{
-      if(!isMobileLike()||refreshFlight||typeof refreshStudentScreen!=='function')return false;
-      const user=typeof CURRENT_USER!=='undefined'?CURRENT_USER:null;
-      if(user?.role!=='student')return false;
+      if(!isMobileLike()||typeof refreshStudentScreen!=='function')return false;
       if(document.documentElement.classList.contains('mobile-landscape-blocked'))return false;
-      if(topModal())return false;
       if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable="true"],.drag-handle,.reorder-handle,.weekly-plan-scroll,.horizontal-scroll'))return false;
       return scroller.scrollTop<=1;
     };
@@ -149,33 +161,38 @@
       if(label)label.textContent=distance>=PULL_THRESHOLD?'Solte para atualizar':'Puxe para atualizar';
     };
     const reset=()=>{
-      tracking=false;pulling=false;distance=0;
+      tracking='';pulling=false;distance=0;
+      if(refreshIndicator)return;
       indicator.classList.remove('visible','armed');
       indicator.style.removeProperty('--pull-distance');
       indicator.style.removeProperty('--pull-progress');
       if(label)label.textContent='Puxe para atualizar';
     };
     scroller.addEventListener('touchstart',event=>{
-      if(event.touches.length!==1||!eligibleTarget(event.target)){reset();return;}
-      const touch=event.touches[0];startX=touch.clientX;startY=touch.clientY;tracking=true;pulling=false;distance=0;
+      const scope=refreshContext();
+      if(!scope||refreshFlight?.scope===scope||event.touches.length!==1||!eligibleTarget(event.target)){reset();return;}
+      const touch=event.touches[0];startX=touch.clientX;startY=touch.clientY;tracking=scope;pulling=false;distance=0;
     },{passive:true});
     scroller.addEventListener('touchmove',event=>{
-      if(!tracking||event.touches.length!==1)return;
+      if(!tracking)return;
+      if(event.touches.length!==1){reset();return;}
       const touch=event.touches[0],dy=touch.clientY-startY,dx=touch.clientX-startX;
       if(dy<=0||Math.abs(dx)>Math.abs(dy)*.72||scroller.scrollTop>1){reset();return;}
-      if(dy<7)return;
+      if(dy<7){if(pulling)paint(0);return;}
       pulling=true;event.preventDefault();
       const resisted=Math.min(PULL_MAX,Math.pow(dy,0.82)*1.55);
       paint(resisted);
     },{passive:false});
-    scroller.addEventListener('touchend',()=>{
+    scroller.addEventListener('touchend',event=>{
       if(!tracking)return;
-      const shouldRefresh=pulling&&distance>=PULL_THRESHOLD;
+      const shouldRefresh=pulling&&distance>=PULL_THRESHOLD&&!event.touches?.length&&
+        tracking===refreshContext()&&eligibleTarget(event.target);
+      reset();
       if(shouldRefresh)void refreshPage();
-      else reset();
-      tracking=false;pulling=false;
     },{passive:true});
     scroller.addEventListener('touchcancel',reset,{passive:true});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();},{passive:true});
+    window.addEventListener('pagehide',reset,{passive:true});
     window.addEventListener('pageshow',()=>{if(!window.__TEAM_BULLS_REFRESHING__)reset();},{passive:true});
   }
 
