@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices17',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices18',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
   const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),interactedRows=new Set(),diagnosticCache=new Map();
   let loaded='',loading=null,epoch=0,loadErrorKey='',loadErrorMessage='';
@@ -324,7 +324,8 @@
   function distributionComplete(row,allocations,available){
     return allocations.length>0&&!!normalizedAllocations(row,allocations,available);
   }
-  function recordsFor(uid){const records=read(uid);for(const [key,entry] of remote){if(entry.studentUid===uid&&(!records[key]||(volatile.has(key)&&!records[key].pending)))records[key]=entry;}return records;}
+  const preferRemote=(key,local)=>!local||(volatile.has(key)&&!local.pending);
+  function recordsFor(uid){const records=read(uid);for(const [key,entry] of remote){if(entry.studentUid===uid&&preferRemote(key,records[key]))records[key]=entry;}return records;}
   function mealForContext(ctx){
     const variant=currentDiet()?.variants?.find(item=>String(item.id)===ctx.variantId);
     return variant?.meals?.find(item=>String(item.id)===ctx.mealId);
@@ -594,12 +595,19 @@
   }
   async function refresh(force=false){
     const own=context();if(!own)return false;
-    const key=scopeKey(own);
-    if(loading?.key===key){const active=loading.promise;await active.catch(()=>false);if(!force)return loaded===key;if(loading?.key===key&&loading.promise!==active)return loading.promise;}
-    if(!force&&loaded===key)return true;
-    const token=++epoch,session=typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION;
-    const current=()=>token===epoch&&scopeKey(context()||{})===key&&
+    const key=scopeKey(own),session=typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION;
+    const sameSession=()=>scopeKey(context()||{})===key&&
       (session===null||typeof AUTH_STATE_REVISION!=='undefined'&&session===AUTH_STATE_REVISION);
+    if(loading?.key===key&&loading.session===session){
+      const active=loading.promise;
+      await active.catch(()=>false);
+      // A tentativa antiga não pode invalidar a leitura de outra sessão.
+      if(!sameSession())return false;
+      if(!force)return loaded===key;
+      if(loading?.key===key&&loading.session===session&&loading.promise!==active)return loading.promise;
+    }
+    if(!force&&loaded===key)return true;
+    const token=++epoch,current=()=>token===epoch&&sameSession();
     const promise=(async()=>{
       let verified=MODE!=='cloud'||navigator.onLine===false;
       try{
@@ -609,7 +617,7 @@
           if(typeof FOOD_OPTIONS_LOAD_ERROR!=='undefined'&&FOOD_OPTIONS_LOAD_ERROR)throw new Error('O catálogo de alimentos ainda não foi confirmado pelo servidor.');
           if(!canCloud(own.studentUid))throw new Error('A sessão segura ainda não está pronta.');
           const query=db.collection('mealCompletions').where('studentUid','==',own.studentUid).where('recordType','==',TYPE).where('dietId','==',own.dietId);
-          const baseline=read(own.studentUid);
+          const baseline=recordsFor(own.studentUid);
           const snapshot=await cloudGet({get:()=>query.get({source:'server'})},'escolhas de alimentos');
           if(!current()||!canCloud(own.studentUid))return false;
           // Uma importação síncrona por dieta evita analisar e gravar o histórico inteiro a cada linha.
@@ -621,7 +629,10 @@
             const allocations=row.mixed?entry.selections:savedAllocations(entry,entry,row,foods(row));
             if(!Array.isArray(allocations)||(!row.mixed&&!allocations.length))continue;
             const recordKey=entryKey(entry),local=(records||baseline)[recordKey];
-            if(local?.pending||local?.mutationId!==baseline[recordKey]?.mutationId)continue;
+            // Uma confirmação preserva o mutationId. Uma leitura iniciada enquanto
+            // havia pendência nunca pode substituir essa confirmação posterior.
+            const previous=baseline[recordKey],latest=preferRemote(recordKey,local)?remote.get(recordKey)||local:local;
+            if(previous?.pending||local?.pending||latest?.mutationId!==previous?.mutationId)continue;
             const cached={recordType:TYPE,studentUid:entry.studentUid,dietId:entry.dietId,variantId:entry.variantId,mealId:entry.mealId,lineKey:entry.lineKey,foodId:entry.foodId||allocations[0]?.foodId||'',selections:allocations.map(item=>({foodId:item.foodId,portions:item.portions})),date:entry.date,mutationId:entry.mutationId,pending:false};remote.set(recordKey,cached);
             if(records&&local?.mutationId===cached.mutationId&&local?.date===cached.date&&local?.foodId===cached.foodId&&selectionsMatch(local?.selections,cached.selections)){
               volatile.delete(recordKey);
@@ -650,7 +661,7 @@
       if(MODE==='cloud'&&navigator.onLine!==false&&!verified){if(loaded!==key)loaded='';paint();return false;}
       loaded=key;loadErrorKey='';loadErrorMessage='';paint();flush().catch(()=>{});return true;
     })().finally(()=>{if(loading?.promise===promise)loading=null;});
-    loading={key,promise};return promise;
+    loading={key,session,promise};return promise;
   }
   async function flush(){
     const own=context();if(!own||!canCloud(own.studentUid))return false;

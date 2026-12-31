@@ -58,6 +58,7 @@ export function app(options={}){
     setTimeout:(fn,delay)=>{const timer={fn,delay};timers.push(timer);return timer;},clearTimeout:timer=>{if(timer)timer.cancelled=true;},
     requestAnimationFrame:fn=>frames.push(fn),
     MODE:options.mode||'cloud',CURRENT_USER:{uid:'student-a',role:'student',...(options.offlineRegistered?{offlineRegistered:true}:{})},
+    auth:{currentUser:{uid:'student-a'}},
     navigator:{onLine:options.online!==false},
     CUR_WORKOUT:'workout-a',CUR_EX:'exercise-a',SESSION_WID:'workout-a',SESSION_EID:'exercise-a',SESSION_CREATE_ID:'',LAST_SESSION_WEEK:2,LOCAL_OWNER_UID:'student-a',INACTIVE_UID:'',NAVIGATION_SEQ:1,SESSION_DRAFT_CONTEXT:null,
     EDIT_SESSION_ID:'',EDIT_SESSION_WID:'workout-a',EDIT_SESSION_EID:'exercise-a',
@@ -299,7 +300,10 @@ await check('troca de conta durante persistência não projeta dados no outro al
   a.context.openLogSessionModal();const id=a.context.SESSION_CREATE_ID,save=a.context.saveSession();await settle();
   a.context.CURRENT_USER={uid:'student-b',role:'student'};gate.resolve();await save;a.frames();
   assert.equal(a.tree[0].exercises[0].sessions.length,0);assert.equal(a.api.sessions('student-a').length,0);
-  assert.equal(a.api.hasPending(id,'student-b'),false);assert.equal(a.api.hasPending(id,'student-a'),true);
+  assert.equal(a.api.hasPending(id,'student-b'),false);assert.equal(a.api.hasPending(id,'student-a'),false);
+  // A pendência permanece com o dono, sem revelar sua existência à outra conta.
+  a.context.CURRENT_USER={uid:'student-a',role:'student'};
+  assert.equal(a.api.hasPending(id,'student-a'),true);
 });
 
 await check('aluno registrado offline usa a mesma fila ao reconectar',async()=>{

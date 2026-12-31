@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__)return;
   window.__TEAM_BULLS_SESSION_SAVE_PERF_V10109__=true;
 
-  const VERSION='10.10.63-sessionperf12';
+  const VERSION='10.10.63-sessionperf13';
   const QUEUE_PREFIX='team_bulls_pending_sessions_v1_';
   const SYNC_DIAGNOSTIC_PREFIX='team_bulls_session_sync_diag_v1_';
   const SESSION_SNAPSHOT_VERSION=3;
@@ -15,7 +15,7 @@
   const DELETE_PREFIX='team_bulls_session_deletions_v1_';
   const deletionSnapshots=new Map(),deletionParsed=new Map(),deletionReady=new Map(),deletionMutations=new Map(),remoteDeletes=new Map();
   let snapshotClock=0;
-  let flushing=null;
+  let flushing=null,flushingUid='',recovery=null;
   let flushAgain=false;
   let retryTimer=null;
 
@@ -91,6 +91,7 @@
   function registeredStudent(){
     try{return CURRENT_USER?.role==='student'&&!!CURRENT_USER.uid&&(MODE==='cloud'||(MODE==='local'&&CURRENT_USER.offlineRegistered===true));}catch(error){return false;}
   }
+  const ownsQueue=uid=>registeredStudent()&&uid===CURRENT_USER.uid;
   function hasPatch(fn,marker){
     const seen=new Set();
     while(typeof fn==='function'&&!seen.has(fn)){if(fn[marker])return true;seen.add(fn);fn=fn.__tbBase;}
@@ -204,8 +205,9 @@
     if(result)clearSyncFailure(uidValue,normalized.id);
     return result;
   }
-  async function removeQueued(uidValue,id,revision=null){
+  async function removeQueued(uidValue,id,revision=null,requireOwner=false){
     const result=await mutateQueue(uidValue,queue=>{
+      if(requireOwner&&!ownsQueue(uidValue))return{items:queue,result:false,changed:false};
       const current=queue.find(item=>String(item.id)===String(id));
       if(!current)return{items:queue,result:true,changed:false};
       if(revision!==null&&current.revision!==revision)return{items:queue,result:false,changed:false};
@@ -222,22 +224,22 @@
   function pendingCount(uidValue=String(CURRENT_USER?.uid||'')){return filterDeleted(readQueue(uidValue),uidValue).length+readDeletions(uidValue).entries.filter(item=>item.pending).length;}
   function pendingSession(id,uidValue=String(CURRENT_USER?.uid||'')){return !!queuedEntry(id,uidValue);}
   async function updatePending(id,patch={},uidValue=String(CURRENT_USER?.uid||'')){
-    if(isDeleted(id,uidValue))return null;
+    if(!ownsQueue(uidValue)||isDeleted(id,uidValue))return null;
     const safePatch={};for(const [key,value] of Object.entries(patch||{}))if(MUTABLE_FIELDS.has(key))safePatch[key]=value;
     const next=await mutateQueue(uidValue,queue=>{
-      if(isDeleted(id,uidValue))return{items:queue,result:null,changed:false};
+      if(!ownsQueue(uidValue)||isDeleted(id,uidValue))return{items:queue,result:null,changed:false};
       const index=queue.findIndex(item=>String(item.id)===String(id)),current=queue[index];
       if(!current)return{items:queue,result:null,changed:false};
       const next=normalizeQueuedEntry({...current,...safePatch,id:current.id,userId:current.userId,workoutId:current.workoutId,exerciseId:current.exerciseId,queuedAt:current.queuedAt,createdAtMs:current.createdAtMs,revision:current.revision+1});
       queue[index]=next;return{items:queue,result:next};
     });
-    if(!next)return null;
+    if(!next||!ownsQueue(uidValue))return null;
     clearSyncFailure(uidValue,id);
     ensureLocalSession(next,null,true);
     scheduleFlush(120);return next;
   }
   async function discardPending(id,uidValue=String(CURRENT_USER?.uid||'')){
-    return await removeQueued(uidValue,id)&&!queuedEntry(id,uidValue);
+    return ownsQueue(uidValue)&&await removeQueued(uidValue,id,null,true)&&!queuedEntry(id,uidValue);
   }
   function parseDeletions(raw,uidValue){
     const cached=deletionParsed.get(uidValue);if(cached&&cached.raw===raw)return cached.state;
@@ -320,7 +322,10 @@
     if(!task){task=commitDeletion(entry);remoteDeletes.set(key,task);task.finally(()=>{if(remoteDeletes.get(key)===task)remoteDeletes.delete(key);}).catch(()=>{});}
     return cloudWrite(task,'sincronizar exclusão de série');
   }
-  function networkReady(){return navigator.onLine!==false&&MODE==='cloud'&&CURRENT_USER?.role==='student'&&CURRENT_USER?.uid&&db;}
+  function networkReady(){
+    return navigator.onLine!==false&&MODE==='cloud'&&registeredStudent()&&db&&
+      typeof auth!=='undefined'&&auth?.currentUser?.uid===CURRENT_USER.uid;
+  }
   function stableCreatedAt(entry){
     const ms=Math.max(1,Math.trunc(Number(entry?.createdAtMs)||Number(entry?.queuedAt)||Date.now()));
     try{return firebase.firestore.Timestamp.fromMillis(ms);}catch(error){return new Date(ms);}
@@ -420,10 +425,10 @@
       const uidValue=String(CURRENT_USER?.uid||'');
       if(!uidValue||!registeredStudent())return 0;
       const deleted=new Set(readDeletions(uidValue).entries.map(item=>item.id));
-      const queue=readQueue(uidValue);let inserted=0,removed=0,visible=false;
+      const queue=readQueue(uidValue);let inserted=0,visible=false;
       try{if(deleted.size)for(const workout of getWorkouts())for(const exercise of(workout.exercises||[])){
         const previous=exercise.sessions||[],next=previous.filter(item=>!deleted.has(String(item.id)));
-        if(next.length!==previous.length){removed+=previous.length-next.length;exercise.sessions=next;if(CUR_WORKOUT===workout.id&&CUR_EX===exercise.id)visible=true;}
+        if(next.length!==previous.length){exercise.sessions=next;if(CUR_WORKOUT===workout.id&&CUR_EX===exercise.id)visible=true;}
       }}catch(error){}
       for(const entry of queue){
         if(deleted.has(String(entry.id)))continue;
@@ -433,10 +438,13 @@
           projected.performedTechniqueMode===(entry.performedTechniqueMode||'')&&
           projected.performedExerciseItemId===(entry.performedExerciseItemId||'')&&
           projected.exerciseName===entry.exerciseName&&JSON.stringify(projected.sets)===JSON.stringify(entry.sets))continue;
-        if(ensureLocalSession(entry,null,true))inserted++;
-        try{if(CUR_WORKOUT===entry.workoutId&&CUR_EX===entry.exerciseId)visible=true;}catch(error){}
+        const added=ensureLocalSession(entry,null,true);
+        if(added)inserted++;
+        try{if((added||projected)&&CUR_WORKOUT===entry.workoutId&&CUR_EX===entry.exerciseId)visible=true;}catch(error){}
       }
-      if(rerender&&visible&&(inserted>0||removed>0)&&!document.getElementById('modal-session')?.classList.contains('open')){
+      // Uma revisão diferente do mesmo registro também altera o peso exibido.
+      if(rerender&&visible&&!document.getElementById('modal-session')?.classList.contains('open')&&
+        !document.getElementById('modal-edit-session')?.classList.contains('open')){
         try{if(typeof renderExercise==='function')renderExercise();}catch(error){}
       }
       return inserted;
@@ -528,12 +536,18 @@
     return cloudWrite(task,'sincronizar registro de série');
   }
   async function flushPending({silent=true,onlyId=''}={}){
-    if(flushing)return flushing;
+    if(!networkReady()){restorePendingSessions({rerender:false});return false;}
+    const uidValue=String(CURRENT_USER.uid);
+    if(flushing){
+      if(flushingUid===uidValue)return flushing;
+      flushAgain=true;
+      return false;
+    }
+    flushingUid=uidValue;
     flushing=(async()=>{
       restorePendingSessions({rerender:false});
-      if(!networkReady())return false;
-      const uidValue=String(CURRENT_USER.uid);
       await Promise.all([ensureQueueReady(uidValue),ensureDeletionsReady(uidValue)]);
+      if(!networkReady()||!ownsQueue(uidValue))return false;
       const startedAt=Date.now();let synced=0;
       for(const entry of readDeletions(uidValue).entries.filter(item=>item.pending&&(!onlyId||item.id===onlyId))){
         if(!networkReady()||CURRENT_USER?.uid!==uidValue)break;
@@ -560,12 +574,13 @@
       }
       const pending=pendingCount(uidValue);
       recordSyncAttempt(uidValue,startedAt,Date.now()-startedAt,synced,pending);
+      if(!ownsQueue(uidValue))return false;
       if(synced){
-        try{runWhenIdle(()=>saveCloudBackup(),3500);}catch(error){}
+        try{runWhenIdle(()=>{if(ownsQueue(uidValue)&&networkReady())saveCloudBackup();},3500);}catch(error){}
         if(!silent)showToast(`✓ ${synced} registro${synced===1?'':'s'} sincronizado${synced===1?'':'s'}`);
       }
       return pending===0;
-    })().finally(()=>{flushing=null;if(flushAgain){flushAgain=false;scheduleFlush(80);}});
+    })().finally(()=>{flushing=null;flushingUid='';if(flushAgain){flushAgain=false;scheduleFlush(80);}});
     return flushing;
   }
 
@@ -658,13 +673,13 @@
         ...readDeletions(String(CURRENT_USER.uid)).entries.filter(entry=>entry.pending).map(entry=>({id:entry.id,type:'session',label:'Exclusão de registro',status:'pending'}))
       ]:[],
       retry:async id=>{if(!registeredStudent())return false;const owner=String(CURRENT_USER.uid);if(flushing)await flushing;if(CURRENT_USER?.uid!==owner)return false;return flushPending({silent:false,onlyId:String(id)});},
-      pending:pendingCount,
+      pending:(uidValue=String(CURRENT_USER?.uid||''))=>ownsQueue(uidValue)?pendingCount(uidValue):0,
       diagnostics:syncDiagnostics,
       failureFor:syncFailureFor,
-      ready:(uidValue=String(CURRENT_USER?.uid||''))=>Promise.all([ensureQueueReady(uidValue),ensureDeletionsReady(uidValue)]),
+      ready:(uidValue=String(CURRENT_USER?.uid||''))=>ownsQueue(uidValue)?Promise.all([ensureQueueReady(uidValue),ensureDeletionsReady(uidValue)]):Promise.resolve(),
       sessions:(uidValue=String(CURRENT_USER?.uid||''))=>uidValue===CURRENT_USER?.uid&&registeredStudent()?filterDeleted(readQueue(uidValue),uidValue).map(entry=>sessionDataFromEntry(entry,true)):[],
-      hasPending:pendingSession,
-      getPending:queuedEntry,
+      hasPending:(id,uidValue=String(CURRENT_USER?.uid||''))=>ownsQueue(uidValue)&&pendingSession(id,uidValue),
+      getPending:(id,uidValue=String(CURRENT_USER?.uid||''))=>ownsQueue(uidValue)?queuedEntry(id,uidValue):null,
       updatePending,
       discardPending,
       requestDelete,
@@ -686,10 +701,14 @@
   function recoverAndSchedule(delay=180){
     if(!registeredStudent())return;
     const userId=String(CURRENT_USER.uid);
+    if(recovery?.userId===userId)return;
+    const request={userId};
+    recovery=request;
     Promise.all([ensureQueueReady(userId),ensureDeletionsReady(userId)]).then(()=>{
-      if(CURRENT_USER?.uid!==userId)return;
+      if(recovery!==request||!ownsQueue(userId))return;
       restorePendingSessions({rerender:true});scheduleFlush(delay);
-    }).catch(error=>console.warn('[Team Bulls] Não foi possível recuperar a fila de registros.',error));
+    }).catch(error=>console.warn('[Team Bulls] Não foi possível recuperar a fila de registros.',error))
+      .finally(()=>{if(recovery===request)recovery=null;});
   }
   if(!install())window.addEventListener('team-bulls-v107-ready',()=>{install();recoverAndSchedule();},{once:true});
   window.addEventListener('team-bulls-runtime-state',()=>restorePendingSessions({rerender:true}));
