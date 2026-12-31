@@ -24,6 +24,104 @@ async function start(page){
     await page.addScriptTag({url:'/modules/'+name+'.js'});
   await expect(page.locator('[data-backup]')).toHaveCount(1);
 }
+test('a confirmação do envio não apaga uma revisão salva entre a consulta e a remoção do rascunho',async({page})=>{
+  await start(page);
+  const result=await page.evaluate(async()=>{
+    closeModal('modal-weekly-checkin');
+    const store=TeamBullsWorkflowStorage,owner=CURRENT_USER.uid;
+    const scope={owner,subject:owner,kind:'draft',id:'modal-weekly-checkin|report-A'};
+    const record=value=>({backupRevision:value.repeat(32),fields:[{key:'id:|weekly:0',value}],files:[]});
+    await store.put(scope,record('a'));
+    const startedAt=Date.now();
+    let injected=false;
+    window.TeamBullsWorkflowStorage={...store,remove:async(s,options)=>{
+      if(s.kind==='draft'&&!injected){injected=true;await store.put(scope,record('b'));}
+      return store.remove(s,options);
+    }};
+    await TeamBullsWorkflowDrafts.confirmedReport('w','report-A',owner,startedAt);
+    const latest=await store.get(scope);
+    await TeamBullsWorkflowDrafts.confirmedReport('w','report-A',owner,Date.now());
+    return [injected,latest?.fields[0].value,await store.get(scope)];
+  });
+  expect(result).toEqual([true,'b',null]);
+});
+
+test('uma leitura interrompida na retomada não envia a cópia antiga do rascunho',async({page})=>{
+  await start(page);
+  await page.evaluate(async()=>{
+    const store=TeamBullsWorkflowStorage,owner=CURRENT_USER.uid;
+    const scope={owner,subject:owner,kind:'draft',id:'modal-weekly-checkin|report-A'};
+    const record=value=>({backupRevision:value.repeat(32),fields:[{key:'id:|weekly:0',value}],files:[]});
+    await store.put(scope,record('b'));
+    window.readAttempts=0;
+    window.TeamBullsWorkflowStorage={...store,get:async(s,options)=>{
+      if(s.kind==='draft'){
+        window.readAttempts++;
+        if(options?.requireRead)throw Object.assign(Error('leitura interrompida'),{code:'team-bulls/storage-unavailable'});
+        return record('a');
+      }
+      return store.get(s,options);
+    }};
+    window.resumeDraftRead=()=>{window.TeamBullsWorkflowStorage=store;TeamBullsCloudDrafts.retry();};
+    TeamBullsCloudDrafts.retry();
+  });
+  await page.waitForFunction(()=>window.readAttempts>0);
+  await expect(page.locator('[data-cloud-retry]')).toBeVisible();
+  expect(await page.evaluate(()=>remoteDrafts.size)).toBe(0);
+  await page.evaluate(()=>window.resumeDraftRead());
+  await expect.poll(()=>page.evaluate(()=>[...remoteDrafts.values()][0]?.revision)).toBe('b'.repeat(32));
+});
+
+test('recuperação interrompida ao guardar a foto mantém a versão da nuvem disponível',async({page})=>{
+  await start(page);
+  await page.evaluate(()=>WEEKLY_CHECKIN_FILES=[new File(['foto'],'foto.jpg',{type:'image/jpeg'})]);
+  await page.locator('textarea').fill('resposta salva na nuvem');
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(async()=>{
+    closeModal('modal-weekly-checkin');
+    const store=TeamBullsWorkflowStorage,[draft]=await store.list('draft');
+    await store.remove(draft);await store.remove({...draft,kind:'draft-sync'});
+    window.restoreDraftStorage=()=>{window.TeamBullsWorkflowStorage=store;};
+    window.TeamBullsWorkflowStorage={...store,put:async(s,data,options)=>
+      s.kind==='draft'&&data.files?.length?{ok:true,media:false}:store.put(s,data,options)};
+    WEEKLY_CHECKIN_FILES=[];document.querySelector('textarea').value='';openModal('modal-weekly-checkin');
+  });
+  const recover=page.locator('[data-cloud-recover]');
+  await recover.click();
+  await expect(page.locator('[data-backup]')).toContainText('não foram salvas');
+  await expect(recover).toBeVisible();
+  expect(await page.evaluate(async()=>[remoteDrafts.size,(await TeamBullsWorkflowStorage.list('draft-sync')).length])).toEqual([2,0]);
+  await page.evaluate(()=>window.restoreDraftStorage());
+  page.once('dialog',dialog=>dialog.accept());
+  await recover.click();
+  await expect(page.locator('[data-backup]')).toContainText('Recuperado');
+  expect(await page.evaluate(async()=>(await TeamBullsWorkflowStorage.list('draft'))[0].files.length)).toBe(1);
+});
+
+test('versão antiga com texto salvo e foto ausente permite recuperar a foto da mesma revisão',async({page})=>{
+  await start(page);
+  await page.evaluate(()=>WEEKLY_CHECKIN_FILES=[new File(['foto original'],'foto.jpg',{type:'image/jpeg'})]);
+  await page.locator('textarea').fill('resposta anterior');
+  await expect(page.locator('[data-backup]')).toContainText('confirmado');
+  await page.evaluate(async()=>{
+    closeModal('modal-weekly-checkin');
+    const store=TeamBullsWorkflowStorage,[draft]=await store.list('draft');
+    await store.put(draft,{...draft,files:[],mediaRequired:true});
+    WEEKLY_CHECKIN_FILES=[];document.querySelector('textarea').value='';openModal('modal-weekly-checkin');
+  });
+  await expect(page.locator('[data-backup]')).toContainText('fotos disponíveis na nuvem');
+  await expect(page.locator('[data-cloud-keep]')).toBeHidden();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('[data-cloud-recover]').click();
+  await expect(page.locator('[data-backup]')).toContainText('Recuperado');
+  await expect(page.locator('textarea')).toHaveValue('resposta anterior');
+  expect(await page.evaluate(async()=>{
+    const [summary]=await TeamBullsWorkflowStorage.list('draft');
+    const draft=await TeamBullsWorkflowStorage.get(summary,{requireRead:true});
+    return [!!draft.mediaRequired,await draft.files[0].blob.text(),remoteDrafts.size];
+  })).toEqual([false,'foto original',2]);
+});
+
 test('cópia privada recupera texto e foto, exclui senhas e respeita conta e relatório',async({page})=>{
   await start(page);
   await page.locator('input[type=password]').fill('FAKE-SECRET');

@@ -1,7 +1,7 @@
 /* Private, owner-scoped recovery data. Never syncs form contents to a server. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowStorage)return;
-  const version='10.10.71-workflowstorage5',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
+  const version='10.10.71-workflowstorage6',PREFIX='team_bulls_workflow_v1_',TTL=7*86400000;
   let opening=null;const flights=new Map();
   const owner=()=>{try{return String(CURRENT_USER?.uid||((typeof MODE!=='undefined'&&MODE==='local')?(typeof LOCAL_OWNER_UID!=='undefined'&&LOCAL_OWNER_UID||'local-guest'):'')||'');}catch{return'';}};
   const allowed=scope=>!!scope?.owner&&scope.owner===owner()&&['draft','draft-sync','baseline','delivery','receipt'].includes(scope.kind)&&String(scope.id||'').length>0&&String(scope.id).length<=500;
@@ -117,20 +117,29 @@
     return !!current.deliveryRevision||current.payload?.startedAt===expected.payload?.startedAt&&
       JSON.stringify(current.payload?.answers)===JSON.stringify(expected.payload?.answers);
   }
-  function guardedWrite(scope,expected,tx,apply,done){
+  function sameDraft(scope,expected,stored){
+    const fallback=fallbackRead(scope);
+    const current=newest(validRecord(stored,scope)?stored:null,validRecord(fallback,scope)?fallback:null);
+    if(scope.kind!=='draft'||!current||current.key!==expected.key||current.updatedAt!==expected.updatedAt)return false;
+    if(current.localRevision||expected.localRevision)return current.localRevision===expected.localRevision;
+    // Rascunhos anteriores ao identificador local por gravação.
+    return current.backupRevision===expected.backupRevision&&JSON.stringify(current.fields)===JSON.stringify(expected.fields);
+  }
+  function guardedWrite(scope,expected,tx,apply,done,matches=sameDelivery){
     if(!expected){apply();return;}
     const request=tx.objectStore('recordSummaries').get(key(scope));
     request.onsuccess=()=>{
-      if(allowed(scope)&&sameDelivery(scope,expected,request.result))apply();
+      if(allowed(scope)&&matches(scope,expected,request.result))apply();
       else done(false);
     };
   }
-  async function putNow(scope,data,expected){
+  async function putNow(scope,data,expected,requireMedia){
     if(!allowed(scope))return{ok:false,media:false};
     const value={...data,key:key(scope),owner:scope.owner,kind:scope.kind,subject:String(scope.subject||''),id:String(scope.id),updatedAt:Date.now()};
     if(scope.kind==='delivery'&&value.source==='report-outbox'){
       value.deliveryRevision=globalThis.crypto?.randomUUID?.()||value.updatedAt+'-'+Math.random().toString(36).slice(2);
     }
+    if(scope.kind==='draft')value.localRevision=globalThis.crypto?.randomUUID?.()||value.updatedAt+'-'+Math.random().toString(36).slice(2);
     let packed;try{packed={...value,files:await Promise.all((value.files||[]).map(async item=>typeof Blob!=='undefined'&&item.blob instanceof Blob?{...item,binaryType:item.blob.type,blob:await item.blob.arrayBuffer()}:item))};}catch{return{ok:false,media:false};}if(!allowed(scope))return{ok:false,media:false};
     const result=await transaction('readwrite',(store,done,tx)=>{
       if(!allowed(scope))return;
@@ -140,6 +149,8 @@
     });
     if(!allowed(scope))return{ok:false,media:false};
     if(result.available&&result.result){try{localStorage.removeItem(PREFIX+encodeURIComponent(key(scope)));}catch{}return{ok:true,media:true};}
+    // Uma recuperação da nuvem precisa manter a cópia anterior se não couberem as fotos.
+    if(requireMedia&&value.files?.length)return{ok:false,media:false};
     if(expected&&(typeof indexedDB!=='undefined'||!sameDelivery(scope,expected)))return{ok:false,media:false};
     // Se a fila já possui as fotos, uma falha ao atualizar apenas o estado
     // não deve sobrepor a cópia completa com uma versão textual mais nova.
@@ -155,23 +166,28 @@
       return{ok:true,media:!value.files?.length&&!value.writes};
     }catch{return{ok:false,media:false};}
   }
-  function put(scope,data,{expectedDelivery}={}){
+  function put(scope,data,{expectedDelivery,requireMedia=false}={}){
     if(!allowed(scope))return Promise.resolve({ok:false,media:false});const id=key(scope),previous=flights.get(id)||Promise.resolve();
-    const task=previous.catch(()=>{}).then(()=>putNow(scope,data,expectedDelivery)).finally(()=>{if(flights.get(id)===task)flights.delete(id);});flights.set(id,task);return task;
+    const task=previous.catch(()=>{}).then(()=>putNow(scope,data,expectedDelivery,requireMedia)).finally(()=>{if(flights.get(id)===task)flights.delete(id);});flights.set(id,task);return task;
   }
-  async function remove(scope,{expectedDelivery}={}){
+  async function remove(scope,{expectedDelivery,expectedDraft}={}){
     if(!allowed(scope))return false;await flights.get(key(scope))?.catch(()=>{});if(!allowed(scope))return false;
     const result=await transaction('readwrite',(store,done,tx)=>{
       if(!allowed(scope))return;
-      guardedWrite(scope,expectedDelivery,tx,()=>{
+      guardedWrite(scope,expectedDraft||expectedDelivery,tx,()=>{
         store.delete(key(scope));tx.objectStore('recordSummaries').delete(key(scope));done(true);
-      },done);
+      },done,expectedDraft?sameDraft:sameDelivery);
     });
     if(!allowed(scope))return false;
     // removeItem também retorna normalmente para uma chave inexistente.
     // Isso não comprova a remoção da entrega no banco principal.
     const removed=typeof indexedDB==='undefined'||result.available&&result.result===true;
-    if(!removed&&scope.kind==='delivery')return false;
+    if(!removed&&(scope.kind==='delivery'||expectedDraft))return false;
+    if(expectedDraft){
+      const fallback=fallbackRead(scope);
+      if(typeof indexedDB==='undefined'&&!sameDraft(scope,expectedDraft))return false;
+      if(fallback&&!sameDraft(scope,expectedDraft)&&fallback.updatedAt>=expectedDraft.updatedAt)return false;
+    }
     if(expectedDelivery&&typeof indexedDB==='undefined'&&!sameDelivery(scope,expectedDelivery))return false;
     try{localStorage.removeItem(PREFIX+encodeURIComponent(key(scope)));return removed;}catch{return false;}
   }

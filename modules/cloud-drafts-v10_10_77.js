@@ -7,6 +7,8 @@
   const key=s=>JSON.stringify([s.owner,s.subject,s.id]);
   const meta=s=>({...s,kind:'draft-sync'});
   const local=s=>({...s,kind:'draft'});
+  // A reserva de texto pode estar desatualizada depois da suspensão do aparelho.
+  const readLocal=scope=>storage().get(scope,{requireRead:true});
   const timers=new Map(),flights=new Map(),views=new Map(),conflicts=new Map();
   const hex=bytes=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
   const hash=async bytes=>hex(await crypto.subtle.digest('SHA-256',bytes));
@@ -107,7 +109,17 @@
     if(!online(s))return;
     return serial(s,async()=>{
       if(!online(s))return;
-      const info=await storage().get(meta(s)),record=info?.removing?null:await storage().get(local(s));
+      let info,record;
+      try{
+        info=await readLocal(meta(s));
+        record=info?.removing?null:await readLocal(local(s));
+      }catch{
+        if(valid(s)){
+          show(s,'Leitura do aparelho interrompida · backup pendente',true);
+          if(online(s)&&!timers.has(key(s)))schedule(s,90000,true);
+        }
+        return;
+      }
       if(!online(s)||(!info?.removing&&!record?.backupRevision))return;
       const revision=record?.backupRevision;
       if(record&&revision===info?.ack&&override===undefined)return;
@@ -146,7 +158,10 @@
     views.delete(id);conflicts.delete(id);
     // Don't block the form or confirmation on a slow network.
     void serial(s,async()=>{
-      const info=await storage().get(meta(s));if(!valid(s))return;
+      const info=await readLocal(meta(s));
+      if(!valid(s))return;
+      const replacement=await readLocal(local(s));
+      if(replacement||!valid(s))return;
       if(!info?.ack){await storage().remove(meta(s));changed();return;}
       await storage().put(meta(s),{ack:info.ack,removing:true});changed();schedule(s,0);
     }).catch(()=>{});
@@ -179,7 +194,13 @@
       const record={fields,shape,files,route:{...s.route,payment},mediaRequired,backupRevision:revision};
       if(!await view.apply(record))return;
       if(!view.current()||view.generation()!==generation)return;
-      const result=await storage().put(local(s),record);
+      const result=await storage().put(local(s),record,{requireMedia:true});
+      if(!view.current()||view.generation()!==generation||!valid(s))return;
+      if(files.length&&(!result.ok||!result.media)){
+        view.actions.hidden=false;
+        show(s,'As fotos não foram salvas no aparelho. A cópia continua na nuvem. Tente recuperar novamente.');
+        return;
+      }
       if(!result.ok)throw Error('local');
       await storage().put(meta(s),{ack:revision});conflicts.delete(key(s));changed();
       if(view.current()){view.actions.hidden=true;show(s,'Recuperado da nuvem · confira antes de enviar');}
@@ -208,7 +229,7 @@
     try{
       const ref=await reference(s),snapshot=await ref.get({source:'server'});
       if(!online(s)||!view.current())return;
-      const info=await storage().get(meta(s)),record=await storage().get(local(s));
+      const info=await readLocal(meta(s)),record=await readLocal(local(s));
       if(!online(s)||!view.current()||info?.removing)return;
       const remote=snapshot.data();
       if(!remote){
@@ -223,6 +244,15 @@
       // A device clock may be wrong. Never delete another device's backup on read.
       if(!record&&Date.now()-remote.updatedAt.toMillis()>ttl)return;
       if(record?.backupRevision===remote.revision){
+        // Instalações anteriores podiam guardar apenas o texto recuperado e
+        // marcar a mesma revisão como completa. Ofereça as fotos em falta.
+        const prefix=s.id.startsWith('modal-weekly-checkin|')?'weekly-photo-':'report-photo-';
+        if(record.mediaRequired&&Object.keys(remote.photos||{}).some(slot=>
+          !record.files?.some(file=>file.id===prefix+slot&&file.blob?.size))){
+          offer(s,remote);
+          show(s,'Há fotos disponíveis na nuvem que faltam neste aparelho. Recupere a cópia para conferir.');
+          return;
+        }
         conflicts.delete(id);view.actions.hidden=true;
         if(!view.dirty())show(s,record.mediaRequired?'Texto na nuvem · confira as fotos':saved(s));
         if(info?.ack!==remote.revision&&!flights.has(id))schedule(s);
@@ -231,7 +261,10 @@
       }else if(record?.backupRevision&&!flights.has(id)&&!timers.has(id)){
         conflicts.delete(id);queue(s);
       }
-    }catch{if(view.current())show(s,'Não foi possível verificar a nuvem',true);}
+    }catch(error){
+      if(view.current())show(s,error?.code==='team-bulls/storage-unavailable'
+        ?'Leitura do aparelho interrompida · backup pendente':'Não foi possível verificar a nuvem',true);
+    }
   }
   async function retry(s,view){
     if(!view.current()||view.retry.disabled)return;
@@ -289,7 +322,7 @@
       }catch{}
     },500);
   }
-  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud2',attach,queue,clear,summary,pending,
+  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud3',attach,queue,clear,summary,pending,
     revision:s=>valid(s)?stamp():'',retry:wake});
   for(const name of ['online','pageshow','team-bulls-runtime-ready','team-bulls-student-runtime-ready','team-bulls-intelligence-ready'])window.addEventListener(name,wake);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});

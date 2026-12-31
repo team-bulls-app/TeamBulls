@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026123001,
-  "revision": "dashboard-sync-1",
-  "publishedAt": "2026-12-30T14:37:46Z",
+  "build": 2026123002,
+  "revision": "resume-data-1",
+  "publishedAt": "2026-12-30T15:02:38Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "A fila do treinador abre com menos consultas e mostra os demais itens ao tocar em Ver mais. O app evita verificações repetidas ao retomar o envio de relatórios."
+  "message": "Ao retomar o app, as escolhas da dieta e as séries editadas ficam protegidas durante a sincronização. A confirmação de um envio preserva edições mais recentes do rascunho."
 }

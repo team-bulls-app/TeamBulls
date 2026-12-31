@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts7',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts8',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -226,10 +226,11 @@
     if(!uid||uid!==store()?.owner()||!entity||!Number.isFinite(startedAt))return;
     const id=kind==='q'?'modal-answer-quest':'modal-weekly-checkin';
     const context={owner:uid,subject:uid,kind:'draft',id:id+'|'+entity};
-    const record=await store().get(context),state=states.get(id);
+    const record=await store().get(context,{requireRead:true}).catch(()=>null),state=states.get(id);
     if(!record||record.updatedAt>startedAt||uid!==store()?.owner()||
       (state&&same(state.scope,context)&&(state.dirty||state.modal.classList.contains('open'))))return;
-    await store().remove(context);void window.TeamBullsCloudDrafts?.clear(context);
+    // A leitura e a remoção podem ser intercaladas com uma edição de outra aba.
+    if(await store().remove(context,{expectedDraft:record}))void window.TeamBullsCloudDrafts?.clear(context);
   }
   function install(){
     if(typeof openModal==='function'&&!openModal.__tbWorkflowDrafts){const base=openModal;openModal=function(id){const result=base.apply(this,arguments);if(ids.has(id))setTimeout(()=>void attach(id),0);return result;};openModal.__tbWorkflowDrafts=true;}

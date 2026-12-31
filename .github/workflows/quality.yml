@@ -61,6 +61,7 @@ jobs:
           node scripts/cloudflare-feedback-push-check.mjs
           node scripts/student-session-delete-shared-history-check.mjs
           node scripts/session-durability-regression-check.mjs
+          node scripts/session-resume-isolation-check.mjs
           node scripts/student-session-delete-browser-check.mjs
           node scripts/prescription-propagation-check.mjs
           node scripts/diet-deletion-check.mjs
@@ -91,6 +92,7 @@ jobs:
           node scripts/diet-builder-audit-check.mjs
           node scripts/diet-builder-browser-check.mjs
           node scripts/student-food-choices-check.mjs
+          node scripts/student-food-reconnect-check.mjs
           node scripts/student-food-choices-browser-check.mjs
           node scripts/trainer-food-choice-review-check.mjs
           node scripts/diet-copy-check.mjs

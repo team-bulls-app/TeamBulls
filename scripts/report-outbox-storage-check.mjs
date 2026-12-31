@@ -153,5 +153,22 @@ function observeQueue(){
   context.CURRENT_USER.uid='a';
   assert.equal(await store.remove(row,{expectedDelivery:latest}),true);
   assert.equal(await store.get(row),null);
+  const scope={owner:'a',subject:'a',kind:'draft',id:'modal-weekly-checkin|report-A'};
+  const answer={fields:[{key:'response',value:'texto preservado'}],files:[]};
+  await store.put(scope,answer);
+  const first=await store.get(scope);
+  await store.put(scope,answer);
+  const second=await store.get(scope);
+  assert.equal(first.updatedAt,second.updatedAt);
+  assert.notEqual(first.localRevision,second.localRevision);
+  assert.equal(await store.remove(scope,{expectedDraft:first}),false);
+  const recovery=await store.put(scope,{fields:[],files:[{id:'weekly-photo-0',blob:'foto'}]},{requireMedia:true});
+  assert.equal(recovery.ok,false);
+  assert.equal((await store.get(scope)).localRevision,second.localRevision,'Uma recuperação sem as fotos precisa preservar o rascunho anterior');
+  context.CURRENT_USER.uid='b';
+  assert.equal(await store.remove(scope,{expectedDraft:second}),false);
+  context.CURRENT_USER.uid='a';
+  assert.equal(await store.remove(scope,{expectedDraft:second}),true);
+  assert.equal(await store.get(scope),null);
 }
 console.log('PASS leitura parcial da fila, cópia de reserva, recuperação independente, confirmação tardia e tentativa manual.');
