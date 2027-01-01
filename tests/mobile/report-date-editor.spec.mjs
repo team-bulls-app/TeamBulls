@@ -9,6 +9,7 @@ function source(from,to){
   return core.slice(start,end);
 }
 const app=[
+  source('function capturePhotoSession(','function hydrateSecureImages('),
   source('function normalizedName(','\n'),
   source('const esc=','\n'),
   source('const today=','/*'),

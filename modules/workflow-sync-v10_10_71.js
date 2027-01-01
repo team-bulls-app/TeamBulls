@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync10';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync11';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){
@@ -273,9 +273,7 @@
         // Monte somente as linhas do grupo aberto, uma vez por consulta.
         more.addEventListener('toggle',function reveal(){
           if(!more.open||!current(more))return;
-          const remaining=document.createDocumentFragment();
-          for(let i=5;i<entries.length;i++)remaining.append(workRow(entries[i],current));
-          more.querySelector('ul').append(remaining);
+          showWorkPages(more,entries,title,current);
           more.removeEventListener('toggle',reveal);
         });
         section.append(more);
@@ -284,6 +282,43 @@
     }
     list.replaceChildren(groups);
     return items.length;
+  }
+  function showWorkPages(more,entries,title,current){
+    // As cinco primeiras pendências ficam visíveis. Mudar de faixa só troca
+    // as linhas extras da lista local, sem consultar a carteira de novo.
+    const list=more.querySelector('ul'),size=20,first=5;
+    const pages=Math.ceil((entries.length-first)/size);
+    let page=0,previous,next,range;
+    function show(index){
+      if(!more.open||!current(more)||index<0||index>=pages)return;
+      page=index;
+      const start=first+index*size,rows=document.createDocumentFragment();
+      for(const item of entries.slice(start,start+size))rows.append(workRow(item,current));
+      list.replaceChildren(rows);
+      if(range){
+        range.selectedIndex=index;
+        previous.disabled=index===0;
+        next.disabled=index===pages-1;
+      }
+    }
+    if(pages>1){
+      const controls=document.createElement('div'),label=title.toLocaleLowerCase('pt-BR');
+      controls.className='trainer-work-pages';
+      controls.innerHTML='<button class="btn-ghost" type="button">←</button><select></select><button class="btn-ghost" type="button">→</button>';
+      [previous,range,next]=Array.from(controls.children);
+      previous.setAttribute('aria-label',title+' anteriores');
+      next.setAttribute('aria-label',(label.startsWith('revisões')?'Próximas ':'Próximos ')+label);
+      range.setAttribute('aria-label','Faixa de '+label);
+      for(let i=0;i<pages;i++){
+        const start=first+i*size;
+        range.add(new Option((start+1)+'–'+Math.min(start+size,entries.length)+' de '+entries.length,String(i)));
+      }
+      previous.onclick=()=>show(page-1);
+      next.onclick=()=>show(page+1);
+      range.onchange=()=>show(range.selectedIndex);
+      more.insertBefore(controls,list);
+    }
+    show(0);
   }
   function workRow(item,current){
     const row=document.createElement('li');

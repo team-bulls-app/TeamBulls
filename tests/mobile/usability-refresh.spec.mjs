@@ -19,7 +19,9 @@ const plan={id:'plan-a',startDate:'2026-12-01',variants:[{id:'main',meals:[{id:'
 const currentDiet=()=>plan,dietVariantForDate=()=>plan.variants[0];
 const today=()=> '2026-12-10',fmt=date=>date.split('-').reverse().join('/');
 const esc=value=>String(value).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
-const closeModal=()=>{},closeTrainerProgress=()=>{},finishBoot=()=>{},canSelfManagePlan=()=>false;
+function openModal(id){document.getElementById(id)?.classList.add('open');}
+function closeModal(id){document.getElementById(id)?.classList.remove('open');}
+const closeTrainerProgress=()=>{},finishBoot=()=>{},canSelfManagePlan=()=>false;
 const filters=[];
 const db={collection(name){return {where(...args){filters.push(args);return this;},async get(options){
   if(name!=='mealCompletions'||options.source!=='server'||filters.at(-3)?.[2]!==CURRENT_USER.uid)throw new Error('escopo inválido');
@@ -64,8 +66,7 @@ async function fixture(page){
   await page.goto('/upgrade/');
 }
 
-test('diet calendar stays simple across phone sizes and counts only owned meal completions',async({page,browserName},info)=>{
-  test.skip(!['android-small','iphone-webkit'].includes(info.project.name));
+test('diet calendar stays simple across phone sizes and counts only owned meal completions',async({page,browserName})=>{
   await fixture(page);
   const panel=page.locator('#student-diet-calendar');
   await panel.locator('summary').tap();
@@ -89,6 +90,53 @@ test('diet calendar stays simple across phone sizes and counts only owned meal c
   await page.locator('#input-diet-free-meal-day-rule').selectOption('none');
   await expect(page.locator('#diet-free-meal-limits')).toBeHidden();
   expect(await page.evaluate(()=>dietFreeMealPolicyText({dayRule:'none'}))).toBe('Sem refeição livre liberada');
+});
+
+test('fechar a foto e mudar de aluno antes do retorno do navegador preserva a ficha atual',async({page})=>{
+  await fixture(page);
+  await expect.poll(()=>page.evaluate(()=>!!window.TeamBullsNavigation)).toBe(true);
+  const parent=await page.evaluate(()=>{
+    CURRENT_USER={uid:'trainer-test',role:'trainer'};
+    VIEW_STUDENT={uid:'aluno-a'};
+    showScreen('screen-ts-diet-detail');
+    const photo=document.createElement('div');
+    photo.className='modal-backdrop';
+    photo.id='modal-photo-view';
+    document.body.append(photo);
+    const key=history.state.key;
+    openModal(photo.id);
+    if(history.state.modal!==photo.id)throw Error('Não foi criada a entrada da foto');
+    closeModal(photo.id);
+    VIEW_STUDENT={uid:'aluno-b'};
+    return key;
+  });
+  await expect.poll(()=>page.evaluate(()=>history.state.key)).toBe(parent);
+  expect(await page.evaluate(()=>VIEW_STUDENT.uid)).toBe('aluno-b');
+  await expect(page.locator('#modal-photo-view')).not.toHaveClass(/open/);
+});
+
+test('o retorno à ficha com abertura imediata de relatório mantém a janela e permite fechá-la',async({page})=>{
+  await fixture(page);
+  await expect.poll(()=>page.evaluate(()=>!!window.TeamBullsNavigation)).toBe(true);
+  await page.evaluate(()=>{
+    CURRENT_USER={uid:'trainer-test',role:'trainer'};
+    VIEW_STUDENT={uid:'aluno-a'};
+    const modal=document.createElement('div');
+    modal.className='modal-backdrop';
+    modal.id='modal-weekly-checkin-view';
+    document.body.append(modal);
+    showScreen('screen-ts-diet-detail');
+    showScreen('screen-exercise-options');
+    showScreen('screen-ts-diet-detail');
+    openModal(modal.id);
+    return new Promise(resolve=>setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)),60));
+  });
+  await expect(page.locator('#modal-weekly-checkin-view')).toHaveClass(/open/);
+  expect(await page.evaluate(()=>history.state.modal)).toBe('modal-weekly-checkin-view');
+  await page.evaluate(()=>history.back());
+  await expect(page.locator('#modal-weekly-checkin-view')).not.toHaveClass(/open/);
+  await expect(page.locator('#screen-ts-diet-detail')).toHaveClass(/active/);
+  expect(await page.evaluate(()=>VIEW_STUDENT.uid)).toBe('aluno-a');
 });
 
 test('sidebar back preserves the student file and a student account cannot reopen it',async({page})=>{

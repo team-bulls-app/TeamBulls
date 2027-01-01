@@ -86,6 +86,7 @@ jobs:
           node scripts/weekly-report-opening-chain-check.mjs
           node scripts/monthly-report-cycle-check.mjs
           node scripts/monthly-report-resume-check.mjs
+          node scripts/photo-scope-check.mjs
           node scripts/questionnaire-confirmation-check.mjs
           node scripts/firestore-read-baseline-check.mjs
           node scripts/diet-calculation-evolution-check.mjs

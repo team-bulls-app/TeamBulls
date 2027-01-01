@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite40';
+  const VERSION='10.10.58-intelsuite41';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -35,7 +35,7 @@
   const workflowSpecs=[
     ['./modules/workflow-model-v10_10_71.js?v=10.10.72-workflowmodel3',()=>window.TeamBullsWorkflowModel?.version==='10.10.72-workflowmodel3'],
     ['./modules/workflow-storage-v10_10_71.js?v=10.10.71-workflowstorage6',()=>window.TeamBullsWorkflowStorage?.version==='10.10.71-workflowstorage6'],
-    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync10',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync10'],
+    ['./modules/workflow-sync-v10_10_71.js?v=10.10.72-workflowsync11',()=>window.TeamBullsWorkflowSync?.version==='10.10.72-workflowsync11'],
     ['./modules/workflow-drafts-v10_10_71.js?v=10.10.71-workflowdrafts8',()=>window.TeamBullsWorkflowDrafts?.version==='10.10.71-workflowdrafts8'],
     ['./modules/prescription-workflow-v10_10_71.js?v=10.10.72-prescriptionworkflow2',()=>window.TeamBullsPrescriptionWorkflow?.version==='10.10.72-prescriptionworkflow2'],
     ['./modules/isometry-series-timer-v10_10_71.js?v=10.10.71-isometrytimer2',()=>window.TeamBullsIsometrySeriesTimer?.version==='10.10.71-isometrytimer2'],
