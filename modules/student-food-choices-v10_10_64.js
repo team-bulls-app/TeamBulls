@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices18',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices19',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
   const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),interactedRows=new Set(),diagnosticCache=new Map();
   let loaded='',loading=null,epoch=0,loadErrorKey='',loadErrorMessage='';
@@ -509,6 +509,8 @@
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(entryKey(ctx)));
     return 'food_choice_'+Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
   }
+  // Mesmo com source:'server', a resposta pode incluir alterações locais pendentes.
+  const confirmed=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
   async function commit(entry){
     const id=await docId(entry);if(!canCloud(entry.studentUid))throw new Error('Sua conexão segura ainda não está pronta.');
     await window.TeamBullsForegroundWriteResilience?.awaitReady?.();
@@ -520,8 +522,10 @@
       // As regras preservam date/mealId. Uma escolha criada noutro dia exige
       // reconciliar o registro existente, jamais sobrescrever esses campos.
       if(!String(error?.code||'').includes('permission-denied')||!canCloud(entry.studentUid))throw error;
-      const snapshot=await ref.get({source:'server'}),existing=snapshot.exists?snapshot.data():null;
-      if(!valid(existing,entry)||!canCloud(entry.studentUid))throw error;
+      const snapshot=await ref.get({source:'server'});
+      if(!confirmed(snapshot)||!snapshot.exists||!canCloud(entry.studentUid))throw error;
+      const existing=snapshot.data();
+      if(!valid(existing,entry)||existing.pending||!/^\d{4}-\d{2}-\d{2}$/.test(existing.date))throw error;
       await ref.update({foodId:entry.foodId,selections:payload.selections,mutationId:entry.mutationId,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
       return existing.date;
     }
@@ -620,12 +624,16 @@
           const baseline=recordsFor(own.studentUid);
           const snapshot=await cloudGet({get:()=>query.get({source:'server'})},'escolhas de alimentos');
           if(!current()||!canCloud(own.studentUid))return false;
+          // Validar todo o lote antes de alterar a cópia em memória ou no aparelho.
+          const docs=snapshot?.docs;
+          if(!confirmed(snapshot)||!Array.isArray(docs)||!docs.every(confirmed))throw new Error('As escolhas ainda não foram confirmadas pelo servidor.');
           // Uma importação síncrona por dieta evita analisar e gravar o histórico inteiro a cada linha.
           let records;
           try{records=read(own.studentUid,true);}catch{records=null;}
           const changed=[];
-          for(const doc of snapshot.docs){
-            const entry=doc.data(),row=live(entry);if(!valid(entry,entry)||entry.studentUid!==own.studentUid||entry.dietId!==own.dietId||!row)continue;
+          for(const doc of docs){
+            const entry=doc.data();if(!valid(entry,entry)||entry.pending||entry.studentUid!==own.studentUid||entry.dietId!==own.dietId)continue;
+            const row=live(entry);if(!row)continue;
             const allocations=row.mixed?entry.selections:savedAllocations(entry,entry,row,foods(row));
             if(!Array.isArray(allocations)||(!row.mixed&&!allocations.length))continue;
             const recordKey=entryKey(entry),local=(records||baseline)[recordKey];

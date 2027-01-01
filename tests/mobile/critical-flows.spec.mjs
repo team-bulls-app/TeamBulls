@@ -100,6 +100,61 @@ test('enlarged type and reduced visible viewport keep the set form and save cont
   await expect(page.getByRole('button',{name:'SALVAR REGISTRO',exact:true})).toBeVisible();expect(await page.evaluate(()=>errors)).toEqual([]);
 });
 
+test('rascunho tenta de novo uma única vez por foto com falha sem tocar no formulário',async({page})=>{
+  await page.goto('/');
+  await page.evaluate(()=>{
+    openWeeklyCheckinModal();
+    window.attempts={};
+    window.compressImageFile=async file=>{
+      const count=attempts[file.name]=(attempts[file.name]||0)+1;
+      if(file.name==='sempre.jpg'||count===1)throw new Error('Foto indisponível');
+      return testImage();
+    };
+    const file=name=>new File(['x'],name,{type:'image/jpeg'});
+    WEEKLY_CHECKIN_FILES[1]=file('temporaria.jpg');
+    WEEKLY_CHECKIN_FILES[5]=file('sempre.jpg');
+  });
+  await page.locator('[data-weekly-question="0"]').fill('Manter o texto');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const draft=(await TeamBullsWorkflowStorage.list('draft')).find(row=>row.route?.modal==='modal-weekly-checkin');
+    return draft?.mediaRequired&&draft.files.map(f=>f.id);
+  }),{timeout:8000}).toEqual(['weekly-photo-1']);
+  await page.waitForTimeout(2000);
+  expect(await page.evaluate(()=>attempts)).toEqual({'temporaria.jpg':2,'sempre.jpg':2});
+});
+
+test('repete o preparo da foto que falhou ao salvar o rascunho sem pedir nova seleção',async({page})=>{
+  await page.goto('/');
+  await page.evaluate(()=>{
+    openWeeklyCheckinModal();
+    window.attempts={};
+    window.compressImageFile=async file=>{
+      const count=attempts[file.name]=(attempts[file.name]||0)+1;
+      if(file.name==='falha.jpg'&&count===1)throw new Error('Falha transitória');
+      return testImage();
+    };
+  });
+  const answer=page.locator('[data-weekly-question="0"]');
+  await answer.fill('Resposta inicial');
+  const image=await page.evaluate(()=>testImage());
+  const buffer=Buffer.from(image.split(',')[1],'base64');
+  const draft=()=>page.evaluate(async()=>{
+    const item=(await TeamBullsWorkflowStorage.list('draft')).find(r=>r.route?.modal==='modal-weekly-checkin');
+    return {incomplete:!!item?.mediaRequired,files:item?.files?.map(f=>f.id)};
+  });
+  await page.locator('#weekly-photo-0').setInputFiles({name:'boa.jpg',mimeType:'image/jpeg',buffer});
+  await page.locator('#weekly-photo-3').setInputFiles({name:'falha.jpg',mimeType:'image/jpeg',buffer});
+  await expect.poll(draft).toEqual({incomplete:true,files:['weekly-photo-0']});
+  await answer.fill('Resposta preservada');
+  await expect.poll(draft).toEqual({incomplete:false,files:['weekly-photo-0','weekly-photo-3']});
+  expect(await page.evaluate(()=>attempts)).toEqual({'boa.jpg':1,'falha.jpg':2});
+  await page.reload();await page.evaluate(()=>openWeeklyCheckinModal());
+  await page.getByRole('button',{name:'RECUPERAR',exact:true}).click();
+  await expect(answer).toHaveValue('Resposta preservada');
+  expect(await page.evaluate(()=>WEEKLY_CHECKIN_FILES.map(Boolean))).toEqual([true,false,false,true,false,false]);
+  expect(await page.evaluate(()=>errors)).toEqual([]);
+});
+
 test('six report photos and answers recover after reload and remain isolated from another account',async({page})=>{
   await page.goto('/');await page.evaluate(()=>openWeeklyCheckinModal());
   const weight=page.locator('#weekly-checkin-weight[data-weekly-question="1"]');

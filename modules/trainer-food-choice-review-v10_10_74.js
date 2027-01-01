@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsTrainerFoodChoiceReview)return;
-  const VERSION='10.10.74-trainerfood2',TYPE='food_choice',HOST_ID='trainer-food-choice-review';
+  const VERSION='10.10.74-trainerfood3',TYPE='food_choice',HOST_ID='trainer-food-choice-review';
   const groups={carbo:'carb',carboidrato:'carb',carboidratos:'carb',proteina:'prot',proteinas:'prot',gordura:'gord',gorduras:'gord',fruta:'fruit',frutas:'fruit'};
   let panel=null,state=null;
   const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
@@ -20,12 +20,14 @@
       return{text,count,group,lineKey:identity+'_'+occurrence};
     });
   }
+  const confirmed=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
   function currentScope(){
     try{
       const trainerUid=String(CURRENT_USER?.uid||''),uid=String(VIEW_STUDENT?.uid||''),diet=currentDiet();
       if(!trainerUid||CURRENT_USER?.role!=='trainer'||MODE!=='cloud'||DIET_CONTEXT?.trainer!==true||!uid||String(DIET_CONTEXT.targetUid||'')!==uid||String(MEAL_CTX?.targetUid||'')!==uid||MEAL_CTX?.listId!=='ts-diet-meals-list'||!diet?.id||String(CURRENT_DIET_ID)!==String(diet.id)||!document.getElementById('screen-ts-diet-detail')?.classList?.contains('active'))return null;
+      if(auth?.currentUser?.uid!==trainerUid)return null;
       const dietId=String(diet.id);
-      return{uid,dietId,plan:diet,key:tuple(trainerUid,uid,dietId)};
+      return{uid,dietId,plan:diet,key:tuple(trainerUid,AUTH_STATE_REVISION,uid,dietId)};
     }catch(error){return null;}
   }
   function addCatalogNames(names,catalog){
@@ -106,7 +108,7 @@
     try{
       const ref=db.collection('foodOptions').doc('main');
       const snapshot=await cloudGet({get:()=>ref.get({source:'server'})},'nomes dos alimentos escolhidos');
-      if(snapshot.exists)addCatalogNames(names,snapshot.data());
+      if(confirmed(snapshot)&&snapshot.exists)addCatalogNames(names,snapshot.data());
     }catch(error){
       console.warn('[Team Bulls] Nomes dos alimentos indisponíveis.',error?.code);
     }
@@ -129,7 +131,9 @@
         if(typeof query.limit==='function')query=query.limit(500);
         const snapshot=await cloudGet({get:()=>query.get({source:'server'})},'escolhas de alimentos do aluno');
         if(!isCurrent(view))return false;
-        const records=snapshot.docs.map(doc=>doc.data()).filter(entry=>entry?.studentUid===scope.uid&&String(entry.dietId)===scope.dietId&&entry.recordType===TYPE);
+        const docs=snapshot?.docs;
+        if(!confirmed(snapshot)||!Array.isArray(docs)||!docs.every(confirmed))throw new Error('Consulta não confirmada');
+        const records=docs.map(doc=>doc.data()).filter(entry=>entry?.studentUid===scope.uid&&String(entry.dietId)===scope.dietId&&entry.recordType===TYPE);
         // Mostra as escolhas confirmadas mesmo quando só o catálogo precisa ser recuperado.
         const foods=new Map(view.foods);
         const naming=readFoodNames(records,foods);
@@ -138,7 +142,7 @@
         view.message=records.length?'Escolhas atualizadas.':'Ainda não há escolhas sincronizadas para esta dieta.';
         draw(currentScope(),view);
         await naming;
-        return true;
+        return isCurrent(view);
       }catch(error){
         if(isCurrent(view)){
           view.message=errorMessage(error);

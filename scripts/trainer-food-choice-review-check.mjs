@@ -11,8 +11,9 @@ const plan={id:'diet-a',variants:[
   {id:'variant-b',name:'Divisão B',meals:[{id:'meal-b',items:'1 porção de fruta'}]}
 ]};
 const docs=[{studentUid:'student-a',dietId:'diet-a',variantId:'variant-a',mealId:'meal-a',lineKey:'prot_1_0',recordType:'food_choice',foodId:'chicken',selections:[{foodId:'chicken',portions:1}]}];
-let holdRead=null,readError=null,lookupCount=0;
+let holdRead=null,readError=null,lookupCount=0,override=null;
 const context={console:{warn(){}},Intl,Map,Set,Promise,Number,String,Array,Math,
+  auth:{currentUser:{uid:'trainer-a'}},AUTH_STATE_REVISION:1,
   CURRENT_USER:{uid:'trainer-a',role:'trainer'},MODE:'cloud',VIEW_STUDENT:{uid:'student-a',name:'Bianca'},
   DIET_CONTEXT:{targetUid:'student-a',trainer:true},MEAL_CTX:{targetUid:'student-a',listId:'ts-diet-meals-list'},CURRENT_DIET_ID:'diet-a',
   currentDiet:()=>plan,FOOD_OPTIONS:{categories:[],misc:[]},
@@ -30,6 +31,7 @@ const context={console:{warn(){}},Intl,Map,Set,Promise,Number,String,Array,Math,
         queries.push({filters:[...filters],limit:this.limitValue,source:options?.source});
         if(holdRead)await holdRead;
         if(readError)throw readError;
+        if(override)return override;
         return{docs:docs.map(data=>({data:()=>data}))};
       }
     };
@@ -39,7 +41,7 @@ context.window.window=context.window;
 vm.createContext(context);vm.runInContext(source,context);
 
 const api=context.window.TeamBullsTrainerFoodChoiceReview;
-assert.equal(api.version,'10.10.74-trainerfood2');
+assert.equal(api.version,'10.10.74-trainerfood3');
 assert.equal(await api.refresh(true),false,'The panel must not read while the student detail screen is closed.');
 assert.equal(queries.length,0);
 activeScreen.value=true;
@@ -77,7 +79,34 @@ releaseRead();
 assert.equal(await pending,false);
 assert.equal(results.innerHTML,'','The previous account response cannot render for the next trainer.');
 
-for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes('trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood2'),file);
+context.CURRENT_USER={uid:'trainer-a',role:'trainer'};
+holdRead=null;
+assert(await api.refresh(true));
+for(const flag of ['fromCache','hasPendingWrites']){
+  for(const child of [false,true]){
+    const metadata={[flag]:true};
+    override=child?{docs:[{metadata,data:()=>({...docs[0],foodId:'other',selections:[]})}]}:{metadata,docs:[]};
+    assert.equal(await api.refresh(true),false,'Uma consulta incompleta não confirma escolhas nem ausência de registros');
+    assert.match(status.textContent,/últimas escolhas confirmadas/);
+    assert.match(results.innerHTML,/Frango grelhado/);
+  }
+}
+override=null;
+for(const switchUid of [false,true]){
+  holdRead=new Promise(resolve=>{releaseRead=resolve;});
+  const request=api.refresh(true);
+  await Promise.resolve();
+  if(switchUid)context.auth.currentUser.uid='trainer-b';
+  else context.AUTH_STATE_REVISION++;
+  releaseRead();
+  assert.equal(await request,false);
+  assert.equal(results.innerHTML,'');
+  if(switchUid)assert.equal(await api.refresh(true),false);
+  context.auth.currentUser.uid='trainer-a';holdRead=null;
+  assert(await api.refresh(true));
+  assert.match(results.innerHTML,/Frango grelhado/);
+}
+for(const file of ['config_v10_7.js','sw.js','sw_47.js','update_v10_10_9.js'])assert.ok(fs.readFileSync(file,'utf8').includes('trainer-food-choice-review-v10_10_74.js?v=10.10.74-trainerfood3'),file);
 assert.ok(fs.readFileSync('index.html','utf8').includes('id="trainer-food-choice-review"'));
 
 console.log('APROVADO — escolhas do treinador: consulta confirmada, isolamento por aluno/dieta, leitura das divisões e bloqueio fora do contexto autorizado.');

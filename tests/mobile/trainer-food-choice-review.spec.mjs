@@ -36,5 +36,28 @@ test('trainer can update synced food choices and still see them after a network 
     limit:500,
     source:'server'
   }));
+  await page.evaluate(()=>{
+    const original=trainerFoodFixture.snapshot.bind(trainerFoodFixture);
+    trainerFoodFixture.snapshot=()=>({docs:[],metadata:{hasPendingWrites:true}});
+    trainerFoodFixture.restore=()=>{trainerFoodFixture.snapshot=original;};
+  });
+  await refresh.tap();
+  await expect(status).toContainText('últimas escolhas confirmadas');
+  await expect(results).toContainText('Peixe grelhado');
+  await page.evaluate(()=>{trainerFoodFixture.restore();trainerFoodFixture.mode='hold';});
+  await refresh.tap();
+  await expect(refresh).toBeDisabled();
+  await page.evaluate(()=>{AUTH_STATE_REVISION++;trainerFoodFixture.release();});
+  await expect(results).toBeEmpty();
+  await expect(refresh).toBeEnabled();
+  await page.evaluate(()=>{trainerFoodFixture.mode='ready';});
+  await refresh.tap();
+  await expect(results).toContainText('Peixe grelhado');
+  await page.evaluate(()=>{
+    auth.currentUser=null;
+    dispatchEvent(new Event('team-bulls-runtime-state'));
+  });
+  await expect(panel).toBeHidden();
+  await expect(results).toBeEmpty();
   expect(await page.evaluate(()=>trainerFoodFixture.errors)).toEqual([]);
 });

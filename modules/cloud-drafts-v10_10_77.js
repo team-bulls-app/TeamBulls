@@ -290,10 +290,10 @@
     view.retry.onclick=()=>void retry(s,view);
     views.set(key(s),view);void inspect(s,view);
   }
-  async function outstanding(requireComplete=false){
-    const store=storage();if(!store?.owner())return null;
+  async function outstanding(){
+    const store=storage(),owner=store?.owner();if(!owner)return null;
     const {available,rows}=await store.listWithStatus();
-    if(requireComplete&&!available)return null;
+    if(owner!==store.owner())return null;
     const records=rows.filter(r=>r.kind==='draft'),infos=rows.filter(r=>r.kind==='draft-sync');
     const status=new Map(infos.map(i=>[key(i),i])),pending=new Map();
     for(const item of records){
@@ -302,29 +302,58 @@
       if(info?.ack!==item.backupRevision)pending.set(key(item),{...local(item),failed:!!info?.failed});
     }
     for(const item of infos)if(valid(item)&&item.removing)pending.set(key(item),local(item));
-    return [...pending.values()];
+    return {available,items:[...pending.values()]};
   }
   async function summary(){
-    const list=await outstanding(true);return list?{pending:list.length,failed:list.filter(i=>i.failed).length}:null;
+    const result=await outstanding().catch(()=>null);
+    if(!result?.available)return null;
+    return {pending:result.items.length,failed:result.items.filter(i=>i.failed).length};
   }
-  let wakeTimer;
+  // Ao voltar de uma suspensão, o índice local pode falhar antes de listar os
+  // rascunhos. Cada retomada tem um limite próprio, sem sondagem permanente.
+  const readDelays=[1500,5000,15000];
+  let wakeTimer,wakeSequence=0,lastSession='';
+  function session(){
+    try{
+      const uid=storage()?.owner();
+      if(!uid||MODE!=='cloud'||auth.currentUser?.uid!==uid||CURRENT_USER.uid!==uid||!db?.runTransaction)return '';
+      return JSON.stringify([uid,CURRENT_USER.role,typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION]);
+    }catch{return '';}
+  }
   function wake(){
     clearTimeout(wakeTimer);
-    wakeTimer=setTimeout(async()=>{
+    const sequence=++wakeSequence;
+    let account=session();
+    lastSession=account;
+    const current=()=>sequence===wakeSequence&&session()===account;
+    async function scan(attempt){
+      // A autenticação pode concluir entre o evento de retorno e a primeira leitura.
+      if(!attempt&&!account&&sequence===wakeSequence)account=lastSession=session();
+      if(!current())return;
+      const result=account&&navigator.onLine!==false?await outstanding().catch(()=>null):null;
+      if(!current())return;
       try{
-        for(const item of await outstanding()||[]){
+        for(const item of result?.items||[]){
+          if(!current())return;
           const id=key(item);
           if(!online(item)||flights.has(id)||conflicts.has(id))continue;
-          if(timers.get(id)?.backoff)cancelTimer(id);
+          // Repetir a listagem não deve antecipar uma nova tentativa de envio.
+          if(!attempt&&timers.get(id)?.backoff)cancelTimer(id);
           if(!timers.has(id))await sync(item);
         }
-        for(const view of views.values())if(view.current()&&!timers.get(key(view.scope))?.backoff)void inspect(view.scope,view);
-      }catch{}
-    },500);
+        if(!attempt&&current())for(const view of views.values())if(view.current()&&!timers.get(key(view.scope))?.backoff)void inspect(view.scope,view);
+      }finally{
+        if(account&&current()&&!result?.available&&attempt<readDelays.length&&navigator.onLine!==false){
+          wakeTimer=setTimeout(()=>void scan(attempt+1).catch(()=>{}),readDelays[attempt]);
+        }
+      }
+    }
+    wakeTimer=setTimeout(()=>void scan(0).catch(()=>{}),500);
   }
-  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud3',attach,queue,clear,summary,pending,
+  window.TeamBullsCloudDrafts=Object.freeze({version:'10.10.77-cloud4',attach,queue,clear,summary,pending,
     revision:s=>valid(s)?stamp():'',retry:wake});
   for(const name of ['online','pageshow','team-bulls-runtime-ready','team-bulls-student-runtime-ready','team-bulls-intelligence-ready'])window.addEventListener(name,wake);
+  window.addEventListener('team-bulls-runtime-state',()=>{if(lastSession!==session())wake();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
   window.TeamBullsWorkflowDrafts?.connectCloud?.();wake();
 })();
