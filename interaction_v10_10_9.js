@@ -217,7 +217,8 @@
 /* Team Bulls v10.10.9 — navegação móvel integrada ao histórico e ao contexto interno. */
 (()=>{
   'use strict';
-  const snapshots=new Map();let sequence=0,currentKey='',sentinelKey='',rootKey='',restoring=false,initialized=false,pendingModalBack='';
+  const snapshots=new Map();let sequence=0,currentKey='',sentinelKey='',rootKey='',restoring=false,initialized=false,pendingModalBack=null;
+  let pendingScreenBack=null;
   const activeScreen=()=>document.querySelector('.screen.active')?.id||'screen-loading';
   const entityId=value=>String(value?.uid||value?.id||value||'');
   const account=()=>typeof CURRENT_USER!=='undefined'&&CURRENT_USER?JSON.stringify([CURRENT_USER.uid,CURRENT_USER.role]):'';
@@ -289,6 +290,7 @@
       const scroll=scrollers(before).map(el=>[el?.scrollLeft||0,el?.scrollTop||0]);
       const result=baseShow.call(this,id,token);
       if(result===false||restoring||!id)return result;
+      pendingScreenBack=null;
       const snapshot=capture(id);
       if(before!==id&&stored.account===snapshot.account)stored.scroll=scroll;
       if(id===before){
@@ -300,17 +302,35 @@
       /* A primeira tela real substitui o carregamento inicial; voltar nunca leva a uma tela vazia. */
       if(before==='screen-loading'&&history.state?.root){snapshots.set(rootKey,snapshot);snapshots.set(sentinelKey,snapshot);history.replaceState({...history.state,key:rootKey,root:true},'',location.href);currentKey=rootKey;return result;}
       /* Botões internos de voltar usam o mesmo histórico do gesto do aparelho. */
-      const prior=previousEntry(history.state);if(prior?.[1]?.screen===id&&contextSignature(prior[1])===contextSignature(snapshot)){history.back();return result;}
+      const prior=previousEntry(history.state);
+      if(prior?.[1]?.screen===id&&contextSignature(prior[1])===contextSignature(snapshot)){
+        // Um atalho pode mostrar a ficha e abrir o relatório na mesma ação.
+        // Não deixe um retorno assíncrono fechar a janela recém-aberta.
+        const pending={key:currentKey,snapshot};
+        pendingScreenBack=pending;
+        setTimeout(()=>{
+          if(pendingScreenBack!==pending)return;
+          pendingScreenBack=null;
+          if(history.state?.key===pending.key&&contextSignature(capture())===contextSignature(snapshot))history.back();
+        },0);
+        return result;
+      }
       const next=stateFor(snapshot);history.pushState(next,'',location.href);currentKey=next.key;return result;
     };
     window.openModal=function(id){
+      if(pendingScreenBack?.key===currentKey&&history.state?.key===currentKey){
+        const next=stateFor(capture());
+        pendingScreenBack=null;
+        history.pushState(next,'',location.href);
+        currentKey=next.key;
+      }
       const alreadyOpen=openModals().some(modal=>modal.id===id);
       syncCurrentSnapshot(capture());
       const result=baseOpen.call(this,id);
       if(!restoring&&id&&!alreadyOpen&&result!==false&&openModals().some(modal=>modal.id===id)){
-        const replacing=pendingModalBack===history.state?.key;
+        const replacing=!!pendingModalBack&&pendingModalBack.key===history.state?.key;
         const state=stateFor(capture(),{modal:id,...(replacing?{parentKey:history.state.parentKey}:{})});
-        if(replacing){pendingModalBack='';history.replaceState(state,'',location.href);}
+        if(replacing){pendingModalBack=null;history.replaceState(state,'',location.href);}
         else history.pushState(state,'',location.href);
         currentKey=state.key;
       }
@@ -318,7 +338,7 @@
     };
     window.closeModal=function(id){
       const opened=openModals().some(modal=>modal.id===id);
-      const isHistoryModal=opened&&!restoring&&history.state?.teamBulls&&history.state.modal===id&&pendingModalBack!==history.state.key;
+      const isHistoryModal=opened&&!restoring&&history.state?.teamBulls&&history.state.modal===id&&pendingModalBack?.key!==history.state.key;
       const result=baseClose.call(this,id);
       if(result===false||openModals().some(modal=>modal.id===id))return result;
       if(isHistoryModal){
@@ -326,14 +346,24 @@
         if(prior)snapshots.set(prior[0],snapshot);
         syncCurrentSnapshot(snapshot);
         const closingKey=history.state.key;
-        pendingModalBack=closingKey;
+        pendingModalBack={key:closingKey,parent:prior?.[0]};
         setTimeout(()=>{
-          if(pendingModalBack===closingKey&&history.state?.key===closingKey)history.back();
+          if(pendingModalBack?.key===closingKey&&history.state?.key===closingKey)history.back();
         },0);
       }
       return result;
     };
-    addEventListener('popstate',event=>{pendingModalBack='';const state=event.state;if(!state?.teamBulls){const guard=stateFor(capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}if(state.sentinel){const guard=stateFor(snapshots.get(state.key)||capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}restoreState(state);});
+    addEventListener('popstate',event=>{
+      const pending=pendingModalBack,state=event.state;
+      pendingScreenBack=null;
+      pendingModalBack=null;
+      // Ao fechar pelo botão, a janela já foi removida. O navegador pode
+      // confirmar o retorno após uma troca de aluno na mesma tela.
+      if(pending&&pending.key===currentKey&&pending.parent&&state?.teamBulls&&state.key===pending.parent){
+        const prior=snapshots.get(state.key);
+        if(prior?.account===account()&&prior.screen===activeScreen())snapshots.set(state.key,capture());
+      }
+      if(!state?.teamBulls){const guard=stateFor(capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}if(state.sentinel){const guard=stateFor(snapshots.get(state.key)||capture(activeScreen()),{root:true});history.pushState(guard,'',location.href);currentKey=guard.key;return;}restoreState(state);});
     window.TeamBullsNavigation=Object.freeze({back:()=>history.back(),backFrom,current:()=>history.state,syncCurrent:()=>syncCurrentSnapshot(capture()),signature:()=>contextSignature(capture())});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(init,0),{once:true});else setTimeout(init,0);

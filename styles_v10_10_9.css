@@ -3776,6 +3776,19 @@ body.trainer-desktop #screen-trainer > .trainer-central-content {
 .trainer-work-row strong, .trainer-work-caption { display: block; overflow-wrap: anywhere; }
 .trainer-work-row strong { font-weight: 700; }
 .trainer-work-caption { color: var(--text-dim); }
+.trainer-work-pages {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.trainer-work-pages select, .trainer-work-pages .btn-ghost {
+  width: 100%; min-width: 0; min-height: 44px;
+  padding: 4px; margin: 0;
+  font-family: var(--tb-body);
+  font-size: max(16px, 1rem);
+}
+.trainer-work-pages .btn-ghost:disabled { opacity: .45; cursor: default; }
 .trainer-work-more > summary {
   display: list-item;
   min-height: 44px;

@@ -47,7 +47,7 @@ test('trainer queue stays compact and uses the dashboard layout and typography',
   expect(boxes[1].x).toBeGreaterThan(boxes[0].x+boxes[0].width);
 });
 
-test('a fila conta 1.200 treinos sem montar linhas ocultas e descarta expansões antigas',async({page})=>{
+async function largeWorkoutQueue(page){
   await page.goto('/trainer-queue');
   const queue=page.locator('#tb-work-queue');
   await expect(queue.locator('[data-work-count]')).toHaveText('9 pendências');
@@ -68,6 +68,11 @@ test('a fila conta 1.200 treinos sem montar linhas ocultas e descarta expansões
   await expect(queue.locator('.trainer-work-row')).toHaveCount(5);
   await queue.locator('.trainer-work-summary').click();
   await expect(queue.getByText('Ver mais (1195)')).toBeVisible();
+  return queue;
+}
+
+test('a fila conta 1.200 treinos sem montar linhas ocultas e descarta expansões antigas',async({page})=>{
+  const queue=await largeWorkoutQueue(page);
   const obsolete=await page.evaluate(async()=>{
     const old=document.querySelector('.trainer-work-more');
     window.studentCount=7;
@@ -91,6 +96,56 @@ test('a fila conta 1.200 treinos sem montar linhas ocultas e descarta expansões
   await page.evaluate(()=>setQueueAccount('student-2','student'));
   await expect(queue).toBeHidden();
   await expect(queue.locator('.trainer-work-row')).toHaveCount(0);
+});
+
+test('a expansão da fila limita o trabalho e permite saltar até o último treino',async({page})=>{
+  const queue=await largeWorkoutQueue(page);
+  const more=queue.locator('.trainer-work-more');
+  // Mede a construção e o layout na própria página, sem espera do controlador de testes.
+  const expansion=await more.evaluate(panel=>{
+    panel.open=true;
+    void panel.offsetHeight;
+    const start=performance.now();
+    panel.dispatchEvent(new Event('toggle'));
+    void panel.offsetHeight;
+    return {ms:performance.now()-start,rows:panel.querySelectorAll('li').length,elements:panel.querySelectorAll('*').length};
+  });
+  console.log('Expansão de 1.195 treinos',expansion);
+  expect(expansion.rows).toBe(20);
+  await expect(queue.locator('.trainer-work-row')).toHaveCount(25);
+  const range=more.getByRole('combobox',{name:'Faixa de treinos'});
+  const previous=more.getByRole('button',{name:'Treinos anteriores'});
+  const next=more.getByRole('button',{name:'Próximos treinos'});
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(more.locator('strong').first()).toHaveText('Exemplo 25');
+  await previous.press('Enter');
+  await expect(more.locator('strong').last()).toHaveText('Exemplo 24');
+  await range.selectOption({index:59});
+  await expect(next).toBeDisabled();
+  await expect(more.locator('li')).toHaveCount(15);
+  await expect(more.locator('strong').first()).toHaveText('Exemplo 1185');
+  await more.locator('summary').press('Enter');
+  await expect(range).toBeHidden();
+  await more.locator('summary').press('Enter');
+  await expect(more.locator('strong').last()).toHaveText('Exemplo 1199');
+  await more.getByRole('button',{name:/Abrir: Exemplo 1199/}).click();
+  expect(await page.evaluate(()=>queueVisits)).toEqual([{student:'s1199',workout:'w1199'}]);
+  await expect(queue.locator('[data-work-count]')).toHaveText('1200 pendências');
+  expect(await more.evaluate(panel=>{
+    document.documentElement.dataset.theme='light';
+    document.documentElement.style.setProperty('--font-scale','1.4');
+    const controls=panel.querySelector('.trainer-work-pages');
+    const isAccessible=Array.from(controls.children).every(el=>{
+      const box=el.getBoundingClientRect();
+      return box.width>=44&&box.height>=44&&box.left>=0&&box.right<=innerWidth+1;
+    });
+    const before=panel.querySelector('li');
+    window.AUTH_STATE_REVISION=17;
+    controls.querySelector('button').click();
+    before.querySelector('button').click();
+    return [isAccessible,before===panel.querySelector('li'),queueVisits.length];
+  })).toEqual([true,true,1]);
 });
 
 test('refresh preserves the visible queue on failure and clears it on account change',async({page})=>{

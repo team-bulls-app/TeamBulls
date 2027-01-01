@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__)return;
   window.__TEAM_BULLS_REPORT_PHOTO_UX_V101010__=true;
 
-  const VERSION='10.10.10-reportphotos6';
+  const VERSION='10.10.10-reportphotos7';
   let photoViewRequest=0;
 
   const safe=value=>typeof esc==='function'?esc(value):String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -15,7 +15,7 @@
     return{...raw,id:doc.id,userId:String(raw.userId||uid),serverRecord,dataUrl:typeof safePhotoDataUrl==='function'?safePhotoDataUrl(raw.dataUrl):String(raw.dataUrl||''),photoPath:typeof safePhotoPath==='function'?safePhotoPath(raw.photoPath):String(raw.photoPath||''),thumbPath:typeof safePhotoPath==='function'?safePhotoPath(raw.thumbPath):String(raw.thumbPath||'')};
   }
 
-  async function fetchMissingRecords(uid,ids){
+  async function fetchMissingRecords(uid,ids,current){
     if(!uid||!ids.length)return[];
     const found=[];
     // Uma consulta agrupada reduz latência. Se regras/índice do ambiente não aceitarem,
@@ -29,6 +29,7 @@
         if(ids.every(id=>foundIds.has(String(id))))return found;
       }
     }catch(error){console.warn('[Team Bulls] Consulta agrupada de fotos indisponível; usando fallback seguro.',error?.code||error?.message);}
+    if(!current())return [];
     const missing=ids.filter(id=>!found.some(item=>String(item.id)===String(id)));
     const fallback=await Promise.all(missing.map(async id=>{
       try{return normalizeRecord(uid,await cloudGet(db.collection('progressPhotos').doc(id),'foto do relatório'));}
@@ -102,15 +103,16 @@
 
   async function renderReportPhotoGrid(ids,gridId,report,weekly){
     const grid=document.getElementById(gridId),uid=reportOwnerUid(report);if(!grid)return;
-    const viewer=CURRENT_USER?.uid,navigation=NAVIGATION_SEQ;
-    const current=()=>grid.isConnected&&grid.closest('.modal-backdrop')?.classList.contains('open')&&CURRENT_USER?.uid===viewer&&NAVIGATION_SEQ===navigation;
+    const valid=capturePhotoSession(),navigation=NAVIGATION_SEQ;
+    const current=()=>grid.isConnected&&grid.closest('.modal-backdrop')?.classList.contains('open')&&valid()&&NAVIGATION_SEQ===navigation;
+    if(!current()||CURRENT_USER?.role==='student'&&CURRENT_USER.uid!==uid)return;
     if(!ids.length){grid.innerHTML='<div class="no-data-inline">As fotos deste relatório não estão disponíveis.</div>';return;}
     const proof=grid.parentElement?.querySelector('.tb-report-photo-proof');
     const help=grid.parentElement?.querySelector('.tb-report-photo-help');
     if(help&&window.TeamBullsCareTools?.economy?.())help.textContent='Conexão econômica ativa. Toque na posição desejada para abrir a foto.';
     if(proof){proof.setAttribute('aria-live','polite');proof.textContent='Conferindo arquivos…';}
     grid.innerHTML=ids.map(()=>'<div class="tb-report-photo-skeleton" aria-hidden="true"></div>').join('');
-    const records=await fetchMissingRecords(uid,ids);
+    const records=await fetchMissingRecords(uid,ids,current);
     if(!current())return;
     const byId=new Map(records.filter(record=>ids.includes(record.id)&&photoRelation(record,report.id,weekly)!=='other').map(record=>[record.id,record]));
     void updatePhotoProof(proof,[...byId.values()].filter(record=>photoRelation(record,report.id,weekly)==='linked'),current);
@@ -121,7 +123,7 @@
     }).join('');
     grid.querySelectorAll('[data-tb-report-photo]').forEach(button=>button.addEventListener('click',()=>{
       const id=button.dataset.tbReportPhoto;
-      if(CURRENT_USER?.uid===viewer&&NAVIGATION_SEQ===navigation)openPhotoView(id,true,byId.get(id));
+      if(current()&&grid.contains(button)&&byId.has(id))openPhotoView(id,true,byId.get(id));
     }));
     hydrateSecureImages(grid,id=>byId.get(id));
   }

@@ -11,6 +11,7 @@ const setup=`
   const safeToken=value=>String(value).replace(/[^A-Za-z0-9_-]/g,''),showToast=()=>{};
   const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aCkAAAAASUVORK5CYII=';
   const resolvePhotoSource=async()=>pixel;
+  ${core.slice(core.indexOf('function capturePhotoSession('),core.indexOf('function hydrateSecureImages('))}
   ${functions}
   ${download}
   window.preview=(userId,photoPath='')=>{

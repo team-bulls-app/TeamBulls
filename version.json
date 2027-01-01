@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026123101,
-  "revision": "resume-agenda-1",
-  "publishedAt": "2026-12-31T16:20:05Z",
+  "build": 2026123102,
+  "revision": "queue-photos-1",
+  "publishedAt": "2027-01-01T14:47:56Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Puxar para atualizar respeita a tela e a conta abertas. As pendências são conferidas ao voltar à internet e o calendário mensal faz menos consultas."
+  "message": "As fotos dos relatórios são protegidas ao trocar de conta ou de aluno. O treinador pode percorrer filas grandes em grupos de 20 e ir direto à faixa desejada."
 }

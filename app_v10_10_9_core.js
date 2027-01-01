@@ -1179,17 +1179,29 @@ function clearSecureImages(root){
   photoObservers.delete(root);
   if(root.firstChild)root.replaceChildren();
 }
+// Uma mesma conta pode ter iniciado outra sessão durante a leitura da foto.
+function capturePhotoSession(){
+  const revision=()=>typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION;
+  const identity=()=>typeof auth==='undefined'?null:auth?.currentUser?.uid;
+  const student=()=>typeof VIEW_STUDENT==='undefined'?null:VIEW_STUDENT?.uid;
+  const uid=CURRENT_USER?.uid,role=CURRENT_USER?.role,serial=revision(),actor=identity(),target=student();
+  return ()=>CURRENT_USER?.uid===uid&&CURRENT_USER?.role===role&&revision()===serial&&identity()===actor&&
+    (typeof MODE==='undefined'||MODE!=='cloud'||!!uid&&actor===uid)&&
+    (role!=='trainer'||target===student());
+}
 function hydrateSecureImages(root=document,findRecord){
   const nodes=[...root.querySelectorAll('img[data-photo-record]')];
-  const uid=CURRENT_USER?.uid;
+  const current=capturePhotoSession();
   const load=async img=>{
+    if(!current()||!img.isConnected||!root.contains(img)||img.dataset.loaded==='1')return;
     if(globalThis.TeamBullsCareTools?.deferImage?.(img))return;
-    if(!img.isConnected||CURRENT_USER?.uid!==uid||img.dataset.loaded==='1')return;
+    const {photoId,photoRecord}=img.dataset;
+    const bucket=photoRecord==='progress'?PHOTOS_CACHE:FREE_MEAL_LOGS;
+    const record=findRecord?findRecord(photoId):bucket.find(item=>String(item.id)===String(photoId));
+    if(!record)return;
     img.dataset.loaded='1';
-    const bucket=img.dataset.photoRecord==='progress'?PHOTOS_CACHE:FREE_MEAL_LOGS;
-    const record=findRecord?findRecord(img.dataset.photoId):bucket.find(item=>String(item.id)===String(img.dataset.photoId));
     const src=await resolvePhotoSource(record,{full:false});
-    if(src&&img.isConnected&&CURRENT_USER?.uid===uid)img.src=src;
+    if(src&&current()&&img.isConnected&&root.contains(img)&&img.dataset.photoId===photoId&&img.dataset.photoRecord===photoRecord)img.src=src;
   };
   photoObservers.get(root)?.disconnect();
   if('IntersectionObserver' in window){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){observer.unobserve(entry.target);load(entry.target);}}),{rootMargin:'240px'});photoObservers.set(root,observer);nodes.forEach(node=>observer.observe(node));}
@@ -4335,15 +4347,17 @@ async function openPhotos(){
     return;
   }
   const navigation=beginAsyncNavigation(),targetUid=CURRENT_USER.uid;
+  const valid=capturePhotoSession();
   await loadPhotos(targetUid);
-  if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==targetUid)return;
+  if(!valid()||!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==targetUid)return;
   renderPhotosGallery('photos-grid-el','photos-empty-el',false);
   showScreen('screen-photos',navigation);
 }
 async function loadPhotos(uidOverride){
   const targetUid=uidOverride||CURRENT_USER.uid;
   const loadSeq=++PHOTOS_LOAD_SEQ;
-  const current=()=>loadSeq===PHOTOS_LOAD_SEQ;
+  const valid=capturePhotoSession();
+  const current=()=>valid()&&loadSeq===PHOTOS_LOAD_SEQ;
   try{
     const query=db.collection('progressPhotos').where('userId','==',targetUid)
       .orderBy(firebase.firestore.FieldPath.documentId()).limit(PROGRESS_PHOTO_QUERY_SIZE);
@@ -4376,7 +4390,9 @@ async function loadPhotos(uidOverride){
 }
 async function readLegacyProgressPhoto(record){
   try{
+    const valid=capturePhotoSession();
     const doc=await cloudGet(db.collection('progressPhotos').doc(record.id),'foto de evolução');
+    if(!valid())return '';
     const photo=doc.exists?doc.data():null;
     return photo?.userId===record.userId?safePhotoDataUrl(photo.dataUrl):'';
   }catch{return'';}
@@ -4464,8 +4480,8 @@ async function handlePhotoSelected(ev){
     }
   }finally{endAction('upload-photo','modal-photo-upload');}
 }
-function capturePhotoReadContext(record){return {record,uid:CURRENT_USER?.uid,role:CURRENT_USER?.role,cacheUid:PHOTOS_CACHE_UID,navigation:NAVIGATION_SEQ};}
-function photoReadContextCurrent(context){return CURRENT_USER?.uid===context.uid&&CURRENT_USER?.role===context.role&&PHOTOS_CACHE_UID===context.cacheUid&&NAVIGATION_SEQ===context.navigation&&(PHOTOS_CACHE.includes(context.record)||PHOTO_VIEW_REPORT_RECORD===context.record);}
+function capturePhotoReadContext(record){return {record,current:capturePhotoSession(),cacheUid:PHOTOS_CACHE_UID,navigation:NAVIGATION_SEQ};}
+function photoReadContextCurrent(context){return context.current()&&PHOTOS_CACHE_UID===context.cacheUid&&NAVIGATION_SEQ===context.navigation&&(PHOTOS_CACHE.includes(context.record)||PHOTO_VIEW_REPORT_RECORD===context.record);}
 function beginPhotoViewRequest(record,pid,fromReport=false){CUR_PHOTO_ID=pid;PHOTO_VIEW_REPORT_RECORD=fromReport?record:null;const button=document.getElementById('btn-download-photo');if(button){button.style.display='none';button.onclick=null;}return {...capturePhotoReadContext(record),request:++PHOTO_VIEW_REQUEST};}
 function photoViewRequestCurrent(context){return context.request===PHOTO_VIEW_REQUEST&&String(CUR_PHOTO_ID)===String(context.record.id)&&photoReadContextCurrent(context);}
 
@@ -4519,8 +4535,9 @@ async function runComparePhotos(){
 async function openTsPhotos(){
   if(!VIEW_STUDENT)return;
   const navigation=beginAsyncNavigation(),studentUid=VIEW_STUDENT.uid;
+  const valid=capturePhotoSession();
   await loadPhotos(studentUid);
-  if(!isNavigationCurrent(navigation)||VIEW_STUDENT?.uid!==studentUid)return;
+  if(!valid()||!isNavigationCurrent(navigation)||VIEW_STUDENT?.uid!==studentUid)return;
   renderPhotosGallery('ts-photos-grid','ts-photos-empty',true);
   showScreen('screen-ts-photos',navigation);
 }

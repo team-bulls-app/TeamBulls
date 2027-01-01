@@ -85,7 +85,7 @@ async function persistNormalizedDietDocument(data,context){
 function openEditDietVariantModal(id){document.getElementById('input-diet-variant-name').value=currentDiet().variants.find(v=>v.id===id).name;openModal('modal-diet-variant');}
 
 ${muscleSource}
-${names.concat(['clearSecureImages','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto','parseCivilDate']).map(fn).join('\n')}
+${names.concat(['clearSecureImages','capturePhotoSession','hydrateSecureImages','loadPhotos','renderPhotosGallery','readLegacyProgressPhoto','parseCivilDate']).map(fn).join('\n')}
 ${reportDetailsSource}
 ${requestStatusSource}
 ${feedbackSender}
@@ -276,6 +276,24 @@ try {
     await evaluate('void openPhotoView("a",true)');await sleep(30);
     await evaluate(`document.querySelector('#modal-photo-view button[onclick*="closeModal"]').click();release('a')`);await sleep(30);
     assert(await evaluate('!document.getElementById("modal-photo-view").classList.contains("open") && !document.getElementById("photo-view-img").getAttribute("src")'),'Closing while loading must not reopen viewer');
+    await evaluate("deferThumb=true;window.pendingSwitch=openPhotoView('a',true);void 0");
+    await waitForUi('pendingHigh.a?.length===1&&pendingThumb.a?.length===1','Both photo requests should be in flight before switching students');
+    assert.deepEqual(await evaluate(`(async()=>{
+      const original=VIEW_STUDENT;
+      VIEW_STUDENT={uid:'other-student'};
+      release('a',true);
+      release('a');
+      await pendingSwitch;
+      delete window.pendingSwitch;
+      const result=[document.getElementById('photo-view-img').getAttribute('src'),
+        document.getElementById('btn-download-photo').style.display];
+      closeModal('modal-photo-view');
+      VIEW_STUDENT=original;
+      deferThumb=false;
+      return result;
+    })()`),[null,'none'],'A late preview or original must not open for another student');
+    await waitForUi('history.state?.modal!=="modal-photo-view"&&!document.getElementById("modal-photo-view").classList.contains("open")','Old photo must stay closed');
+    assert.equal(await evaluate('VIEW_STUDENT.uid'),'student','A delayed browser back must not restore the previous student');
     await evaluate('deferThumb=true;void openPhotoView("b",true)');await sleep(30);await evaluate('release("b")');await sleep(30);await evaluate('release("b",true)');await sleep(30);
     assert((await evaluate('document.getElementById("photo-view-img").getAttribute("src")')).endsWith('full-b.png'),'Late thumbnail must not replace original');
     await evaluate('closeModal("modal-photo-view");deferThumb=false;openComparePhotos()');
@@ -293,7 +311,9 @@ try {
     await evaluate('failWrites=false;document.querySelector("#modal-technique-editor .btn-primary").click()');await sleep(30);assert.equal(await evaluate('TECHNIQUE_CATALOG.items[0].name'),'Nova técnica');
     for(const [openReport,modalId] of [['viewWeeklyCheckin("weekly")','modal-weekly-checkin-view'],['viewQuestionnaire("quest",true)','modal-view-quest']]){
       await evaluate(openReport);
-      await sleep(80);
+      // A visibilidade das miniaturas é calculada em outro quadro. As duas
+      // devem ocupar a posição correta antes de comparar todo o HTML ao voltar.
+      await waitForUi(`['a','b'].every(id=>document.getElementById("${modalId}").querySelector('[data-tb-report-photo="'+id+'"] img')?.getAttribute('src')==='/thumb-'+id+'.png')`,'Both report thumbnails must load in their original slots');
       for(const [photo,method] of [['a','button'],['b','back'],['a','button']]){
         const before=await evaluate(`(()=>{
           const modal=document.getElementById("${modalId}");
@@ -389,6 +409,7 @@ try {
     if(width>=1200)assert(await evaluate('document.getElementById("tb-trainer-tools").classList.contains("visible")'),'Reference tools are available from the editor');
     await evaluate('TeamBullsTrainerWorkspace.openNote()');await sleep(100);
     await evaluate('document.getElementById("tb-private-note-text").value="Rascunho em edição";document.getElementById("tb-private-note-text").dispatchEvent(new Event("input"));TeamBullsTrainerWorkspace.openReports()');await sleep(100);
+    await waitForUi('!!document.querySelector("#tb-trainer-reports-content [data-tb-weekly]")','The weekly report should be available in the trainer workspace');
     await evaluate('document.querySelector("#tb-trainer-reports-content [data-tb-weekly]").click()');await sleep(120);
     assert(await evaluate('document.getElementById("tb-trainer-reports-modal").classList.contains("open")'),'Opening a report must preserve the reference list');
     await evaluate('void openPhotoView("a",true)');await sleep(60);await evaluate('release("a");openModal("modal-exercise");TeamBullsTrainerWorkspace.sync()');await sleep(350);
