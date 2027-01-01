@@ -52,7 +52,7 @@ async function fixture(page,role='student'){
     window.db={
       collection:name=>{
         if(name!=='users')throw new Error(name);
-        const roster={where:()=>roster,get:async()=>({docs:users.map((name,i)=>({id:'s'+i,data:()=>({
+        const roster={where:()=>roster,get:async()=>({metadata:window.rosterMetadata,docs:users.map((name,i)=>({id:'s'+i,data:()=>({
             name,role:'student',status:i===6?'inactive':'active',trainerId:i===7?'foreign':'coach'
           })}))})};
         return {...roster,doc:owner=>({collection:name=>{
@@ -68,7 +68,7 @@ async function fixture(page,role='student'){
               if(owner==='student1')return {docs:[{id:'old',ref:'old'},{id:'revived',ref:'revived'}]};
               const docs=data[Number(owner.substring(1))];
               if(!docs)throw new Error('unavailable');
-              return {docs};
+              return {docs,metadata:window.healthMetadata?.[owner]};
             }
           };
           return query;
@@ -313,4 +313,54 @@ test('falha ao abrir conclusões impede publicar zero na central',async({page})=
   });
   expect(counts.workoutsPending).toBe(-1);
   expect(counts.workoutsFailed).toBe(-1);
+});
+
+test('uma fila de séries indisponível não é anunciada como vazia',async({page})=>{
+  await fixture(page);
+  const counts=await page.evaluate(async()=>{
+    window.TeamBullsSessionPerformance={ready:async()=>false};
+    window.TeamBullsSupportDiagnostics.syncStats=()=>({sessions:{available:true,pending:0,failed:0}});
+    await TeamBullsSyncHealth.publish();
+    return writes.at(-1).values;
+  });
+  expect(counts).toMatchObject({setsPending:-1,setsFailed:-1});
+});
+
+test('a carteira e a leitura de um aparelho precisam de confirmação do servidor',async({page})=>{
+  await fixture(page,'trainer');
+  await page.evaluate(()=>{
+    window.healthMetadata={s1:{hasPendingWrites:true}};
+    return TeamBullsSyncHealth.open();
+  });
+  await expect(page.locator('.sh-student').filter({hasText:'Bia'})).toContainText('Erro de leitura');
+  await page.evaluate(()=>{
+    window.rosterMetadata={hasPendingWrites:true};
+    return TeamBullsSyncHealth.refresh();
+  });
+  await expect(page.locator('.sh-student')).toHaveCount(0);
+  await expect(page.locator('.sh-status')).toContainText('Não foi possível');
+});
+
+test('retomar a central confere o vínculo uma única vez e mantém o filtro na mesma conta',async({page})=>{
+  await fixture(page,'trainer');
+  await page.evaluate(()=>TeamBullsSyncHealth.open());
+  await page.getByRole('searchbox').fill('bia');
+  await expect(page.locator('.sh-student')).toHaveCount(1);
+  await page.evaluate(()=>{
+    const initial=Date.now();Date.now=()=>initial+86400000;
+    window.healthMetadata={s1:{fromCache:true}};
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('pageshow'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('.sh-student')).toContainText('Erro de leitura');
+  await expect(page.getByRole('searchbox')).toHaveValue('bia');
+  expect(await page.evaluate(()=>reads.length)).toBe(12);
+  await page.evaluate(()=>{
+    const initial=Date.now();Date.now=()=>initial+86400000;
+    window.denyUid='s1';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('.sh-status')).toContainText('Acesso alterado');
+  await expect(page.locator('.sh-student')).toHaveCount(0);
 });

@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite39';
+  const VERSION='10.10.58-intelsuite40';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -11,7 +11,7 @@
   const reportOutboxSpec=['./modules/student-report-outbox-v10_10_76.js?v=10.10.76-reportoutbox7',()=>window.TeamBullsReportOutbox?.version==='10.10.76-reportoutbox7'];
   const specs={
     trainer:[
-      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly6',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly6'],
+      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly7',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly7'],
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite5',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite5'],
       ['./modules/trainer-report-link-recovery-v10_10_51.js?v=10.10.51-reportlink1',()=>window.TeamBullsTrainerReportLinkRecovery?.version==='10.10.51-reportlink1'],
       ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
@@ -23,7 +23,7 @@
       ['./modules/trainer-student-insights-v10_10_42.js?v=10.10.66-studentinsights5',()=>window.TeamBullsTrainerStudentInsights?.version==='10.10.66-studentinsights5']
     ],
     student:[
-      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly6',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly6'],
+      ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly7',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly7'],
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite5',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite5'],
       ['./modules/student-trainer-activity-bridge-v10_10_47.js?v=10.10.47-activitybridge3',()=>window.TeamBullsStudentTrainerActivityBridge?.version==='10.10.47-activitybridge3'],
       reportOutboxSpec,
@@ -52,7 +52,7 @@
   }
   specs.trainer.push(['./modules/plan-history-v10_10_78.js?v=10.10.78-history1',()=>window.TeamBullsPlanHistory?.version==='10.10.78-history1']);
   for(const list of [specs.trainer,specs.student]){
-    list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health3',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health3']);
+    list.push(['./modules/sync-health-v10_10_77.js?v=10.10.77-health4',()=>window.TeamBullsSyncHealth?.version==='10.10.77-health4']);
   }
   specs.trainer.push(['./modules/trainer-calendar-v10_10_77.js?v=10.10.77-calendar4',()=>window.TeamBullsTrainerCalendar?.version==='10.10.77-calendar4']);
   const loading=new Map();let completedRole='';

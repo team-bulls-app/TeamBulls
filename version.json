@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026123002,
-  "revision": "resume-data-1",
-  "publishedAt": "2026-12-30T15:02:38Z",
+  "build": 2026123101,
+  "revision": "resume-agenda-1",
+  "publishedAt": "2026-12-31T16:20:05Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Ao retomar o app, as escolhas da dieta e as séries editadas ficam protegidas durante a sincronização. A confirmação de um envio preserva edições mais recentes do rascunho."
+  "message": "Puxar para atualizar respeita a tela e a conta abertas. As pendências são conferidas ao voltar à internet e o calendário mensal faz menos consultas."
 }
