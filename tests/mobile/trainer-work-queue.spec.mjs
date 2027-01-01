@@ -170,6 +170,46 @@ test('refresh preserves the visible queue on failure and clears it on account ch
   await expect(queue.locator('.trainer-work-row')).toHaveCount(0);
 });
 
+test('only a partial visible queue retries when the network returns and revocation clears stale entries',async({page})=>{
+  await page.goto('/trainer-queue');
+  const queue=page.locator('#tb-work-queue'),count=queue.locator('[data-work-count]');
+  await expect(count).toHaveText('9 pendências');
+  await page.evaluate(async()=>{
+    const api=TeamBullsTrainerIntelligenceData,load=api.loadDashboard;
+    api.loadDashboard=async()=>({...await load(),activityUnavailable:true});
+    await TeamBullsWorkflowSync.workQueue(true);
+    api.loadDashboard=load;
+  });
+  await expect(count).toHaveText('Fila parcial');
+  await expect(queue.locator('.trainer-work-group').filter({hasText:'Relatórios'})).toHaveCount(0);
+  await page.evaluate(()=>{
+    document.querySelector('#screen-trainer').classList.remove('active');
+    dispatchEvent(new Event('online'));
+  });
+  expect(await page.evaluate(()=>queueCalls)).toBe(2);
+  await page.evaluate(()=>{
+    document.querySelector('#screen-trainer').classList.add('active');
+    dispatchEvent(new Event('online'));dispatchEvent(new Event('online'));
+  });
+  await expect(count).toHaveText('9 pendências');
+  expect(await page.evaluate(()=>queueCalls)).toBe(3);
+  await page.evaluate(async()=>{
+    queueMode='hold';
+    void TeamBullsWorkflowSync.workQueue(true);
+  });
+  await page.waitForFunction(()=>typeof finishQueue==='function');
+  await page.evaluate(()=>{
+    dispatchEvent(new CustomEvent('team-bulls-trainer-access-unavailable'));
+    finishQueue();dispatchEvent(new Event('online'));
+  });
+  await expect(count).toHaveText('Acesso não confirmado');
+  await expect(queue.locator('.trainer-work-row')).toHaveCount(0);
+  await expect(page.locator('#tb-trainer-update-alert')).toBeHidden();
+  expect(await page.evaluate(()=>queueCalls)).toBe(4);
+  await page.evaluate(()=>{queueMode='ready';return TeamBullsWorkflowSync.workQueue(true);});
+  await expect(count).toHaveText('9 pendências');
+});
+
 test('the home alert shows only the newest update and counts every overdue period',async({page})=>{
   await page.goto('/trainer-queue');
   const queue=page.locator('#tb-work-queue');
@@ -253,4 +293,9 @@ test('queue and radar agree on pending versus overdue and distinguish an incompl
   });
   await expect(queue.locator('[data-work-count]')).toHaveText('0 pendências');
   await expect(cards).toHaveText(['0','0','0','0']);
+  await page.evaluate(()=>dispatchEvent(new CustomEvent('team-bulls-trainer-access-unavailable')));
+  await expect(page.locator('#tb-radar-list')).toContainText('Acesso aos dados não confirmado');
+  await expect(page.locator('#tb-week-summary')).toBeEmpty();
+  await expect(page.locator('#tb-command-summary')).toBeEmpty();
+  await expect(queue.locator('[data-work-count]')).toHaveText('Acesso não confirmado');
 });

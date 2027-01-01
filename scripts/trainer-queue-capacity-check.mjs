@@ -16,6 +16,7 @@ const helpers=[
   section(core,'async function readTrainerRoster(','function cloudWrite('),
   section(core,'function stableHash(','function sessionFingerprint('),
   section(core,'function parseCivilDate(','async function fetchWeeklyCheckins('),
+  section(core,'function reportDeliveryDate(','function reportTiming('),
   section(core,'function v104DateDiffDays(','function v104CycleWeek('),
   section(core,'function v109ProtocolState(','function v109CyclePayload('),
   section(read('modules/workflow-sync-v10_10_71.js'),'function summarizeUpdates(','function renderUpdateAlert(')
@@ -66,6 +67,8 @@ function setup(size,grouped=true){
       calls++;peak=Math.max(peak,++active);
       await Promise.resolve();
       active--;
+      const override=await hooks.result?.(name,fields);
+      if(override)return override;
       if(name==='users'){
         assert.equal(options.source,'server');
         assert.deepEqual(fields,{trainerId:'t',role:'student'});
@@ -87,7 +90,7 @@ function setup(size,grouped=true){
   const ctx=vm.createContext({
     db:{collection:query},CURRENT_USER:null,auth:{currentUser:null},MODE:'cloud',AUTH_STATE_REVISION:1,
     withTimeout:task=>task,CLOUD_READ_TIMEOUT_MS:10000,today:()=>day,
-    structuredClone,addEventListener(){},setTimeout(){}
+    structuredClone,reportDateFromTimestamp:()=>null,addEventListener(){},setTimeout(){}
   });
   ctx.window=ctx;
   if(grouped)ctx.firebase={firestore:{FieldPath:{documentId:()=>'__name__'}}};
@@ -138,6 +141,71 @@ async function verifyGroups(){
   assert.equal(calls()-afterDenial,24,'Revalidar a carteira após acesso recusado');
   hooks.read=()=>{ctx.AUTH_STATE_REVISION++;};
   assert.equal((await api.loadDashboard(true)).rows.length,0);
+}
+
+async function verifyInterruptions(){
+  const {api,hooks,calls}=setup(10),key=uid(4);
+  // A leitura automática começou antes de o treinador tocar em Atualizar.
+  // Uma resposta lenta não pode substituir os dados da atualização.
+  const fresh=setup(10);
+  let release,started;
+  const blocked=new Promise(resolve=>{started=resolve;});
+  fresh.hooks.result=name=>{
+    if(name!=='events')return;
+    delete fresh.hooks.result;
+    started();
+    return new Promise(resolve=>{release=()=>resolve({docs:[doc('anterior',{studentId:key})]});});
+  };
+  const earlier=fresh.api.loadDashboard();
+  await blocked;
+  const updated=await fresh.api.loadDashboard(true);
+  assert.equal(updated.activity[0].id,'e'+key);
+  release();
+  const late=await earlier;
+  assert.equal((await fresh.api.loadDashboard()).activity[0].id,'e'+key,'A leitura lenta não deve repor o cache antigo');
+  assert.equal(late.activity[0].id,'e'+key,'As duas telas devem receber a atualização manual');
+  late.activity[0].id='alterado';
+  assert.equal(updated.activity[0].id,'e'+key);
+  const deny=source=>name=>{if(name===source)throw Object.assign(Error('sem acesso'),{code:'permission-denied'});};
+  for(const [source,field] of [['events','activity'],['payments','payments']]){
+    for(const flag of ['fromCache','hasPendingWrites']){
+      for(const child of [false,true]){
+        const row=doc('nao-confirmado',{studentId:key}),snap={docs:[row]};
+        (child?row:snap).metadata={[flag]:true};
+        hooks.result=name=>name===source?snap:null;
+        const result=await api.loadDashboard(true);
+        assert(result[field+'Unavailable']);
+        assert.equal(result[field].length,0,'Descartar itens sem confirmação em '+source);
+        assert.equal(result[field==='activity'?'payments':'activity'].length,1);
+        delete hooks.result;
+        assert.equal((await api.loadDashboard())[field].length,1);
+      }
+    }
+    hooks.result=deny(source);
+    const denied=await api.loadDashboard(true);
+    assert.equal(denied.rows.length,0);
+    assert(denied.accessUnavailable);
+    delete hooks.result;
+    assert.equal((await api.loadDashboard()).rows.length,9);
+  }
+  assert.equal((await api.loadDeepStudent(key)).checkins.length,1);
+  hooks.result=name=>name==='weeklyCheckins'?{docs:[{...doc('local',{studentId:key}),metadata:{hasPendingWrites:true}}]}:null;
+  const partial=await api.loadDeepStudent(key,true);
+  assert(partial.historyUnavailable);
+  assert(!partial.checkinsLoaded);
+  assert.equal(partial.checkins.length,0);
+  delete hooks.result;
+  assert.equal((await api.loadDeepStudent(key)).checkins.length,1);
+  for(const source of ['sessions','weeklyCheckins','feedback','events','payments','checkinSchedules','protocolReviewSchedules']){
+    hooks.result=deny(source);
+    const denied=await api.loadDeepStudent(key,true);
+    assert(denied.accessUnavailable&&denied.historyUnavailable,source);
+    assert.equal(denied.checkins.length,0);
+    delete hooks.result;
+    const before=calls();
+    assert.equal((await api.loadDeepStudent(key)).checkins.length,1);
+    assert(calls()>before,'Revalidar acesso após recusa em '+source);
+  }
 }
 
 async function verifyInvalidation(){
@@ -214,6 +282,7 @@ async function measure(size){
   assert.equal(calls(),before,'A troca de conta não pode reutilizar a carteira do treinador');
   console.log(size,'cadastros ·',baseline,'→',queries,'consultas · pico',individual.peak(),'→',peak(),'· atualização',times(uncached),'ms · com cache',times(cached),'ms');
 }
+await verifyInterruptions();
 await verifyGroups();
 await verifyInvalidation();
 console.log('Fila do treinador · mediana/p95 ·',samples,'amostras por cenário ·',process.version);

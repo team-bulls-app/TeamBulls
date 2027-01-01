@@ -1,7 +1,7 @@
 /* One visible control surface for existing durable queues and private diagnostics. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowSync)return;
-  const version='10.10.72-workflowsync11';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
+  const version='10.10.72-workflowsync12';let serial=0,rows=[],lastError=null,action='interface',queueOwner='',queueAt=0,queueRequest=null;
   const busy=new Set(),h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const owner=()=>window.TeamBullsWorkflowStorage?.owner?.()||'',trainer=()=>{try{return CURRENT_USER?.role==='trainer';}catch{return false;}},model=()=>window.TeamBullsWorkflowModel;
   function category(error){
@@ -120,7 +120,27 @@
     }catch(error){if(current()){recordError(error,'retry-record');if(typeof showToast==='function')showToast(error.message||'Não foi possível confirmar o registro.',true);}}
     finally{busy.delete(identity);if(button.isConnected)button.disabled=false;}
   }
-  let queueReportDay='',queueRender=0;
+  let queueReportDay='',queueRender=0,queueRetry=false;
+  function revokeQueue(){
+    queueRender++;queueAt=Date.now();queueRequest=null;queueRetry=false;
+    const host=document.getElementById('tb-work-queue');
+    if(!host||!trainer()||account()!==queueOwner)return;
+    host.querySelector('[data-work-list]').replaceChildren();
+    host.querySelector('[data-work-count]').textContent='Acesso não confirmado';
+    host.querySelector('[data-work-status]').textContent='Atualize a fila para verificar o acesso aos alunos.';
+    host.querySelector('[data-work-refresh]').disabled=false;
+    renderUpdateAlert(host,{latest:null});
+  }
+  window.addEventListener('team-bulls-trainer-access-unavailable',revokeQueue);
+  function retryVisibleQueue(){
+    if(!queueRetry||queueRequest||!trainer()||account()!==queueOwner||document.hidden||navigator.onLine===false)return;
+    if(!document.querySelector('#screen-trainer.active'))return;
+    // Reaproveitar agendas confirmadas e repetir só as consultas que faltaram.
+    queueRetry=false;queueAt=0;
+    void workQueue();
+  }
+  window.addEventListener('online',retryVisibleQueue);
+  document.addEventListener('visibilitychange',retryVisibleQueue);
   function workQueue(force=false){
     const uid=account(),host=document.getElementById('tb-work-queue');
     if(!host)return;
@@ -130,7 +150,7 @@
     host.hidden=!active;
     if(queueOwner!==(active?uid:'')){
       queueRender++;
-      queueOwner=active?uid:'';queueAt=0;queueRequest=null;
+      queueOwner=active?uid:'';queueAt=0;queueRequest=null;queueRetry=false;
       host.open=false;
       list.replaceChildren();count.textContent='';status.textContent='';refresh.disabled=false;
       renderUpdateAlert(host,null);
@@ -148,16 +168,19 @@
     const request=Promise.resolve().then(()=>api.loadDashboard(force)).then(data=>{
       if(queueRequest!==request||account()!==uid||!trainer())return;
       if(!data)throw new Error('Fila indisponível');
+      if(data.accessUnavailable){revokeQueue();return;}
       const updates=summarizeUpdates(data,api);
       renderUpdateAlert(host,updates);
       const total=paintQueue(list,data,api,updates.latest);
-      const incomplete=updates.partial||data.activityUnavailable;
+      const incomplete=updates.partial||data.calendarUnavailable||data.activityUnavailable;
+      queueRetry=!!incomplete;
       count.textContent=incomplete?'Fila parcial':total===1?'1 pendência':total+' pendências';
       status.textContent=incomplete?'Não foi possível conferir todas as agendas e entregas. Atualize a fila para tentar novamente.':total?'':'Nenhuma pendência na fila.';
       queueReportDay=reportDay;
       queueAt=Date.now();
     }).catch(error=>{
       if(queueRequest!==request||account()!==uid||!trainer())return;
+      queueRetry=true;
       status.textContent='Não foi possível atualizar. Tente novamente.';
       recordError(error,'trainer-queue',false);
     }).finally(()=>{
@@ -250,7 +273,7 @@
     const uid=queueOwner,render=++queueRender;
     const current=node=>render===queueRender&&uid===queueOwner&&account()===uid&&trainer()&&node.isConnected&&list.contains(node);
     const roster=new Map((data.rows||[]).map(row=>[row.student.uid,row]));
-    for(const report of data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||''});
+    for(const report of data.activityUnavailable?[]:data.activity||[])if(report.read!==true&&roster.has(report.studentId)&&['weekly_checkin','questionnaire'].includes(report.type))items.push({student:roster.get(report.studentId).student,kind:'report',report,label:'Responder relatório recebido',date:report.submittedDate||''});
     if(latestUpdate)items.push(latestUpdate);
     for(const row of data.rows||[]){if(row.protocolSchedule?.sourceWorkoutId&&model().iso(row.protocolSchedule.startDate)){const due=api.addDays(row.protocolSchedule.startDate,56);if(api.dayDiff(today,due)<=7)items.push({student:row.student,kind:'workout',label:due<today?'Treino com 8 semanas completas':'Treino próximo de 8 semanas',date:due,workoutId:row.protocolSchedule.sourceWorkoutId});}}
     items.sort((a,b)=>String(a.date).localeCompare(String(b.date)));

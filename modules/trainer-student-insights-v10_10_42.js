@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_STUDENT_INSIGHTS_101042__)return;
   window.__TEAM_BULLS_TRAINER_STUDENT_INSIGHTS_101042__=true;
 
-  const VERSION='10.10.66-studentinsights5';
+  const VERSION='10.10.66-studentinsights6';
   const SCREEN_ID='screen-trainer-student-insights';
   const STYLE_ID='tb-trainer-student-insights-style';
   const ENTRY_ID='tb-trainer-student-insights-entry';
@@ -33,7 +33,7 @@
     injectStyles();const app=document.getElementById('app');if(!app)return;
     if(!document.getElementById(SCREEN_ID)){
       const screen=document.createElement('div');screen.className='screen';screen.id=SCREEN_ID;
-      screen.innerHTML=`<div class="header"><button class="btn-icon" type="button" data-tb-insights-back>←</button><div class="header-title">ANÁLISE // ALUNO</div><button class="btn-icon ghost" type="button" data-tb-insights-refresh>↻</button></div><div class="content tb-insights-content"><div class="tb-insights-head" id="tb-insights-head"></div><div class="tb-insights-tabs"><button data-tb-insights-tab="timeline">LINHA DO TEMPO</button><button data-tb-insights-tab="compare">COMPARAR</button><button data-tb-insights-tab="actions">PRÓXIMAS AÇÕES</button><button data-tb-insights-tab="goals">METAS</button><button data-tb-insights-tab="review">MODO REVISÃO</button></div><div id="tb-insights-body"></div></div>`;
+      screen.innerHTML=`<div class="header"><button class="btn-icon" type="button" data-tb-insights-back>←</button><div class="header-title">ANÁLISE // ALUNO</div><button class="btn-icon ghost" type="button" data-tb-insights-refresh aria-label="Atualizar" title="Atualizar">↻</button></div><div class="content tb-insights-content"><div class="tb-insights-head" id="tb-insights-head"></div><div class="tb-insights-tabs"><button data-tb-insights-tab="timeline">LINHA DO TEMPO</button><button data-tb-insights-tab="compare">COMPARAR</button><button data-tb-insights-tab="actions">PRÓXIMAS AÇÕES</button><button data-tb-insights-tab="goals">METAS</button><button data-tb-insights-tab="review">MODO REVISÃO</button></div><div id="tb-insights-body"></div></div>`;
       app.appendChild(screen);
       screen.querySelector('[data-tb-insights-back]')?.addEventListener('click',()=>typeof goTrainerStudent==='function'?goTrainerStudent():goTrainer());
       screen.querySelector('[data-tb-insights-refresh]')?.addEventListener('click',()=>load(true));
@@ -117,13 +117,45 @@
   }
 
   function render(){
-    ensureUi();const head=document.getElementById('tb-insights-head'),body=document.getElementById('tb-insights-body');if(!head||!body)return;document.querySelectorAll('[data-tb-insights-tab]').forEach(button=>button.classList.toggle('active',button.dataset.tbInsightsTab===tab));const s=student();head.innerHTML=`<span>ARQUIVO INTELIGENTE</span><strong>${h(s?.name||'Aluno')}</strong><p>Dados reunidos somente quando esta análise é aberta. Nenhuma decisão é tomada automaticamente.</p>`;
-    if(loading){body.innerHTML='<div class="tb-insights-loading">Carregando histórico deste aluno para análise...</div>';return;}if(!bundle){body.innerHTML='<div class="tb-insights-empty">Não foi possível carregar os dados deste aluno.</div>';return;}
+    ensureUi();const head=document.getElementById('tb-insights-head'),body=document.getElementById('tb-insights-body');if(!head||!body)return;document.querySelectorAll('[data-tb-insights-tab]').forEach(button=>button.classList.toggle('active',button.dataset.tbInsightsTab===tab));const s=bundle?student():null;head.innerHTML=`<span>ARQUIVO INTELIGENTE</span><strong>${h(s?.name||'Aluno')}</strong><p>Dados reunidos somente quando esta análise é aberta. Nenhuma decisão é tomada automaticamente.</p>`;
+    if(loading){body.innerHTML='<div class="tb-insights-loading">Carregando histórico deste aluno para análise...</div>';return;}if(!bundle){
+      body.innerHTML='<div class="tb-insights-empty" role="status"></div>';
+      body.firstElementChild.textContent=readFailure||'Não foi possível carregar os dados deste aluno.';
+      return;
+    }
     body.innerHTML=tab==='timeline'?timelineHtml():tab==='compare'?compareHtml():tab==='actions'?actionsHtml():tab==='goals'?goalsHtml():reviewHtml();
     body.querySelectorAll('[data-tb-open-checkin]').forEach(button=>button.addEventListener('click',()=>{if(typeof viewWeeklyCheckin==='function')viewWeeklyCheckin(button.dataset.tbOpenCheckin);}));body.querySelector('[data-tb-edit-goals]')?.addEventListener('click',openGoalEditor);body.querySelector('[data-tb-review-prev]')?.addEventListener('click',()=>{reviewStep=Math.max(0,reviewStep-1);render();});body.querySelector('[data-tb-review-next]')?.addEventListener('click',()=>{reviewStep=Math.min(reviewSteps.length-1,reviewStep+1);render();});body.querySelector('[data-tb-review-feedback]')?.addEventListener('click',()=>{if(typeof openFeedbackModal==='function')openFeedbackModal('protocol_update');});body.querySelector('[data-tb-review-complete]')?.addEventListener('click',completeReview);
   }
 
-  async function load(force=false){if(!trainer()||!studentId||!dataApi())return;const target=String(studentId);if(loading&&loadingStudentId===target)return;const run=++serial;loading=true;loadingStudentId=target;render();try{const next=await dataApi().loadDeepStudent(target,force);if(run!==serial||studentId!==target||String(VIEW_STUDENT?.uid||'')!==target)return;bundle=next;}catch(error){if(run===serial&&studentId===target){console.error('Student insights',error);bundle=null;}}finally{if(run===serial&&studentId===target){loading=false;loadingStudentId='';render();}}}
+  let readFailure='';
+  function accessUnavailable(){
+    serial++;bundle=null;loading=false;loadingStudentId='';
+    readFailure='Acesso ao histórico não confirmado. Atualize a lista de alunos e abra a ficha novamente.';
+    if(studentId&&document.getElementById?.('tb-insights-body'))render();
+  }
+  window.addEventListener('team-bulls-trainer-access-unavailable',accessUnavailable);
+  async function load(force=false){
+    if(!trainer()||!studentId||!dataApi())return;
+    const target=String(studentId),uid=CURRENT_USER.uid;
+    if(loading&&loadingStudentId===target)return;
+    const run=++serial,revision=typeof AUTH_STATE_REVISION==='undefined'?null:AUTH_STATE_REVISION;
+    loading=true;loadingStudentId=target;bundle=null;readFailure='';render();
+    try{
+      const next=await dataApi().loadDeepStudent(target,force);
+      if(run!==serial||studentId!==target||String(VIEW_STUDENT?.uid||'')!==target||!trainer()||CURRENT_USER.uid!==uid)return;
+      if(revision!==null&&revision!==AUTH_STATE_REVISION)return;
+      if(next?.accessUnavailable){accessUnavailable();return;}
+      if(!next||next.studentId!==target||next.historyUnavailable||next.reportCalendar?.unavailable){
+        readFailure='Não foi possível confirmar todo o histórico. Confira a conexão e toque em Atualizar.';
+        return;
+      }
+      bundle=next;
+    }catch(error){
+      if(run===serial&&studentId===target)readFailure='Não foi possível carregar o histórico. Toque em Atualizar para tentar novamente.';
+    }finally{
+      if(run===serial&&studentId===target){loading=false;loadingStudentId='';render();}
+    }
+  }
   async function open(nextTab='timeline'){if(!trainer()||!VIEW_STUDENT)return;const target=String(VIEW_STUDENT.uid||'');if(!target)return;if(studentId!==target){serial++;studentId=target;bundle=null;loading=false;loadingStudentId='';}tab=['timeline','compare','actions','goals','review'].includes(nextTab)?nextTab:'timeline';reviewStep=0;ensureEntry();showScreen(SCREEN_ID);await load(false);}
 
   function openGoalEditor(){if(!bundle?.protocolSchedule||String(bundle.studentId||'')!==studentId){showToast?.('Configure primeiro o ciclo de atualização completa deste aluno.',true);return;}const g=goals();document.getElementById('tb-goal-weight').value=Number(g.weightTargetKg)>0?String(g.weightTargetKg):'';document.getElementById('tb-goal-sessions').value=Number(g.sessionsTarget)>0?String(g.sessionsTarget):'';document.getElementById('tb-goal-reports').value=Number(g.reportsTarget)>0?String(g.reportsTarget):'';document.getElementById('tb-goal-note').value=String(g.note||'');openModal(GOAL_MODAL);}

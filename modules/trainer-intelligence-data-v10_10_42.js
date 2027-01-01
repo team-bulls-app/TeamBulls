@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__)return;
   window.__TEAM_BULLS_TRAINER_INTELLIGENCE_DATA_101042__=true;
 
-  const VERSION='10.10.66-inteldata9';
+  const VERSION='10.10.66-inteldata10';
   const TTL_MS=120000;
   const CONCURRENCY=5;
   const SCHEDULE_GROUP_SIZE=4;
@@ -23,12 +23,13 @@
   const dayDiff=(a,b)=>{const parse=value=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));return m?new Date(+m[1],+m[2]-1,+m[3],12).getTime():0;},x=parse(a),y=parse(b);return x&&y?Math.round((y-x)/86400000):0;};
   const stamp=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.seconds)return Number(value.seconds)*1000;const n=Number(value);return Number.isFinite(n)?n:0;}catch(error){return 0;}};
   const clone=value=>{try{return structuredClone(value);}catch(error){try{return JSON.parse(JSON.stringify(value));}catch(inner){return value;}}};
-  const fresh=entry=>entry&&now()-Number(entry.at||0)<TTL_MS;
+  const fresh=entry=>{const age=now()-Number(entry?.at);return !!entry?.at&&age>=0&&age<TTL_MS;};
   const trainingSessionKey=session=>{const date=iso(session?.date);if(!date)return'';const workout=String(session?.workoutId||'').trim();return`${date}|${workout||'unknown'}`;};
   const trainingSessionCount=sessions=>new Set((Array.isArray(sessions)?sessions:[]).map(trainingSessionKey).filter(Boolean)).size;
   const weeklyDelivery=report=>reportDeliveryDate(report,'weekly');
   const reportToday=()=>typeof reportDateFromTimestamp==='function'&&reportDateFromTimestamp(new Date())||todayIso();
   const confirmed=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
+  const confirmedList=snapshot=>confirmed(snapshot)&&Array.isArray(snapshot.docs)&&snapshot.docs.every(confirmed);
   const currentDay=(value,date=reportToday())=>!value.reportCalendar?.date||value.reportCalendar.date===date;
   const byActivityDate=(a,b)=>iso(b.submittedDate).localeCompare(iso(a.submittedDate))||stamp(b.createdAt)-stamp(a.createdAt);
 
@@ -58,32 +59,32 @@
     deepCache.clear();deepReads.clear();
   }
 
-  async function loadRoster(force=false){
+  async function loadRoster(force=false,active=()=>true){
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;if(!uid)return[];
     const generation=cacheRevision,service=db;
     if(auth?.currentUser?.uid!==uid)return[];
     if(!force&&rosterCache.uid===uid&&rosterCache.revision===revision&&fresh(rosterCache))return clone(rosterCache.items);
     const roster=await readTrainerRoster(uid,db.collection('users').where('trainerId','==',uid).where('role','==','student').limit(500),'alunos para central inteligente');
-    if(generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return[];
+    if(!active()||generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return[];
     const items=roster.map(row=>window.TeamBullsStudentAdministration?.identity(row)||row)
       .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
     rosterCache={uid,revision,at:now(),items};return clone(items);
   }
 
-  async function loadGlobal(force=false){
+  async function loadGlobal(force=false,active=()=>true){
     const uid=trainerUid(),revision=AUTH_STATE_REVISION;
     const unavailable={activity:[],payments:[],activityUnavailable:true,paymentsUnavailable:true};
     if(!uid||auth?.currentUser?.uid!==uid)return unavailable;
     const generation=cacheRevision,service=db;
     if(!force&&globalCache.uid===uid&&globalCache.revision===revision&&fresh(globalCache))return clone({...globalCache,activity:withSourceDates(uid,globalCache.activity)});
     const [activitySnap,paymentSnap]=await Promise.all([
-      getRef(db.collection('trainerActivity').doc(uid).collection('events').orderBy('createdAt','desc').limit(200),'eventos recentes do treinador').catch(()=>null),
-      getRef(db.collection('trainerBilling').doc(uid).collection('payments').orderBy('createdAt','desc').limit(500),'pagamentos recentes para radar').catch(()=>null)
+      getRef(db.collection('trainerActivity').doc(uid).collection('events').orderBy('createdAt','desc').limit(200),'eventos recentes do treinador').catch(unavailableRead),
+      getRef(db.collection('trainerBilling').doc(uid).collection('payments').orderBy('createdAt','desc').limit(500),'pagamentos recentes para radar').catch(unavailableRead)
     ]);
-    if(generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return unavailable;
-    const activityUnavailable=!confirmed(activitySnap),paymentsUnavailable=!confirmed(paymentSnap);
-    const activity=(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id}));
-    const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
+    if(!active()||generation!==cacheRevision||service!==db||trainerUid()!==uid||auth?.currentUser?.uid!==uid||revision!==AUTH_STATE_REVISION)return unavailable;
+    const activityUnavailable=!confirmedList(activitySnap),paymentsUnavailable=!confirmedList(paymentSnap);
+    const activity=(activityUnavailable?[]:activitySnap.docs).map(doc=>({...doc.data(),id:doc.id}));
+    const payments=(paymentsUnavailable?[]:paymentSnap.docs).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
     globalCache={uid,revision,at:activityUnavailable||paymentsUnavailable?0:now(),activity,payments,activityUnavailable,paymentsUnavailable};
     return clone({...globalCache,activity:withSourceDates(uid,activity)});
   }
@@ -114,7 +115,19 @@
     return{intervalWeeks,intervalDays,elapsedCycle,lastCompletedCycle,pendingCycle,pending:pendingCycle>0,nextCycle,nextDueDate,daysUntil,weekNumber};
   }
 
-  const denied=error=>['permission-denied','unauthenticated'].includes(error?.code);
+  const denied=error=>['permission-denied','unauthenticated'].includes(String(error?.code||'').split('/').pop());
+  function unavailableRead(error){
+    if(denied(error))throw error;
+    return null;
+  }
+  function revokeDashboard(){
+    clear();
+    if(typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('team-bulls-trainer-access-unavailable'));
+  }
+  function missingHistory(studentId,accessUnavailable=false){
+    return {studentId,historyUnavailable:true,accessUnavailable,checkinsLoaded:false,
+      sessions:[],checkins:[],feedbacks:[],activity:[],payments:[],reportCalendar:{unavailable:true}};
+  }
   // Um grupo é criado para até quatro alunos da carteira. Registre apenas
   // as fichas que não vieram do cache ou de uma consulta já em andamento.
   function groupReader(field,current){
@@ -174,8 +187,8 @@
   }
   async function readShallow(uid,key,weeklyRows,current,readGroup){
     const [checkinDoc,protocolDoc]=readGroup?await readGroup(key):await Promise.all([
-      getRef(db.collection('checkinSchedules').doc(key),'agenda semanal para radar').catch(()=>null),
-      getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(()=>null)
+      getRef(db.collection('checkinSchedules').doc(key),'agenda semanal para radar').catch(unavailableRead),
+      getRef(db.collection('protocolReviewSchedules').doc(key),'agenda mensal para radar').catch(unavailableRead)
     ]);
     if(!current())return null;
     function schedule(doc){
@@ -189,7 +202,7 @@
     const reports=window.TeamBullsMonthlyReports;
     if(value.checkinSchedule===undefined||value.protocolSchedule===undefined)value.reportCalendar={unavailable:true};
     else if(reports?.trainerCalendar)value.reportCalendar=await reports.trainerCalendar(key,value.checkinSchedule,value.protocolSchedule,weeklyRows).catch(error=>{
-      if(readGroup&&denied(error))throw error;
+      if(denied(error))throw error;
       return {unavailable:true};
     });
     if(!current())return null;
@@ -207,17 +220,27 @@
     const activeRead=dashboardRead;
     if(activeRead?.current()&&activeRead.date===date&&(!force||activeRead.force)){
       const shared=await activeRead.task;
-      return current()&&date===reportToday()?clone(shared):empty;
+      return (current()&&date===reportToday())||shared?.accessUnavailable?clone(shared):empty;
     }
-    const entry={force,current,date};
+    const entry={force,current,date,replacement:null};
+    // A fila e o radar podem estar abertos na mesma sessão. Se o treinador
+    // atualizar, a consulta anterior deve aguardar o resultado mais recente.
+    if(activeRead?.current()&&activeRead.date===date)activeRead.replacement=entry;
+    const active=()=>current()&&!entry.replacement;
     dashboardRead=entry;
     try{
-      entry.task=readDashboard(force,current,empty).catch(error=>{
+      entry.task=readDashboard(force,active,empty).catch(error=>{
+        if(entry.replacement)return empty;
         if(!denied(error))throw error;
         // Um vínculo pode ter sido revogado durante a consulta. Retirar
         // também os cartões já exibidos e exigir uma nova leitura da carteira.
-        if(current())clear();
-        return empty;
+        if(!current()||dashboardRead!==entry)return empty;
+        revokeDashboard();
+        return {...empty,accessUnavailable:true};
+      }).then(async result=>{
+        if(!entry.replacement)return result;
+        const latest=await entry.replacement.task;
+        return current()&&date===reportToday()?clone(latest):empty;
       });
       return await entry.task;
     }finally{if(dashboardRead===entry)dashboardRead=null;}
@@ -225,7 +248,7 @@
 
   async function readDashboard(force,current,empty){
     if(!current())return empty;
-    const [students,global]=await Promise.all([loadRoster(force),loadGlobal(force)]),active=students.filter(item=>item.status!=='inactive');
+    const [students,global]=await Promise.all([loadRoster(force,current),loadGlobal(force,current)]),active=students.filter(item=>item.status!=='inactive');
     if(!current())return empty;
     const field=typeof firebase!=='undefined'?firebase?.firestore?.FieldPath?.documentId?.():null;
     const size=field?SCHEDULE_GROUP_SIZE:1,groups=[];
@@ -250,39 +273,48 @@
     const revision=AUTH_STATE_REVISION,generation=cacheRevision,service=db;
     const current=()=>trainerUid()===uid&&auth?.currentUser?.uid===uid&&AUTH_STATE_REVISION===revision&&generation===cacheRevision&&db===service;
     if(!current())return null;
-    const cached=deepCache.get(key);if(!force&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
     const previous=deepReads.get(key);
     if(previous?.current()&&(!force||previous.force)){
       const shared=await previous.task;
-      return current()?clone(shared):null;
+      return current()||shared?.accessUnavailable?clone(shared):null;
     }
+    const cached=deepCache.get(key);
+    if(!force&&cached?.trainerUid===uid&&cached.revision===revision&&fresh(cached)&&currentDay(cached.value))return clone(cached.value);
+    deepCache.delete(key);
     const entry={current,force};
     deepReads.set(key,entry);
     try{
-      entry.task=readDeepStudent(uid,key,revision,force,()=>current()&&deepReads.get(key)===entry);
+      const active=()=>current()&&deepReads.get(key)===entry;
+      entry.task=readDeepStudent(uid,key,revision,force,active).catch(error=>{
+        if(!denied(error))throw error;
+        if(!active())return null;
+        revokeDashboard();
+        return missingHistory(key,true);
+      });
       return await entry.task;
     }finally{if(deepReads.get(key)===entry)deepReads.delete(key);}
   }
 
   async function readDeepStudent(uid,key,revision,force,current){
     const [sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap]=await Promise.all([
-      getRef(db.collection('sessions').where('userId','==',key),'histórico de treino para análise').catch(()=>null),
-      getRef(db.collection('weeklyCheckins').where('studentId','==',key),'relatórios para análise').catch(()=>null),
-      getRef(db.collection('feedback').where('studentId','==',key),'feedbacks para análise').catch(()=>null),
-      getRef(db.collection('trainerActivity').doc(uid).collection('events').where('studentId','==',key),'atividade do aluno para análise').catch(()=>null),
-      getRef(db.collection('trainerBilling').doc(uid).collection('payments').where('studentId','==',key),'pagamentos do aluno para análise').catch(()=>null)
+      getRef(db.collection('sessions').where('userId','==',key),'histórico de treino para análise').catch(unavailableRead),
+      getRef(db.collection('weeklyCheckins').where('studentId','==',key),'relatórios para análise').catch(unavailableRead),
+      getRef(db.collection('feedback').where('studentId','==',key),'feedbacks para análise').catch(unavailableRead),
+      getRef(db.collection('trainerActivity').doc(uid).collection('events').where('studentId','==',key),'atividade do aluno para análise').catch(unavailableRead),
+      getRef(db.collection('trainerBilling').doc(uid).collection('payments').where('studentId','==',key),'pagamentos do aluno para análise').catch(unavailableRead)
     ]);
     if(!current())return null;
-    const sessions=(sessionsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
+    // Uma falha de leitura não significa que o aluno deixou de treinar ou entregar.
+    if(![sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap].every(confirmedList))return missingHistory(key);
+    const sessions=sessionsSnap.docs.map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.id).localeCompare(String(a.id)));
     const checkins=(checkinsSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>weeklyDelivery(b).localeCompare(weeklyDelivery(a))||stamp(b.createdAt)-stamp(a.createdAt));
-    const historyUnavailable=![sessionsSnap,checkinsSnap,feedbackSnap,activitySnap,paymentSnap].every(confirmed);
-    const shallow=await loadShallow(key,force,confirmed(checkinsSnap)?checkins:undefined);
+    const shallow=await loadShallow(key,force,checkins);
     if(!current()||!shallow)return null;
     const feedbacks=(feedbackSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt));
     const activity=withSourceDates(uid,(activitySnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})),checkins);
     const payments=(paymentSnap?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).sort((a,b)=>stamp(b.createdAt)-stamp(a.createdAt)||String(b.validFrom||'').localeCompare(String(a.validFrom||'')));
-    const value={studentId:key,...shallow,historyUnavailable,activity,payments,sessions,checkins,checkinsLoaded:confirmed(checkinsSnap),feedbacks};
-    if(value.reportCalendar?.unavailable||historyUnavailable)deepCache.delete(key);
+    const value={studentId:key,...shallow,historyUnavailable:false,activity,payments,sessions,checkins,checkinsLoaded:true,feedbacks};
+    if(value.reportCalendar?.unavailable)deepCache.delete(key);
     else deepCache.set(key,{trainerUid:uid,revision,at:now(),value});
     return clone(value);
   }
