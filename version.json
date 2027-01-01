@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2026123102,
-  "revision": "queue-photos-1",
-  "publishedAt": "2027-01-01T14:47:56Z",
+  "build": 2027010101,
+  "revision": "trainer-recovery-1",
+  "publishedAt": "2027-01-01T20:49:31Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "As fotos dos relatórios são protegidas ao trocar de conta ou de aluno. O treinador pode percorrer filas grandes em grupos de 20 e ir direto à faixa desejada."
+  "message": "A fila do treinador tenta recuperar consultas incompletas quando a rede volta. A análise do aluno avisa quando o histórico não pôde ser confirmado."
 }

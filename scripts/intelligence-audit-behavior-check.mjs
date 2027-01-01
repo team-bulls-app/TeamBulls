@@ -146,6 +146,15 @@ reads[1].resolve({studentId:'b'});await openB;
 reads[0].resolve({studentId:'a'});await openA;
 assert.equal(insights.test.snapshot().bundle.studentId,'b');
 assert.equal(insights.test.snapshot().loading,false);
+for(const problem of [{historyUnavailable:true},{accessUnavailable:true},{reportCalendar:{unavailable:true}},{studentId:'a'}]){
+  const retry=insights.TeamBullsTrainerStudentInsights.refresh();
+  reads.at(-1).resolve({studentId:'b',...problem});
+  await retry;
+  assert.equal(insights.test.snapshot().bundle,null,'Nunca interpretar histórico incompleto ou alheio como confirmado');
+}
+const restored=insights.TeamBullsTrainerStudentInsights.refresh();
+reads.at(-1).resolve({studentId:'b'});await restored;
+assert.equal(insights.test.snapshot().bundle.studentId,'b');
 insights.test.setBundle({sessions,checkins:[{submittedDate:'2026-10-15',weight:80},{submittedDate:'2026-10-01'}],protocolSchedule:{...schedule,lastCompletedCycle:1,cycleGoals:{cycleKey:'2026-09-01:1',sessionsTarget:99}}});
 assert.equal(insights.test.comparison().weightDelta,null,'missing weight must not become a false delta');
 assert.equal(insights.test.goalProgress().sessions,3);

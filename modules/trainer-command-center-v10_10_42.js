@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_TRAINER_COMMAND_CENTER_101042__)return;
   window.__TEAM_BULLS_TRAINER_COMMAND_CENTER_101042__=true;
 
-  const VERSION='10.10.66-command4';
+  const VERSION='10.10.66-command5';
   const SCREEN_ID='screen-trainer-command-center';
   const STYLE_ID='tb-trainer-command-center-style';
   const ENTRY_ID='tb-trainer-command-center-entry';
@@ -65,7 +65,23 @@
       card('CARTEIRA EM DIA',analyses.filter(item=>item.light==='green').length,'Sem sinais de atenção detectados pelos dados atualmente disponíveis.',dashboard.activityUnavailable||dashboard.paymentsUnavailable||s.calendarUnavailable)
     ].join('');
   }
-  function render(){ensureScreen();const summary=document.getElementById('tb-command-summary'),list=document.getElementById('tb-radar-list');if(!summary||!list)return;document.querySelectorAll('[data-tb-command-filter]').forEach(button=>button.classList.toggle('active',button.dataset.tbCommandFilter===filter));if(loading){summary.innerHTML='';list.innerHTML='<div class="tb-command-loading">Analisando agenda, relatórios e pagamentos sem carregar históricos pesados...</div>';const week=document.getElementById('tb-week-summary');if(week)week.innerHTML='';return;}summary.innerHTML=summaryHtml();const visible=filter==='all'?analyses:analyses.filter(item=>item.light===filter);list.innerHTML=visible.length?visible.map(radarHtml).join(''):'<div class="tb-command-empty">Nenhum aluno neste nível de prioridade.</div>';list.querySelectorAll('[data-tb-command-open]').forEach(button=>button.addEventListener('click',()=>openStudent(button.dataset.tbCommandOpen)));list.querySelectorAll('[data-tb-command-deep]').forEach(button=>button.addEventListener('click',()=>deepAnalyze(button.dataset.tbCommandDeep)));renderWeekSummary();decorateStudentCards();}
+  let failure='';
+  function accessUnavailable(){
+    serial++;loading=false;dashboard=null;analyses=[];deepByStudent.clear();
+    failure='Acesso aos dados não confirmado. Atualize o radar para conferir sua lista de alunos.';
+    if(document.getElementById?.('tb-radar-list'))render();
+  }
+  window.addEventListener('team-bulls-trainer-access-unavailable',accessUnavailable);
+  function render(){ensureScreen();const summary=document.getElementById('tb-command-summary'),list=document.getElementById('tb-radar-list');if(!summary||!list)return;document.querySelectorAll('[data-tb-command-filter]').forEach(button=>button.classList.toggle('active',button.dataset.tbCommandFilter===filter));if(loading){summary.innerHTML='';list.innerHTML='<div class="tb-command-loading">Analisando agenda, relatórios e pagamentos sem carregar históricos pesados...</div>';const week=document.getElementById('tb-week-summary');if(week)week.innerHTML='';return;}
+    if(!dashboard){
+      summary.replaceChildren();
+      document.getElementById('tb-week-summary')?.replaceChildren();
+      list.innerHTML='<div class="tb-command-empty" role="status"></div>';
+      list.firstElementChild.textContent=failure||'Atualize o radar para conferir as prioridades.';
+      decorateStudentCards();
+      return;
+    }
+    summary.innerHTML=summaryHtml();const visible=filter==='all'?analyses:analyses.filter(item=>item.light===filter);list.innerHTML=visible.length?visible.map(radarHtml).join(''):'<div class="tb-command-empty">Nenhum aluno neste nível de prioridade.</div>';list.querySelectorAll('[data-tb-command-open]').forEach(button=>button.addEventListener('click',()=>openStudent(button.dataset.tbCommandOpen)));list.querySelectorAll('[data-tb-command-deep]').forEach(button=>button.addEventListener('click',()=>deepAnalyze(button.dataset.tbCommandDeep)));renderWeekSummary();decorateStudentCards();}
   function replaceStudentSlice(items,studentId,replacement){const sid=String(studentId||''),rest=(items||[]).filter(item=>String(item.studentId||'')!==sid),next=Array.isArray(replacement)?replacement:[];return rest.concat(next);}
   async function openStudent(studentId){const row=rowFor(studentId),student=row?.student;if(!student)return;if(typeof viewStudent==='function')await viewStudent(student.uid,student.name||'Aluno',student.email||'',student.status||'active');}
   async function deepAnalyze(studentId){
@@ -75,7 +91,9 @@
       if(!deep||!trainer()||run!==serial||!dashboard)return;
       const row=rowFor(sid);
       if(!row)return;
-      if(deep.historyUnavailable||deep.reportCalendar?.unavailable){
+      if(deep.accessUnavailable){accessUnavailable();return;}
+      if((deep.studentId??deep.student?.uid)!==sid||deep.historyUnavailable||deep.reportCalendar?.unavailable){
+        if(deepByStudent.delete(sid)){recompute();render();}
         if(typeof showToast==='function')showToast('Consulta incompleta. Atualize o radar e tente analisar novamente.',true);
         return;
       }
@@ -91,7 +109,8 @@
     catch(error){console.error('deepAnalyze',error);if(typeof showToast==='function')showToast('Não foi possível carregar o histórico deste aluno.',true);}
     finally{if(button?.isConnected){button.disabled=false;button.textContent=deepByStudent.has(sid)?'REANALISAR':'ANALISAR TREINO';}}
   }
-  async function load(force=false){if(!trainer()||!api()||loading)return;const run=++serial;loading=true;render();try{const next=await api().loadDashboard(force);if(run!==serial||!trainer())return;dashboard=next;deepByStudent.clear();recompute();}catch(error){if(run===serial){console.error('Trainer command center',error);dashboard=null;analyses=[];if(typeof showToast==='function')showToast('Não foi possível atualizar o radar.',true);}}finally{if(run===serial){loading=false;render();}}}
+  async function load(force=false){if(!trainer()||!api()||loading)return;const run=++serial;loading=true;render();try{const next=await api().loadDashboard(force);if(run!==serial||!trainer())return;if(next?.accessUnavailable){accessUnavailable();return;}
+      failure='';dashboard=next;deepByStudent.clear();analyses=[];recompute();}catch(error){if(run===serial){failure='Falha ao carregar os dados. Toque em Atualizar radar para tentar novamente.';dashboard=null;analyses=[];deepByStudent.clear();if(typeof showToast==='function')showToast('Não foi possível atualizar o radar.',true);}}finally{if(run===serial){loading=false;render();}}}
   async function open(){if(!trainer())return;ensureEntry();if(typeof showScreen==='function')showScreen(SCREEN_ID);await load(false);}
   function patchTrainerRender(){if(typeof renderTrainer!=='function'||renderTrainer.__tbCommandCenter)return;const base=renderTrainer;const wrapped=async function(){const result=await base.apply(this,arguments);if(trainer()){ensureEntry();decorateStudentCards();}return result;};wrapped.__tbCommandCenter=true;wrapped.__tbBase=base;renderTrainer=wrapped;}
   function patchLogout(){if(typeof confirmLogout!=='function'||confirmLogout.__tbCommandCenter)return;const base=confirmLogout;const wrapped=function(){dashboard=null;analyses=[];deepByStudent.clear();filter='all';loading=false;serial++;return base.apply(this,arguments);};wrapped.__tbCommandCenter=true;wrapped.__tbBase=base;confirmLogout=wrapped;}
