@@ -211,22 +211,33 @@ test('anexo ausente não bloqueia outra refeição nem apaga novas pendências d
   await fixture(page);
   await page.addScriptTag({content:core.slice(core.indexOf('const MEDIA_DB_NAME='),core.indexOf('function runWhenIdle('))
     +core.slice(core.indexOf('function safePhotoDataUrl('),core.indexOf('\n',core.indexOf('function safePhotoDataUrl(')))
-    +'\n'+core.slice(core.indexOf('function normalizeFreeMealLog('),core.indexOf('async function loadFreeMealLogs('))});
+    +'\n'+core.slice(core.indexOf('function photoStoragePath('),core.indexOf('async function uploadCloudPhoto('))
+    +core.slice(core.indexOf('function capturePhotoSession('),core.indexOf('function hydrateSecureImages('))
+    +core.slice(core.indexOf('function normalizeFreeMealLog('),core.indexOf('async function loadFreeMealLogs('))});
   const result=await page.evaluate(async()=>{
     const base={pendingSync:true,userId:'student1',date:'2026-12-17'};
     let local={freeMealLogs:['missing','present'].map(id=>({...base,id,photoKey:'freeMeal/student1/'+id}))};
-    const sent=[];
+    const sent=[],queries=[];
+    firebase.firestore.FieldPath={documentId:()=>'__name__'};
     Object.assign(window,{
-      localFreeMealDbFor:()=>structuredClone(local),saveLocalFreeMealDb:(uid,db)=>{local=db;},
-      safePhotoPath:()=>'',cloudGet:async()=>({exists:false}),cloudWrite:async value=>value,
+      localFreeMealDbFor:()=>structuredClone(local),saveLocalFreeMealDb:(uid,db)=>{local=db;return true;},
+      safePhotoPath:()=>'',cloudGet:async query=>{
+        queries.push([query.owner,query.order,query.start,query.end]);
+        return {docs:[],metadata:{fromCache:false,hasPendingWrites:false}};
+      },cloudWrite:async value=>value,
       uploadCloudPhoto:async(kind,uid,id,data)=>{
         sent.push([uid,id,data]);local.freeMealLogs.push({...base,id:'added'});return '';
-      },db:{collection:()=>({doc:()=>({set:()=>true})})}
+      },db:{collection:()=>({
+        where(field,op,value){if(field==='userId'&&op==='==')this.owner=value;return this;},
+        orderBy(field){this.order=field;return this;},startAt(id){this.start=id;return this;},endAt(id){this.end=id;return this;},
+        doc:()=>({set:()=>true})
+      })}
     });
     await mediaPut('freeMeal/student1/present',new Blob(['abc'],{type:'image/jpeg'}));
     await syncPendingFreeMealLogs('student1');
-    return {sent,pending:local.freeMealLogs.map(item=>[item.id,item.pendingSync])};
+    return {sent,queries,pending:local.freeMealLogs.map(item=>[item.id,item.pendingSync])};
   });
+  expect(result.queries).toContainEqual(['student1','__name__','present','present']);
   expect(result.sent).toEqual([['student1','present','data:image/jpeg;base64,YWJj']]);
   expect(result.pending).toEqual([['missing',true],['present',false],['added',true]]);
 });
