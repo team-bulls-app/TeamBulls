@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2027010202,
-  "revision": "report-queue-owner-1",
-  "publishedAt": "2027-01-02T11:36:53Z",
+  "build": 2027010203,
+  "revision": "free-meal-recovery-1",
+  "publishedAt": "2027-01-02T13:11:33Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Ao trocar de conta, o envio de relatórios pode continuar mesmo se a conexão da conta anterior ficou em espera. As respostas pendentes continuam protegidas na conta de origem."
+  "message": "As refeições livres ficam salvas no aparelho antes do envio. O app retoma os registros pendentes na conta certa quando a conexão volta."
 }

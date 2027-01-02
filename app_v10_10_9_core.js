@@ -3283,110 +3283,238 @@ async function moveFreeMealItem(id,direction){
 function localFreeMealDbFor(ownerUid){
   const owner=String(ownerUid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER);
   if(MODE==='local'&&owner===LOCAL_OWNER_UID)return LOCAL_DB;
-  return parseStoredLocal(localStorage.getItem(localKeyFor(owner)));
+  const raw=localStorage.getItem(localKeyFor(owner));
+  if(!raw)return {workouts:[],freeMealLogs:[]};
+  const data=JSON.parse(raw);
+  if(!data||typeof data!=='object'||Array.isArray(data)||(data.freeMealLogs!=null&&!Array.isArray(data.freeMealLogs)))throw Error('Arquivo local indisponível.');
+  return data;
 }
 function saveLocalFreeMealDb(ownerUid,dbValue){
   const owner=String(ownerUid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER);dbValue.freeMealLogs=Array.isArray(dbValue.freeMealLogs)?dbValue.freeMealLogs:[];
   if(MODE==='local'&&owner===LOCAL_OWNER_UID){LOCAL_DB=dbValue;return localSave();}
-  try{localStorage.setItem(localKeyFor(owner),JSON.stringify(dbValue));localStorage.setItem('teamms_local_initialized_'+owner,'1');return true;}catch(e){return false;}
+  try{
+    localStorage.setItem(localKeyFor(owner),JSON.stringify(dbValue));
+    // O próximo espelhamento da dieta ou treino também gravará LOCAL_DB.
+    if(owner===LOCAL_OWNER_UID&&typeof LOCAL_DB!=='undefined')LOCAL_DB.freeMealLogs=dbValue.freeMealLogs;
+    localStorage.setItem('teamms_local_initialized_'+owner,'1');
+    return true;
+  }catch(e){return false;}
 }
 function normalizeFreeMealLog(log){
   const calories=Math.max(0,Math.min(10000,Math.round(Number(log?.estimatedCalories)||0)));
   return{...log,id:String(log?.id||uid()),userId:String(log?.userId||''),date:String(log?.date||today()),mealName:String(log?.mealName||'Refeição livre').trim().slice(0,120),catalogItemId:String(log?.catalogItemId||'').slice(0,100),catalogItemName:String(log?.catalogItemName||'').trim().slice(0,100),portion:String(log?.portion||'').trim().slice(0,100),estimatedCalories:calories,notes:String(log?.notes||'').trim().slice(0,2000),dataUrl:safePhotoDataUrl(log?.dataUrl),photoPath:safePhotoPath(log?.photoPath),photoKey:String(log?.photoKey||'').slice(0,300),pendingSync:log?.pendingSync===true,createdAtLocal:Number(log?.createdAtLocal)||Date.now()};
 }
-async function syncPendingFreeMealLogs(userId){
-  const active=()=>MODE==='cloud'&&userId&&navigator.onLine&&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===userId&&auth?.currentUser?.uid===userId;
-  if(!active())return;
-  const localDb=localFreeMealDbFor(userId);
-  const originals=new Map((localDb.freeMealLogs||[]).filter(log=>log.pendingSync&&log.userId===userId).map(log=>[log.id,log]));
-  const pending=[...originals.values()].map(normalizeFreeMealLog).filter(log=>log.dataUrl||log.photoKey);
-  if(!pending.length)return;
-  const confirmed=new Map();
-  for(const log of pending){
-    try{
-      if(!active())return;
-      let dataUrl=log.dataUrl;
-      if(!dataUrl&&log.photoKey==='freeMeal/'+userId+'/'+log.id){const blob=await mediaGet(log.photoKey);dataUrl=await blobToDataUrl(blob);}
-      // Anexo indisponível continua pendente sem bloquear as demais refeições.
-      if(!safePhotoDataUrl(dataUrl))continue;
-      if(!active())return;
-      const ref=db.collection('freeMealLogs').doc(log.id),existing=await cloudGet(ref,'verificar refeição livre');
-      if(!active())return;
-      if(!existing.exists){
-        const photoPath=await uploadCloudPhoto('freeMealLogs',userId,log.id,dataUrl);
-        if(!active())return;
-        const payload={userId,mealName:log.mealName,catalogItemId:log.catalogItemId,catalogItemName:log.catalogItemName,portion:log.portion,estimatedCalories:log.estimatedCalories,notes:log.notes,date:log.date,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
-        if(photoPath)payload.photoPath=photoPath;else payload.dataUrl=dataUrl;
-        await cloudWrite(ref.set(payload),'sincronizar refeição livre');log.photoPath=photoPath;log.dataUrl=photoPath?'':dataUrl;
-      }
-      confirmed.set(log.id,log);
-    }catch(e){console.warn('syncPendingFreeMealLogs',e);break;}
-  }
-  if(confirmed.size&&active()){
-    // Releia a fila para não apagar novos registros feitos durante o envio.
-    const latest=localFreeMealDbFor(userId);
-    latest.freeMealLogs=(latest.freeMealLogs||[]).map(entry=>{
-      const synced=confirmed.get(entry.id),original=originals.get(entry.id);
-      return synced&&entry.userId===userId&&entry.pendingSync&&entry.photoKey===original?.photoKey&&entry.dataUrl===original?.dataUrl
-        ?{...entry,pendingSync:false,photoPath:synced.photoPath||entry.photoPath||'',dataUrl:synced.photoPath?'':entry.dataUrl}:entry;
-    });
-    saveLocalFreeMealDb(userId,latest);
-  }
+const freeMealSyncFlights=new Map();
+let freeMealEditor=null,freeMealView=null,freeMealList=null,freeMealPhotoSeq=0;
+function freeMealOwner(){
+  if(CURRENT_USER?.role==='trainer')return MODE==='cloud'?VIEW_STUDENT?.uid:'';
+  if(MODE==='local')return CURRENT_USER?.uid||INACTIVE_UID||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER;
+  return CURRENT_USER?.role==='student'&&CURRENT_USER.status==='active'?CURRENT_USER.uid:'';
 }
-async function loadFreeMealLogs(userId){
-  const target=String(userId||CURRENT_USER?.uid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER),seq=++FREE_MEAL_LOG_LOAD_SEQ;
-  const hydrateLocal=async logs=>{
-    const migrated=new Map();
-    for(const log of logs){
-      // Migra fotos antigas do localStorage para IndexedDB em segundo plano.
-      if(log.dataUrl&&!log.photoKey){const key=`freeMeal/${target}/${log.id}`;const blob=dataUrlToBlob(log.dataUrl);if(blob&&await mediaPut(key,blob)){migrated.set(log.id,{key,url:log.dataUrl});log.photoKey=key;log.dataUrl='';}}
-      if(log.photoKey)log._photoSrc=await mediaObjectUrl(log.photoKey);
+function freeMealContext(owner=freeMealOwner()){
+  const valid=capturePhotoSession(),mode=MODE,trainer=CURRENT_USER?.role==='trainer';
+  return {owner,trainer,current:()=>!!owner&&mode===MODE&&valid()&&freeMealOwner()===owner};
+}
+function freeMealConfirmed(snapshot){
+  return !!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
+}
+function freeMealLocalRows(owner){
+  const rows=localFreeMealDbFor(owner).freeMealLogs||[];
+  return rows.filter(row=>row?.id&&(row.userId===owner||(!row.userId&&owner===LOCAL_GUEST_OWNER))&&
+    (!row.photoKey||row.photoKey==='freeMeal/'+owner+'/'+row.id));
+}
+const freeMealFields=['userId','date','mealName','catalogItemId','catalogItemName','portion','estimatedCalories','notes'];
+function freeMealUnchanged(row,original){
+  return row?.pendingSync&&row.id===original.id&&
+    [...freeMealFields,'createdAtLocal','photoKey','dataUrl','photoPath'].every(field=>row[field]===original[field]);
+}
+function updateFreeMealCopy(original,patch){
+  // Uma edição ou exclusão durante a transferência tem prioridade sobre a resposta atrasada.
+  const owner=original.userId,latest=localFreeMealDbFor(owner);
+  const index=latest.freeMealLogs?.findIndex(row=>freeMealUnchanged(row,original))??-1;
+  if(index<0)return null;
+  const next={...original,...patch};
+  latest.freeMealLogs[index]=next;
+  return saveLocalFreeMealDb(owner,latest)?next:null;
+}
+async function sendPendingFreeMeal(original,scope){
+  const userId=scope.owner,log=normalizeFreeMealLog(original);
+  const current=()=>scope.current()&&navigator.onLine!==false;
+  if(!current()||log.userId!==userId||!log.pendingSync)return;
+  // A leitura direta de um documento ausente exige um proprietário que ainda não existe.
+  // A consulta combina o aluno autenticado e o identificador exato, sem abrir o histórico.
+  const collection=db.collection('freeMealLogs');
+  const query=collection.where('userId','==',userId).orderBy(firebase.firestore.FieldPath.documentId()).startAt(log.id).endAt(log.id);
+  const snap=await cloudGet(query,'conferir refeição livre');
+  if(!current()||!freeMealConfirmed(snap)||!Array.isArray(snap.docs)||snap.docs.length>1)return;
+  const doc=snap.docs[0],expectedPath=photoStoragePath('freeMealLogs',userId,log.id);
+  let path=log.photoPath===expectedPath?log.photoPath:'';
+  if(doc&&(!freeMealConfirmed(doc)||doc.id!==log.id))return;
+  const data=doc?.data();
+  if(doc&&(!data||!freeMealFields.every(field=>(data[field]??'')===log[field])))return;
+  let image=log.dataUrl;
+  if(!path&&!image&&log.photoKey==='freeMeal/'+userId+'/'+log.id){
+    const blob=await mediaGet(log.photoKey);
+    if(blob)image=safePhotoDataUrl(await blobToDataUrl(blob));
+  }
+  if(!current()||(!path&&!image))return;
+  if(doc){
+    // Mesmo identificador não basta. Exigir a foto desta tentativa e os campos originais.
+    if(path?data.photoPath!==path||data.dataUrl:data.dataUrl!==image||data.photoPath)return;
+  }else{
+    if(!freeMealLocalRows(userId).some(row=>freeMealUnchanged(row,original)))return;
+    if(!path){
+      path=await uploadCloudPhoto('freeMealLogs',userId,log.id,image);
+      if(!current()||(path&&path!==expectedPath))return;
+      // Preserve o caminho antes da escrita. Um timeout pode esconder uma entrega concluída.
+      if(path){
+        original=updateFreeMealCopy(original,{photoPath:path});
+        if(!original)return;
+      }
     }
-    if(migrated.size){
-      const localDb=localFreeMealDbFor(target);
-      localDb.freeMealLogs=(localDb.freeMealLogs||[]).map(entry=>{
-        const photo=migrated.get(entry.id);
-        return photo&&!entry.photoKey&&entry.dataUrl===photo.url?{...entry,photoKey:photo.key,dataUrl:''}:entry;
-      });
-      saveLocalFreeMealDb(target,localDb);
+    if(!freeMealLocalRows(userId).some(row=>freeMealUnchanged(row,original)))return;
+    const payload=Object.fromEntries(freeMealFields.map(field=>[field,log[field]]));
+    payload.createdAt=firebase.firestore.FieldValue.serverTimestamp();
+    if(path)payload.photoPath=path;else payload.dataUrl=image;
+    await cloudWrite(collection.doc(log.id).set(payload),'sincronizar refeição livre');
+  }
+  if(scope.current())updateFreeMealCopy(original,{pendingSync:false,...(path?{dataUrl:''}:{})});
+}
+async function syncPendingFreeMealLogs(userId,newId=''){
+  const scope=freeMealContext(userId);
+  if(!scope.current()||scope.trainer||MODE!=='cloud'||navigator.onLine===false)return;
+  const previous=freeMealSyncFlights.get(userId);
+  if(previous){
+    if(!newId)return previous;
+    // O registro pode ter sido salvo depois que a primeira tentativa leu a fila.
+    await previous.catch(()=>{});
+    if(scope.current()&&freeMealLocalRows(userId).some(row=>row.id===newId&&row.pendingSync))return syncPendingFreeMealLogs(userId);
+    return;
+  }
+  const run=async()=>{
+    if(!scope.current())return;
+    for(const row of freeMealLocalRows(userId)){
+      if(!row.pendingSync)continue;
+      if(!scope.current()||navigator.onLine===false)break;
+      try{await sendPendingFreeMeal(row,scope);}
+      catch(error){
+        if(/permission-denied|unauthenticated|unavailable|timeout/.test(error?.code||''))break;
+      }
     }
-    return logs;
   };
-  if(MODE==='local'){
-    const localDb=localFreeMealDbFor(target),logs=await hydrateLocal((localDb.freeMealLogs||[]).map(normalizeFreeMealLog).filter(log=>!log.userId||log.userId===target).sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.createdAtLocal-a.createdAtLocal));
-    if(seq===FREE_MEAL_LOG_LOAD_SEQ){FREE_MEAL_LOGS=logs;FREE_MEAL_LOGS_UID=target;}return logs;
-  }
-  if(CURRENT_USER?.role==='student'&&target===CURRENT_USER.uid)await syncPendingFreeMealLogs(target);
-  try{
-    const snap=await cloudGet(db.collection('freeMealLogs').where('userId','==',target),'registros de refeições livres');
-    let logs=snap.docs.map(doc=>normalizeFreeMealLog({...doc.data(),id:doc.id,pendingSync:false}));
-    if(CURRENT_USER?.role==='student'&&target===CURRENT_USER.uid){
-      const localDb=localFreeMealDbFor(target),pending=await hydrateLocal((localDb.freeMealLogs||[]).map(normalizeFreeMealLog).filter(log=>log.pendingSync)),ids=new Set(logs.map(log=>log.id));logs=logs.concat(pending.filter(log=>!ids.has(log.id)));
+  const task=Promise.resolve().then(()=>navigator.locks?.request
+    ?navigator.locks.request('tb-free-meals-'+userId,{ifAvailable:true},lock=>lock?run():undefined)
+    :run()).finally(()=>freeMealSyncFlights.delete(userId));
+  freeMealSyncFlights.set(userId,task);
+  return task;
+}
+async function hydrateFreeMealCopy(row,owner,current){
+  // Mantenha a migração das imagens antigas sem substituir uma edição mais recente.
+  if(row.dataUrl&&!row.photoKey&&!freeMealSyncFlights.has(owner)){
+    const key='freeMeal/'+owner+'/'+row.id,blob=dataUrlToBlob(row.dataUrl);
+    if(blob&&await mediaPut(key,blob)&&current()){
+      const latest=localFreeMealDbFor(owner);
+      const index=latest.freeMealLogs?.findIndex(log=>log.id===row.id&&log.dataUrl===row.dataUrl&&!log.photoKey)??-1;
+      if(index>=0&&!freeMealSyncFlights.has(owner)){
+        latest.freeMealLogs[index]={...latest.freeMealLogs[index],photoKey:key,dataUrl:''};
+        if(saveLocalFreeMealDb(owner,latest)){row.photoKey=key;row.dataUrl='';}
+      }
     }
-    logs.sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.createdAtLocal-a.createdAtLocal);
-    if(seq===FREE_MEAL_LOG_LOAD_SEQ){FREE_MEAL_LOGS=logs;FREE_MEAL_LOGS_UID=target;}return logs;
-  }catch(e){
-    console.warn('loadFreeMealLogs',e);const localDb=localFreeMealDbFor(target),logs=await hydrateLocal((localDb.freeMealLogs||[]).map(normalizeFreeMealLog).filter(log=>log.userId===target||!log.userId));
-    if(seq===FREE_MEAL_LOG_LOAD_SEQ){FREE_MEAL_LOGS=logs;FREE_MEAL_LOGS_UID=target;}return logs;
   }
+  if(row.photoKey&&current())row._photoSrc=await mediaObjectUrl(row.photoKey);
+}
+async function resumeFreeMealLogs(){
+  if(MODE!=='cloud'||CURRENT_USER?.role!=='student'||navigator.onLine===false||document.hidden)return;
+  const scope=freeMealContext();
+  if(!scope.current()||freeMealSyncFlights.has(scope.owner))return;
+  try{
+    if(!freeMealLocalRows(scope.owner).some(row=>row.pendingSync))return;
+    const screen=freeMealList;
+    await syncPendingFreeMealLogs(scope.owner);
+    if(!scope.current()||screen!==freeMealList||!screen?.current()||activeScreenId()!=='screen-free-meals')return;
+    await loadFreeMealLogs(scope.owner,{sync:false});
+    if(scope.current()&&activeScreenId()==='screen-free-meals')renderFreeMealLogs('free-meal-logs','free-meal-logs-empty',false);
+  }catch{ /* Os dados continuam no aparelho até a próxima leitura confirmada. */ }
+}
+window.addEventListener('team-bulls-student-runtime-ready',resumeFreeMealLogs);
+async function loadFreeMealLogs(userId,{sync=true}={}){
+  const target=userId||freeMealOwner(),scope=freeMealContext(target),seq=++FREE_MEAL_LOG_LOAD_SEQ;
+  const current=()=>seq===FREE_MEAL_LOG_LOAD_SEQ&&scope.current();
+  FREE_MEAL_LOGS=[];FREE_MEAL_LOGS_UID='';freeMealList=null;
+  if(!current())return [];
+  let logs=[],incomplete=false,remote=false;
+  if(MODE==='cloud'&&navigator.onLine!==false){
+    try{
+      if(sync&&!scope.trainer)await syncPendingFreeMealLogs(target);
+      if(!current())return [];
+      const snap=await cloudGet(db.collection('freeMealLogs').where('userId','==',target),'registros de refeições livres');
+      if(!current())return [];
+      if(!freeMealConfirmed(snap)||!Array.isArray(snap.docs)||!snap.docs.every(freeMealConfirmed))throw Error('Consulta incompleta');
+      logs=snap.docs.map(doc=>{
+        const data=doc.data();
+        if(data?.userId!==target)throw Error('Conta divergente');
+        // Campos locais e URLs temporárias nunca são aceitos de documentos remotos.
+        const row=normalizeFreeMealLog({...data,id:doc.id,photoKey:'',pendingSync:false});
+        delete row._photoSrc;delete row._photoThumbSrc;delete row.hasLegacyProgressImage;
+        if(row.photoPath&&row.photoPath!==photoStoragePath('freeMealLogs',target,row.id))throw Error('Foto divergente');
+        return row;
+      });
+      remote=true;
+    }catch{logs=[];incomplete=true;}
+  }else incomplete=MODE==='cloud';
+  if(!current())return [];
+  if(!scope.trainer){
+    try{
+      const local=freeMealLocalRows(target).filter(row=>!remote||row.pendingSync).map(normalizeFreeMealLog);
+      // Não oculte um envio em conflito só porque há uma foto com o mesmo id.
+      const byId=new Map(logs.map(log=>[log.id,log]));
+      for(const row of local){
+        if(!current())return [];
+        try{await hydrateFreeMealCopy(row,target,current);}catch{incomplete=true;}
+        byId.set(row.id,row);
+      }
+      logs=[...byId.values()];
+    }catch{incomplete=true;}
+  }
+  if(!current())return [];
+  logs.sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.createdAtLocal-a.createdAtLocal);
+  FREE_MEAL_LOGS=logs;FREE_MEAL_LOGS_UID=target;freeMealList={...scope,incomplete};
+  return logs;
 }
 function renderFreeMealLogs(listId,emptyId,readonly=false){
   const list=document.getElementById(listId),empty=document.getElementById(emptyId);if(!list)return;
-  const logs=(FREE_MEAL_LOGS||[]).filter(log=>log.dataUrl||log.photoKey||log.photoPath);
-  if(!logs.length){list.innerHTML='';if(empty)empty.style.display='block';return;}if(empty)empty.style.display='none';
+  const allowed=freeMealList?.current()&&freeMealList.trainer===readonly;
+  const logs=allowed?FREE_MEAL_LOGS.filter(log=>log.dataUrl||log.photoKey||log.photoPath):[];
+  if(empty){
+    const label=empty.querySelector('.empty-label');
+    if(label)label.textContent=!allowed||freeMealList.incomplete?'Não foi possível conferir os registros agora. Reabra para tentar novamente.':'Nenhuma refeição livre registrada';
+    empty.style.display=logs.length?'none':'block';
+  }
+  if(!logs.length){list.innerHTML='';return;}
   list.innerHTML=logs.map(log=>{const direct=safePhotoDataUrl(log.dataUrl)||log._photoSrc||'';return`<div class="free-meal-log-card" onclick="openFreeMealLogView(${jsArg(log.id)},${readonly})"><img class="free-meal-log-photo" ${direct?`src="${esc(direct)}"`:''} data-photo-record="freeMeal" data-photo-id="${esc(log.id)}" loading="lazy" decoding="async" alt="${esc(log.mealName)}"><div class="free-meal-log-main"><div class="free-meal-log-head"><div class="free-meal-log-name">${esc(log.mealName)}</div><div class="free-meal-log-date">${esc(fmt(log.date))}</div></div><div class="free-meal-log-cal">${log.estimatedCalories?esc(log.estimatedCalories.toLocaleString('pt-BR'))+' kcal aproximadas':'Calorias não informadas'}</div>${log.portion?`<div class="free-meal-log-note">Porção: ${esc(log.portion)}</div>`:''}${log.notes?`<div class="free-meal-log-note">${esc(log.notes)}</div>`:''}${log.pendingSync?'<span class="free-meal-pending">pendente de sincronização</span>':''}</div></div>`;}).join('');
   hydrateSecureImages(list);
 }
 async function openFreeMeals(){
-  const navigation=beginAsyncNavigation();await loadFreeMealCatalog();const owner=MODE==='cloud'?CURRENT_USER?.uid:(CURRENT_USER?.uid||INACTIVE_UID||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER);await loadFreeMealLogs(owner);if(!isNavigationCurrent(navigation))return;
+  const scope=freeMealContext(),navigation=beginAsyncNavigation();
+  if(scope.trainer||!scope.current())return;
+  await loadFreeMealCatalog();
+  if(!scope.current()||!isNavigationCurrent(navigation))return;
+  await loadFreeMealLogs(scope.owner);
+  if(!scope.current()||!isNavigationCurrent(navigation))return;
   renderFreeMealCatalog('free-meal-catalog-student',false);renderFreeMealLogs('free-meal-logs','free-meal-logs-empty',false);showScreen('screen-free-meals',navigation);
 }
 async function openTsFreeMeals(){
-  if(!VIEW_STUDENT)return;const navigation=beginAsyncNavigation(),uidTarget=VIEW_STUDENT.uid;await loadFreeMealLogs(uidTarget);if(!isNavigationCurrent(navigation)||VIEW_STUDENT?.uid!==uidTarget)return;
+  const scope=freeMealContext();
+  if(!scope.trainer||!scope.current())return;
+  const navigation=beginAsyncNavigation();
+  await loadFreeMealLogs(scope.owner);
+  if(!isNavigationCurrent(navigation)||!scope.current())return;
   renderFreeMealLogs('ts-free-meal-logs','ts-free-meal-logs-empty',true);showScreen('screen-ts-free-meals',navigation);
 }
 function openFreeMealLogModal(){
-  if(CURRENT_USER?.role==='trainer')return;FREE_MEAL_PENDING_PHOTO='';
+  const scope=freeMealContext();
+  if(scope.trainer||!scope.current())return;
+  freeMealEditor=scope;freeMealPhotoSeq++;FREE_MEAL_PENDING_PHOTO='';
   document.getElementById('input-free-log-date').value=today();document.getElementById('input-free-log-name').value='';document.getElementById('input-free-log-calories').value='';document.getElementById('input-free-log-notes').value='';document.getElementById('input-free-log-photo').value='';
   const preview=document.getElementById('free-meal-photo-preview');preview.src='';preview.style.display='none';
   const select=document.getElementById('input-free-log-catalog');select.innerHTML='<option value="">Outra refeição / descrição manual</option>'+FREE_MEAL_CATALOG.items.map(item=>`<option value="${esc(item.id)}">${esc(item.name)} · ${esc(freeMealCaloriesText(item))}</option>`).join('');openModal('modal-free-meal-log');
@@ -3396,59 +3524,99 @@ function onFreeMealCatalogSelected(){
   document.getElementById('input-free-log-name').value=item.name||'';const min=Number(item.caloriesMin)||0,max=Number(item.caloriesMax)||min;document.getElementById('input-free-log-calories').value=Math.round((min+max)/2)||'';
 }
 async function handleFreeMealPhotoSelected(event){
+  const editor=freeMealEditor,seq=++freeMealPhotoSeq;
+  const current=()=>editor===freeMealEditor&&editor?.current()&&seq===freeMealPhotoSeq;
+  if(!current())return;
   const file=event.target.files?.[0];FREE_MEAL_PENDING_PHOTO='';const preview=document.getElementById('free-meal-photo-preview');preview.src='';preview.style.display='none';if(!file)return;
   if(!String(file.type||'').startsWith('image/')){alert('Selecione uma imagem válida.');event.target.value='';return;}
-  try{showToast('Comprimindo foto...');FREE_MEAL_PENDING_PHOTO=await compressImageFile(file,900,.66,480000);if(!FREE_MEAL_PENDING_PHOTO)throw new Error('Falha ao preparar a foto.');preview.src=FREE_MEAL_PENDING_PHOTO;preview.style.display='block';}
-  catch(e){event.target.value='';alert(e.message||'Não foi possível preparar a foto.');}
+  try{
+    showToast('Comprimindo foto...');
+    const photo=await compressImageFile(file,900,.66,480000);
+    if(!current())return;
+    if(!photo)throw Error('Falha ao preparar a foto.');
+    FREE_MEAL_PENDING_PHOTO=photo;preview.src=photo;preview.style.display='block';
+  }catch(e){if(current()){event.target.value='';alert(e.message||'Não foi possível preparar a foto.');}}
 }
-async function queueFreeMealLogLocally(log,ownerUid){
-  const owner=String(ownerUid||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER),localDb=localFreeMealDbFor(owner);localDb.freeMealLogs=Array.isArray(localDb.freeMealLogs)?localDb.freeMealLogs:[];
-  log=normalizeFreeMealLog(log);
-  if(log.dataUrl){const key=`freeMeal/${owner}/${log.id}`,blob=dataUrlToBlob(log.dataUrl);if(blob&&await mediaPut(key,blob)){log.photoKey=key;log._photoSrc=rememberMediaObjectUrl(key,URL.createObjectURL(blob));log.dataUrl='';}}
-  const persisted={...log};delete persisted._photoSrc;
-  const idx=localDb.freeMealLogs.findIndex(item=>item.id===log.id);if(idx>=0)localDb.freeMealLogs[idx]=persisted;else localDb.freeMealLogs.push(persisted);return saveLocalFreeMealDb(owner,localDb);
+async function queueFreeMealLogLocally(log,owner){
+  if(!owner||log.userId!==(owner===LOCAL_GUEST_OWNER?'':owner))return false;
+  const persisted=normalizeFreeMealLog(log);
+  if(!persisted.dataUrl)return false;
+  const key='freeMeal/'+owner+'/'+persisted.id,blob=dataUrlToBlob(persisted.dataUrl);
+  if(blob&&await mediaPut(key,blob).catch(()=>false)){persisted.photoKey=key;persisted.dataUrl='';}
+  // Leia depois do IndexedDB para preservar alterações feitas enquanto a foto era salva.
+  const latest=localFreeMealDbFor(owner);
+  latest.freeMealLogs=[...(latest.freeMealLogs||[]),persisted];
+  return saveLocalFreeMealDb(owner,latest);
 }
 async function saveFreeMealLog(){
+  const editor=freeMealEditor;
+  if(!editor?.current()||editor.trainer)return;
   const date=document.getElementById('input-free-log-date').value,name=document.getElementById('input-free-log-name').value.trim(),calories=Math.round(Number(document.getElementById('input-free-log-calories').value)||0),notes=document.getElementById('input-free-log-notes').value.trim(),catalogId=document.getElementById('input-free-log-catalog').value,item=FREE_MEAL_CATALOG.items.find(entry=>entry.id===catalogId);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){alert('Informe uma data válida.');return;}if(!name){alert('Descreva a refeição.');return;}if(calories<0||calories>10000){alert('Informe uma estimativa entre 0 e 10.000 kcal.');return;}if(!FREE_MEAL_PENDING_PHOTO){alert('Selecione uma foto da refeição.');return;}
   if(!beginAction('save-free-meal-log','modal-free-meal-log'))return;
-  const owner=MODE==='cloud'?CURRENT_USER?.uid:(CURRENT_USER?.uid||INACTIVE_UID||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER),id=uid(),base=normalizeFreeMealLog({id,userId:owner===LOCAL_GUEST_OWNER?'':owner,date,mealName:name,catalogItemId:item?.id||'',catalogItemName:item?.name||'',portion:item?.portion||'',estimatedCalories:calories,notes,dataUrl:FREE_MEAL_PENDING_PHOTO,createdAtLocal:Date.now(),pendingSync:MODE!=='cloud'});
+  const owner=editor.owner,id=uid(),base=normalizeFreeMealLog({id,userId:owner===LOCAL_GUEST_OWNER?'':owner,date,mealName:name,catalogItemId:item?.id||'',catalogItemName:item?.name||'',portion:item?.portion||'',estimatedCalories:calories,notes,dataUrl:FREE_MEAL_PENDING_PHOTO,createdAtLocal:Date.now(),pendingSync:owner!==LOCAL_GUEST_OWNER});
+  const current=()=>editor===freeMealEditor&&editor.current();
+  const navigation=typeof activeScreenId==='function'?activeScreenId():null;
   try{
-    if(MODE==='cloud'&&CURRENT_USER?.role==='student'){
-      const originalDataUrl=base.dataUrl;
-      let uploadedPath='';
-      try{
-        uploadedPath=await uploadCloudPhoto('freeMealLogs',CURRENT_USER.uid,id,originalDataUrl);
-        const payload={userId:CURRENT_USER.uid,mealName:base.mealName,catalogItemId:base.catalogItemId,catalogItemName:base.catalogItemName,portion:base.portion,estimatedCalories:base.estimatedCalories,notes:base.notes,date:base.date,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
-        if(uploadedPath)payload.photoPath=uploadedPath;else payload.dataUrl=originalDataUrl;
-        await cloudWrite(db.collection('freeMealLogs').doc(id).set(payload),'salvar refeição livre');
-        base.photoPath=uploadedPath;base.dataUrl=uploadedPath?'':originalDataUrl;base.pendingSync=false;
-      }catch(error){
-        if(uploadedPath)await deleteCloudPhoto(uploadedPath);
-        base.photoPath='';base.dataUrl=originalDataUrl;base.pendingSync=true;
-        if(!await queueFreeMealLogLocally(base,CURRENT_USER.uid))throw error;
-        showToast('Registro salvo neste aparelho e pendente de sincronização.',true);
-      }
-    }else if(!await queueFreeMealLogLocally(base,owner))throw new Error('Não foi possível salvar a foto neste aparelho. Libere espaço e tente novamente.');
-    closeModal('modal-free-meal-log');FREE_MEAL_PENDING_PHOTO='';await loadFreeMealLogs(owner);renderFreeMealLogs('free-meal-logs','free-meal-logs-empty',false);showToast(base.pendingSync?'✓ Registro salvo localmente':'✓ Refeição livre registrada');
-  }catch(e){alert(cloudWriteError(e,'salvar a refeição livre'));}
+    if(!await queueFreeMealLogLocally(base,owner))throw Error('Não foi possível guardar a foto neste aparelho. Libere espaço e tente novamente.');
+    if(!current())return;
+    // A confirmação da nuvem pode demorar. O editor fica disponível assim que a cópia local existe.
+    if(FREE_MEAL_PENDING_PHOTO===base.dataUrl&&document.getElementById('input-free-log-date').value===date&&
+      document.getElementById('input-free-log-name').value.trim()===name&&document.getElementById('input-free-log-notes').value.trim()===notes&&
+      document.getElementById('input-free-log-catalog').value===catalogId&&Math.round(Number(document.getElementById('input-free-log-calories').value)||0)===calories){
+      closeModal('modal-free-meal-log');FREE_MEAL_PENDING_PHOTO='';freeMealEditor=null;
+    }
+    showToast(MODE==='local'?'✓ Registro salvo localmente':'Registro salvo neste aparelho e pendente de sincronização.');
+  }catch(e){if(current())alert(e.message||'Não foi possível guardar o registro.');return;}
   finally{endAction('save-free-meal-log','modal-free-meal-log');}
+  const canRefresh=()=>editor.current()&&!freeMealEditor&&(!navigation||activeScreenId()===navigation);
+  try{
+    if(MODE==='cloud')await syncPendingFreeMealLogs(owner,id);
+    if(!canRefresh())return;
+    const confirmed=MODE==='cloud'&&freeMealLocalRows(owner).find(row=>row.id===id)?.pendingSync===false;
+    await loadFreeMealLogs(owner,{sync:false});
+    if(!canRefresh())return;
+    renderFreeMealLogs('free-meal-logs','free-meal-logs-empty',false);
+    if(confirmed)showToast('✓ Refeição livre sincronizada.');
+  }catch{if(canRefresh())showToast('Registro salvo no aparelho. Reabra as refeições para conferir o envio.',true);}
 }
 async function openFreeMealLogView(id,readonly=false){
-  const log=FREE_MEAL_LOGS.find(entry=>entry.id===id);if(!log)return;CUR_FREE_MEAL_LOG_ID=id;FREE_MEAL_VIEW_READONLY=readonly;
-  document.getElementById('free-meal-view-title').textContent=log.mealName;const img=document.getElementById('free-meal-view-photo');img.removeAttribute('src');const src=await resolvePhotoSource(log);if(src)img.src=src;
+  const scope=freeMealList;
+  if(!scope?.current()||scope.trainer!==readonly)return;
+  const log=FREE_MEAL_LOGS.find(entry=>entry.id===id);if(!log)return;
+  const view={scope,log};freeMealView=view;
+  const src=await resolvePhotoSource(log);
+  if(!scope.current()||freeMealList!==scope||freeMealView!==view)return;
+  CUR_FREE_MEAL_LOG_ID=id;FREE_MEAL_VIEW_READONLY=readonly;
+  document.getElementById('free-meal-view-title').textContent=log.mealName;const img=document.getElementById('free-meal-view-photo');img.removeAttribute('src');if(src)img.src=src;
   document.getElementById('free-meal-view-meta').textContent=fmt(log.date)+' · '+(log.estimatedCalories?log.estimatedCalories.toLocaleString('pt-BR')+' kcal aproximadas':'calorias não informadas')+(log.portion?' · '+log.portion:'')+(log.pendingSync?' · pendente de sincronização':'');
   document.getElementById('free-meal-view-notes').textContent=log.notes||'Sem observações.';document.getElementById('btn-delete-free-meal-log').style.display=readonly?'none':'block';openModal('modal-free-meal-view');
 }
 function deleteCurrentFreeMealLog(){
-  if(FREE_MEAL_VIEW_READONLY||!CUR_FREE_MEAL_LOG_ID)return;const id=CUR_FREE_MEAL_LOG_ID,log=FREE_MEAL_LOGS.find(entry=>entry.id===id);if(!log)return;closeModal('modal-free-meal-view');
+  const view=freeMealView,scope=view?.scope;
+  if(!scope?.current()||scope.trainer||FREE_MEAL_VIEW_READONLY||scope!==freeMealList)return;
+  const {log}=view,{id}=log,owner=scope.owner;
+  closeModal('modal-free-meal-view');
   showConfirm('Excluir registro','Apagar esta foto e o registro da refeição livre?',async()=>{
+    if(!scope.current()||view!==freeMealView||scope!==freeMealList)return;
+    if(freeMealSyncFlights.has(owner)){showToast('Aguarde a sincronização da refeição antes de excluir.',true);return;}
     try{
-      if(MODE==='cloud'&&!log.pendingSync){await cloudWrite(db.collection('freeMealLogs').doc(id).delete(),'excluir refeição livre');if(log.photoPath)await deleteCloudPhoto(log.photoPath);}
-      if(log.photoKey)await mediaDelete(log.photoKey);
-      const owner=MODE==='cloud'?CURRENT_USER?.uid:(CURRENT_USER?.uid||INACTIVE_UID||LOCAL_OWNER_UID||LOCAL_GUEST_OWNER),localDb=localFreeMealDbFor(owner);localDb.freeMealLogs=(localDb.freeMealLogs||[]).filter(entry=>entry.id!==id);saveLocalFreeMealDb(owner,localDb);
+      if(MODE==='cloud'&&!log.pendingSync){
+        await cloudWrite(db.collection('freeMealLogs').doc(id).delete(),'excluir refeição livre');
+        if(!scope.current())return;
+        if(log.photoPath===photoStoragePath('freeMealLogs',owner,id))await deleteCloudPhoto(log.photoPath);
+      }
+      if(!scope.current())return;
+      const localDb=localFreeMealDbFor(owner),key='freeMeal/'+owner+'/'+id;
+      const local=(localDb.freeMealLogs||[]).find(entry=>entry.id===id);
+      if(local){
+        localDb.freeMealLogs=localDb.freeMealLogs.filter(entry=>entry.id!==id);
+        if(!saveLocalFreeMealDb(owner,localDb))throw Error('Não foi possível atualizar o aparelho.');
+        if(local.photoKey===key)await mediaDelete(key);
+      }
+      if(!scope.current()||scope!==freeMealList)return;
       FREE_MEAL_LOGS=FREE_MEAL_LOGS.filter(entry=>entry.id!==id);renderFreeMealLogs('free-meal-logs','free-meal-logs-empty',false);
-    }catch(e){alert(cloudWriteError(e,'excluir o registro'));}
+    }catch(e){if(scope.current())alert(cloudWriteError(e,'excluir o registro'));}
   });
 }
 
@@ -7035,6 +7203,7 @@ document.addEventListener('visibilitychange',()=>{
   else if(MUSIC_WAS_PLAYING&&APP_SETTINGS.musicEnabled&&!MUSIC_USER_PAUSED){MUSIC_WAS_PLAYING=false;musicPlay();}
 });
 window.addEventListener('online',()=>{
+  void resumeFreeMealLogs();
   if(!['offline-registered','local-inactive'].includes(ACCESS_MODE))return;
   const cachedUid=CURRENT_USER?.uid||INACTIVE_UID;
   const sameFirebaseSession=!!auth?.currentUser?.uid&&auth.currentUser.uid===cachedUid;
@@ -7042,6 +7211,7 @@ window.addEventListener('online',()=>{
   showToast('Internet disponível. Entre novamente para sincronizar.');
 });
 document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)void resumeFreeMealLogs();
   const offlineAccess=['offline-registered','local-inactive'].includes(ACCESS_MODE),cachedUid=CURRENT_USER?.uid||INACTIVE_UID;
   if(document.visibilityState==='visible'&&offlineAccess&&navigator.onLine!==false&&auth?.currentUser?.uid===cachedUid)startAuthListener();
 });
@@ -7726,6 +7896,7 @@ async function initApp(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initApp,{once:true});
 else queueMicrotask(initApp);
 window.addEventListener('pageshow',event=>{
+  if(event.persisted)void resumeFreeMealLogs();
   if(event.persisted&&document.getElementById('screen-loading')?.classList.contains('active'))showScreen('screen-auth');
 });
 
