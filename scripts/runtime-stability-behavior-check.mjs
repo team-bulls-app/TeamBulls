@@ -22,17 +22,23 @@ const quiet={warn(){},log(){},error(){}};
 // errors with bounded backoff and ignore callbacks from older subscriptions.
 {
  let now=10000,reads=0,unsubscribed=0;const subscriptions=[],timers=new Map();let timerId=0;
- const c={window:{addEventListener(){}},document:{readyState:'loading',hidden:false,addEventListener(){},querySelector:()=>null},navigator:{onLine:true},console:quiet,MODE:'cloud',DIET_DOCUMENT:{plans:[]},CURRENT_USER:{uid:'a',role:'student'},
+ const c={window:{addEventListener(){}},document:{readyState:'loading',hidden:false,addEventListener(){},querySelector:()=>null},navigator:{onLine:true},console:quiet,MODE:'cloud',normalizeDietDocument:data=>({plans:data.plans||[]}),DIET_DOCUMENT:{plans:[]},CURRENT_USER:{uid:'a',role:'student'},
   Date:class extends Date{static now(){return now;}},setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id),
-  db:{collection:()=>({doc:id=>({onSnapshot:(next,error)=>{reads++;const sub={id,next,error};subscriptions.push(sub);return()=>{unsubscribed++;};}})})}};
+  db:{collection:()=>({doc:id=>({onSnapshot:(options,next,error)=>{assert.equal(options.includeMetadataChanges,true);reads++;const sub={id,next,error};subscriptions.push(sub);return()=>{unsubscribed++;};}})})}};
  vm.createContext(c);vm.runInContext(read('student-diet-compact-live-v10_10_23.js'),c);const api=c.window.TeamBullsStudentDietCompact;
  assert(api.sync());assert.equal(reads,1);api.sync();assert.equal(reads,1);
+ c.DIET_DOCUMENT={plans:[{id:'kept'}]};
+ subscriptions[0].next({exists:false,metadata:{fromCache:true}});
+ subscriptions[0].next({exists:true,metadata:{fromCache:false,hasPendingWrites:true},data:()=>({plans:[]})});
+ assert.equal(c.DIET_DOCUMENT.plans[0]?.id,'kept','A partial local snapshot must not clear a previously opened plan');
  subscriptions[0].error({code:'unavailable'});assert.equal(unsubscribed,1);api.sync();assert.equal(reads,1,'No retry storm before cooldown');
  assert.equal(timers.size,1);const retry=[...timers.values()][0];assert.equal(retry.ms,5000);now+=5000;timers.clear();retry.fn();assert.equal(reads,2,'Automatic reconnection after terminal stream error');
  subscriptions[0].error({code:'unavailable'});assert.equal(unsubscribed,1,'Stale error cannot stop a replacement listener');
  subscriptions[1].error({code:'permission-denied'});assert.equal(timers.size,0,'No automatic retries for denied access');
  c.CURRENT_USER={uid:'b',role:'student'};assert(api.sync());assert.equal(reads,3,'Another owner must not inherit cooldown');
  subscriptions[2].next({exists:true,metadata:{fromCache:false},data:()=>({plans:[{id:'latest'}]})});assert.equal(c.DIET_DOCUMENT.plans[0].id,'latest','Recovered listener must still apply server changes');
+ subscriptions[2].next({exists:false,metadata:{fromCache:false,hasPendingWrites:false}});
+ assert.equal(c.DIET_DOCUMENT.plans.length,0,'A confirmed removal is authoritative');
  for(let attempt=0;attempt<4;attempt++){
    subscriptions.at(-1).error({code:'unavailable'});
    if(attempt<3){assert.equal(timers.size,1);const retry=[...timers.values()][0];assert.equal(retry.ms,5000*2**attempt);now+=retry.ms;timers.clear();retry.fn();}

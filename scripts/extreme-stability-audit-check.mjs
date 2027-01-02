@@ -5,7 +5,7 @@ const read=file=>fs.readFileSync(file,'utf8'),core=read('app_v10_10_9_core.js');
 function coreFunction(name){const start=core.indexOf('function '+name+'(');assert(start>=0,name);const line=core.slice(start).split('\n')[0].trimEnd(),prefix=core.slice(start-6,start)==='async '?'async ':'';return prefix+(line.endsWith('}')?line:core.slice(start,core.indexOf('\n}',start)+2));}
 const quiet={warn(){},error(){},log(){}},original=[{id:'w',userId:'s',exercises:[{id:'chair',name:'Cadeira flexora',sessions:[]}]}];
 function home(){
-  const c={CURRENT_USER:{uid:'s',role:'student'},MODE:'cloud',CLOUD_WORKOUTS:structuredClone(original),CLOUD_LOAD_SEQ:0,CLOUD_HOME_FLIGHT:null,HISTORY_BY_NAME:{},console:quiet,
+  const c={auth:{currentUser:{uid:'s'}},AUTH_STATE_REVISION:1,CURRENT_USER:{uid:'s',role:'student'},MODE:'cloud',CLOUD_WORKOUTS:structuredClone(original),CLOUD_LOAD_SEQ:0,CLOUD_HOME_FLIGHT:null,HISTORY_BY_NAME:{},console:quiet,
     reads:[],backups:[],idle:[],incoming:structuredClone(original),cacheExercises:false,cacheWorkouts:false,fail:false,gate:null,
     withTimeout:promise=>promise,warmSessionArchive:async()=>{},loadCloudBackup:()=>[],loadSessionArchive:()=>[],pendingSessionHistory:()=>[],mergeHistorySessions:()=>[],
     hydrateWorkoutSessions:workouts=>workouts,buildHistoryByName:()=>({}),renderHome(){},showToast(){},runWhenIdle:fn=>c.idle.push(fn),hydrateHomeSessions:async()=>{},
@@ -49,9 +49,79 @@ for(const field of ['cacheExercises','cacheWorkouts']){
 {
  const c=home();let release;c.gate=new Promise(resolve=>release=resolve);
  const old=c.loadCloudHome();await Promise.resolve();await Promise.resolve();
- c.CURRENT_USER={uid:'next',role:'student'};c.CLOUD_WORKOUTS=[];c.gate=null;c.incoming=[{id:'next-w',exercises:[]}];
+ c.auth.currentUser={uid:'next'};c.CURRENT_USER={uid:'next',role:'student'};c.CLOUD_WORKOUTS=[];c.gate=null;c.incoming=[{id:'next-w',exercises:[]}];
  await c.loadCloudHome();release();await old;
  assert.equal(c.CLOUD_WORKOUTS[0].userId,'next','A late prior-account response must never replace the next account');
+}
+{
+ const c=home();let release;
+ c.gate=new Promise(resolve=>release=resolve);
+ const old=c.loadCloudHome();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(c.reads.length,2);
+ c.AUTH_STATE_REVISION++;c.gate=null;c.incoming=[{id:'fresh',exercises:[]}];
+ const fresh=c.loadCloudHome();await new Promise(resolve=>setImmediate(resolve));
+ const freshReads=c.reads.length;
+ release();
+ const results=await Promise.all([old,fresh]);
+ assert.equal(freshReads,4,'A sessão renovada não deve esperar pela consulta da sessão anterior.');
+ assert.deepEqual(results,[false,true]);
+ assert.equal(c.backups.length,1,'A consulta antiga não pode gravar sobre o novo plano.');
+ assert.equal(c.idle.length,1);
+ assert.equal(c.CLOUD_WORKOUTS[0].id,'fresh');
+}
+{
+ const c=home();let release;
+ c.gate=new Promise(resolve=>release=resolve);
+ const old=c.loadCloudHome();await new Promise(resolve=>setImmediate(resolve));
+ c.auth.currentUser=null;release();
+ assert.equal(await old,false,'Uma resposta após o encerramento da autenticação não é utilizável.');
+ assert.equal(c.backups.length,0);
+}
+// Delayed history cannot update the archive or resume after a different login.
+for(const phase of ['idle','reading','failed']){
+  const c=home();let respond,fail,archives=0,attempts=0;
+  const result=new Promise((resolve,reject)=>{respond=resolve;fail=reject;});
+  Object.assign(c,{window:{},SESSION_READ_TIMEOUT_MS:6000,saveSessionArchive(){archives++;},
+    sanitizeHistorySession:data=>data,filterDeletedSessions:rows=>rows,refreshVisibleSessionHistory(){}});
+  const structure=c.db.collection;
+  c.db.collection=name=>name!=='sessions'?structure(name):{where:()=>({get(){attempts++;return result;}})};
+  vm.runInContext(['fetchCloudSessions','hydrateHomeSessions'].map(coreFunction).join('\n'),c);
+  assert.equal(await c.loadCloudHome(),true);
+  if(phase==='idle')c.AUTH_STATE_REVISION++;
+  const pending=c.idle[0]();await new Promise(resolve=>setImmediate(resolve));
+  c.AUTH_STATE_REVISION++;
+  if(phase==='failed')fail(new Error('offline'));else respond({docs:[{id:'late',data:()=>({id:'late'})}]});
+  assert.equal(await pending,false);
+  assert.equal(attempts,phase==='idle'?0:1,'Do not read again for a previous session');
+  assert.equal(archives,0);assert.equal(c.backups.length,1);
+}
+{
+  const c=home();c.CLOUD_READ_TIMEOUT_MS=6000;
+  vm.runInContext(coreFunction('queryServerFirst'),c);
+  for(const [metadata,doc,source] of [[{fromCache:true},{},'cache'],[{hasPendingWrites:true},{},'cache'],[{}, {hasPendingWrites:true},'cache'],[{}, {},'server']]){
+    const result=await c.queryServerFirst({get:async()=>({metadata,docs:[{metadata:doc}]})},'treinos');
+    assert.equal(result.source,source);
+  }
+}
+// Opening the diet and receiving a live update must agree about incomplete data.
+{
+  const c=vm.createContext({CURRENT_USER:{uid:'s',role:'student'},LOCAL_OWNER_UID:'s',MODE:'cloud',AUTH_STATE_REVISION:1,
+    LOCAL_DB:{mealPlan:{plans:[{id:'kept'}]}},db:{collection:()=>({doc:()=>({})})},console:quiet,
+    normalizeDietDocument:data=>({plans:data.plans||[]}),caches:[],cacheOwnDietDocument:(_,doc)=>c.caches.push(doc)});
+  vm.runInContext(coreFunction('loadDietDocument'),c);
+  for(const metadata of [{fromCache:true},{fromCache:false,hasPendingWrites:true}]){
+    c.cloudGet=async()=>({exists:false,metadata});
+    assert.equal((await c.loadDietDocument()).plans[0]?.id,'kept');
+    assert.equal(c.caches.length,0);
+  }
+  c.LOCAL_OWNER_UID='other';
+  assert.equal((await c.loadDietDocument()).plans.length,0,'Never read another account’s diet');
+  c.LOCAL_OWNER_UID='s';
+  c.cloudGet=async()=>{c.AUTH_STATE_REVISION++;return{exists:true,data:()=>({plans:[{id:'late'}]})};};
+  await c.loadDietDocument();assert.equal(c.caches.length,0);
+  c.cloudGet=async()=>({exists:false,metadata:{fromCache:false,hasPendingWrites:false}});
+  assert.equal((await c.loadDietDocument()).plans.length,0);
+  assert.equal(c.caches[0].plans.length,0);
 }
 // The trainer reader follows the same partial-cache preservation rule.
 {

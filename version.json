@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2027010203,
-  "revision": "free-meal-recovery-1",
-  "publishedAt": "2027-01-02T13:11:33Z",
+  "build": 2027010204,
+  "revision": "student-resume-1",
+  "publishedAt": "2027-01-02T16:46:14Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "As refeições livres ficam salvas no aparelho antes do envio. O app retoma os registros pendentes na conta certa quando a conexão volta."
+  "message": "Ao recuperar a conexão, você continua na tela aberta. A atualização do treino confere a sessão atual e preserva os dados do aparelho."
 }

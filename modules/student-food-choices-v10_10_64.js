@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsStudentFoodChoices)return;
-  const VERSION='10.10.64-foodchoices19',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
+  const VERSION='10.10.64-foodchoices20',TYPE='food_choice',PREFIX='team_bulls_food_choices_v1_',DIAGNOSTICS_PREFIX='team_bulls_food_choices_diag_v1_';
   const FAVORITES_PREFIX='team_bulls_food_favorites_v1_';
   const drafts=new Map(),errors=new Map(),inflight=new Map(),remote=new Map(),volatile=new Set(),expandedRows=new Set(),interactedRows=new Set(),diagnosticCache=new Map();
   let loaded='',loading=null,epoch=0,loadErrorKey='',loadErrorMessage='';
@@ -341,7 +341,17 @@
     try{return navigator.onLine!==false&&MODE==='cloud'&&!!db&&auth?.currentUser?.uid===uid&&CURRENT_USER?.uid===uid&&CURRENT_USER?.role==='student';}catch(error){return false;}
   }
   const notify=(message,error=false)=>{if(typeof showToast==='function')showToast(message,error);};
-  function paint(){if(context()&&typeof renderMealsList==='function')renderMealsList();}
+  let deferredRefresh=null;
+  const editingPortion=()=>document.activeElement?.matches?.('[data-tb-food-select],[data-tb-food-portions]');
+  function paint(){
+    deferredRefresh=null;
+    if(context()&&typeof renderMealsList==='function')renderMealsList();
+  }
+  function paintAfterRefresh(current){
+    // Substituir o cartão enquanto o seletor ou teclado está aberto perde o foco no iPhone.
+    if(editingPortion()){deferredRefresh=current;return;}
+    paint();
+  }
   function readFavorites(studentUid){
     try{
       const data=JSON.parse(localStorage.getItem(FAVORITES_PREFIX+studentUid)||'null');
@@ -666,8 +676,8 @@
         console.warn('[Team Bulls] Não foi possível confirmar escolhas de alimentos.',error?.code||error?.message);
       }
       if(!current())return false;
-      if(MODE==='cloud'&&navigator.onLine!==false&&!verified){if(loaded!==key)loaded='';paint();return false;}
-      loaded=key;loadErrorKey='';loadErrorMessage='';paint();flush().catch(()=>{});return true;
+      if(MODE==='cloud'&&navigator.onLine!==false&&!verified){if(loaded!==key)loaded='';paintAfterRefresh(current);return false;}
+      loaded=key;loadErrorKey='';loadErrorMessage='';paintAfterRefresh(current);flush().catch(()=>{});return true;
     })().finally(()=>{if(loading?.promise===promise)loading=null;});
     loading={key,session,promise};return promise;
   }
@@ -958,6 +968,16 @@
       const node=details.closest('[data-tb-food-row],[data-tb-food-favorites]'),key=node?.dataset.tbFoodRow||node?.dataset.tbFoodFavorites;if(!key)return;
       if(details.open)expandedRows.add(key);else expandedRows.delete(key);interactedRows.add(key);
     },true);
+    document.addEventListener('focusout',()=>{
+      const pending=deferredRefresh;
+      if(!pending)return;
+      // O clique em Guardar ou Cancelar deve concluir antes do redesenho.
+      setTimeout(()=>{
+        if(pending!==deferredRefresh||editingPortion())return;
+        deferredRefresh=null;
+        if(pending())paint();
+      },180);
+    });
     window.addEventListener('online',()=>{if(context())refresh(true).catch(()=>{});});
     window.addEventListener('storage',event=>{const uid=context()?.studentUid;if(uid&&(event.key===PREFIX+uid||event.key===FAVORITES_PREFIX+uid))paint();});
     paint();

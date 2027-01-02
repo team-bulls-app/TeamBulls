@@ -1711,7 +1711,7 @@ async function enterInactiveLocalMode(profile,{preserveCloud=false}={}){
   return true;
 }
 async function applyProfileGuardSnapshot(state,snapshot){
-  if(PROFILE_GUARD_STATE!==state||!state.active)return;
+  if(PROFILE_GUARD_STATE!==state||!state.active||state.service!==db||CURRENT_USER?.uid!==state.uid)return;
   if(!snapshot.exists){await withTimeout(auth?.signOut?.()||Promise.resolve(),3000,'encerramento de perfil removido').catch(()=>{});return;}
   const next=sanitizeCachedProfile({...snapshot.data(),uid:state.uid},state.uid);if(!next)return;
   cacheUserProfile(next);
@@ -1723,13 +1723,15 @@ async function applyProfileGuardSnapshot(state,snapshot){
     if(next.status==='inactive'&&ACCESS_MODE==='cloud-active')await enterInactiveLocalMode(next,{preserveCloud:true});
   }
 }
-function trustedProfileSnapshot(snapshot){return snapshot?.metadata?.fromCache!==true||navigator.onLine===false;}
+function trustedProfileSnapshot(snapshot){
+  return snapshot?.metadata?.fromCache===false&&snapshot.metadata.hasPendingWrites===false;
+}
 function ensureProfileGuard(userId){
   const uid=String(userId||'');if(!db||!uid)throw new Error('Não foi possível iniciar a leitura do perfil autenticado.');
-  if(PROFILE_GUARD_STATE?.uid===uid&&!PROFILE_GUARD_STATE.error)return PROFILE_GUARD_STATE;
+  if(PROFILE_GUARD_STATE?.uid===uid&&PROFILE_GUARD_STATE.service===db&&!PROFILE_GUARD_STATE.error)return PROFILE_GUARD_STATE;
   stopProfileGuard();
   let resolveFirst,rejectFirst;
-  const state={uid,active:false,unsubscribe:null,snapshot:null,error:false,missingTimer:0,firstSettled:false,
+  const state={uid,service:db,active:false,unsubscribe:null,snapshot:null,error:false,missingTimer:0,firstSettled:false,
     firstSnapshot:new Promise((resolve,reject)=>{resolveFirst=resolve;rejectFirst=reject;})};
   PROFILE_GUARD_STATE=state;
   const settleFirst=(snapshot,error)=>{
@@ -1738,8 +1740,9 @@ function ensureProfileGuard(userId){
     if(error)rejectFirst(error);else resolveFirst(snapshot);
   };
   const receive=async snapshot=>{
-    if(PROFILE_GUARD_STATE!==state)return;
+    if(PROFILE_GUARD_STATE!==state||state.service!==db||state.error)return;
     state.snapshot=snapshot;
+    if(state.missingTimer&&(snapshot.exists||!trustedProfileSnapshot(snapshot))){clearTimeout(state.missingTimer);state.missingTimer=0;}
     globalThis.TeamBullsSessionMonitor?.check?.();
     if(trustedProfileSnapshot(snapshot)){
       if(!state.firstSettled){
@@ -1779,8 +1782,12 @@ function startProfileGuard(userId){
 // descartável nem cancelar o alvo de escuta logo após o cold start.
 async function getUserProfileWithRetry(userId){
   const state=ensureProfileGuard(userId);
-  const snap=await withTimeout(state.firstSnapshot,PROFILE_READ_TIMEOUT_MS,'leitura do perfil');
-  return snap?.exists?snap:null;
+  await withTimeout(state.firstSnapshot,PROFILE_READ_TIMEOUT_MS,'leitura do perfil');
+  // A escuta pode ter recebido outra versão desde a primeira confirmação.
+  if(state!==PROFILE_GUARD_STATE||state.service!==db||state.error||!trustedProfileSnapshot(state.snapshot)){
+    throw new Error('Aguardando confirmação atual do perfil.');
+  }
+  return state.snapshot.exists?state.snapshot:null;
 }
 
 let AUTH_CALLBACK_SEEN=false;
@@ -1791,6 +1798,29 @@ function resumeOfflineProfile(state){
   const user=auth?.currentUser;
   if(PROFILE_GUARD_STATE!==state||!user||user.uid!==state.uid||CURRENT_USER?.uid!==state.uid||ACCESS_MODE!=='offline-registered'||AUTH_PROCESSING_UID)return;
   void handleAuthStateUser(user);
+}
+function resumeStudentWork(uid,current){
+  const screen=document.querySelector?.('.screen.active')?.id;
+  const run=task=>Promise.resolve().then(()=>{
+    if(current()&&ACCESS_MODE==='cloud-active'&&CURRENT_USER?.uid===uid&&CURRENT_USER.role==='student')return task();
+  }).catch(error=>console.warn('Retomada pendente:',error?.code||'offline'));
+  run(()=>window.TeamBullsReportOutbox?.wake?.());
+  run(()=>window.TeamBulls107?.flushPendingMutationSync?.());
+  run(()=>window.TeamBullsStudentFoodChoices?.flush?.());
+  if(screen==='screen-my-quest'){
+    run(()=>{
+      if(typeof openMyQuestionnaires==='function'&&document.querySelector('.screen.active')?.id===screen&&!document.querySelector('.modal-backdrop.open'))return openMyQuestionnaires();
+    });
+  }
+  if(screen!=='screen-meals'&&screen!=='screen-diet-detail')return;
+  if(typeof DIET_CONTEXT==='undefined'||!DIET_CONTEXT||DIET_CONTEXT.trainer||DIET_CONTEXT.local||(DIET_CONTEXT.targetUid&&DIET_CONTEXT.targetUid!==uid))return;
+  if(screen==='screen-diet-detail'){
+    if(typeof MEAL_CTX==='undefined'||MEAL_CTX?.listId!=='diet-meals-list'||MEAL_CTX.canEditContent||(MEAL_CTX.targetUid&&MEAL_CTX.targetUid!==uid))return;
+    MEAL_CTX={...MEAL_CTX,targetUid:uid,canEditContent:false,canToggleDone:true};
+    run(()=>document.querySelector('.screen.active')?.id===screen&&window.TeamBullsStudentFoodChoices?.refresh?.(true));
+  }
+  DIET_CONTEXT={...DIET_CONTEXT,targetUid:uid,trainer:false,local:false};
+  run(()=>window.TeamBullsStudentDietCompact?.sync?.());
 }
 async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
   AUTH_CALLBACK_SEEN=true;
@@ -1816,9 +1846,12 @@ async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
   // liberados depois que o perfil remoto é validado.
   let cachedShellOpened=false;
   try{
-    const keepScreen=preserveStudentScreen&&ACCESS_MODE==='offline-registered'
-      &&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===user.uid;
-    cachedShellOpened=keepScreen||restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
+    const editingOffline=()=>{
+      if(ACCESS_MODE!=='offline-registered'||CURRENT_USER?.role!=='student'||CURRENT_USER.uid!==user.uid)return false;
+      const id=document.querySelector?.('.screen.active')?.id;
+      return id?/^screen-(home|workout|day|exercise|calendar|meals|diet-detail|cardio|free-meals|photos|my-quest|instructions|techniques|settings)$/.test(id):preserveStudentScreen;
+    };
+    cachedShellOpened=editingOffline()||restoreCachedStudentAccess(user,{code:'team-bulls/fast-session'},{silent:true});
     if(navigator.onLine===false){
       if(!cachedShellOpened)bootToAuth('Sem conexão. Entre com uma conta validada neste aparelho para acessar os dados salvos.');
       return;
@@ -1835,6 +1868,8 @@ async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
       bootToAuth('O cadastro desta conta está incompleto. Entre em contato com o treinador.');
       return;
     }
+    // A tela pode ter mudado enquanto o perfil era validado em uma rede lenta.
+    const keepScreen=editingOffline();
     CURRENT_USER={...snap.data(),uid:user.uid};
     if(!['trainer','student'].includes(CURRENT_USER.role)){stopProfileGuard();throw new Error('Perfil sem função válida.');}
     CURRENT_USER.status=CURRENT_USER.status==='inactive'?'inactive':'active';
@@ -1869,6 +1904,7 @@ async function handleAuthStateUser(user,{preserveStudentScreen=false}={}){
 
     const cached=loadCloudBackup(user.uid);
     CLOUD_WORKOUTS=cached;populateHistoryFromWorkouts(cached);renderHome();if(!keepScreen)showScreen('screen-home');startProfileGuard(user.uid);
+    if(keepScreen&&!preserveStudentScreen)resumeStudentWork(user.uid,current);
 
     const hasOffline=hasStoredLocal();
     const hasPending=storageGet('teamms_migration_pending')==='1'&&(!pendingOwner||pendingOwner===user.uid);
@@ -2226,7 +2262,12 @@ function removeSessionFromArchive(userId,sessionId){
   }catch(error){}
 }
 async function queryServerFirst(query,label){
-  try{return{snapshot:await withTimeout(query.get({source:'server'}),CLOUD_READ_TIMEOUT_MS,label),source:'server'};}
+  try{
+    const snapshot=await withTimeout(query.get({source:'server'}),CLOUD_READ_TIMEOUT_MS,label);
+    const partial=snapshot.metadata?.fromCache||snapshot.metadata?.hasPendingWrites
+      ||snapshot.docs.some(doc=>doc.metadata?.hasPendingWrites||doc.metadata?.fromCache);
+    return{snapshot,source:partial?'cache':'server'};
+  }
   catch(serverError){
     try{return{snapshot:await withTimeout(query.get({source:'cache'}),Math.min(3500,CLOUD_READ_TIMEOUT_MS),label+' em cache'),source:'cache',serverError};}
     catch(cacheError){throw serverError;}
@@ -2328,15 +2369,18 @@ function filterDeletedSessions(sessions,userId){
     const ids=new Set((latest?.entries||[]).filter(item=>item.userId===userId).map(item=>String(item.id)));return sessions.filter(item=>!ids.has(String(item.id)));
   }catch(error){return sessions;}
 }
-async function fetchCloudSessions(userId){
+async function fetchCloudSessions(userId,current=()=>true){
   if(CURRENT_USER?.uid===userId&&CURRENT_USER?.role==='student')await window.TeamBullsSessionPerformance?.ready?.(userId);
+  if(!current())throw new Error('Sessão alterada.');
   const query=db.collection('sessions').where('userId','==',userId);
   let result;
   try{result={snapshot:await withTimeout(query.get({source:'server'}),SESSION_READ_TIMEOUT_MS,'histórico de séries'),source:'server'};}
   catch(serverError){
+    if(!current())throw serverError;
     try{result={snapshot:await withTimeout(query.get({source:'cache'}),4500,'histórico de séries em cache'),source:'cache',serverError};}
     catch(cacheError){throw serverError;}
   }
+  if(!current())throw new Error('Sessão alterada.');
   const remote=[];for(const d of result.snapshot.docs){const session=sanitizeHistorySession(d.data(),d.id);if(session){if(d.metadata?.hasPendingWrites!==true){session.syncConfirmed=true;session.pendingSync=false;}remote.push(session);}}
   const sessions=filterDeletedSessions(mergeHistorySessions(pendingSessionHistory(userId),mergeHistorySessions(remote,loadSessionArchive(userId))),userId);
   if(remote.length||result.source==='server')saveSessionArchive(userId,sessions);
@@ -2352,27 +2396,31 @@ async function fetchCloudData(userId){
   const [structure,history]=await Promise.all([fetchCloudStructure(userId),fetchCloudSessions(userId)]);
   return{workouts:hydrateWorkoutSessions(structure.workouts,history.sessions),sessions:history.sessions,remoteSessionCount:history.remoteSessionCount,recoveredSessionCount:history.recoveredSessionCount,sessionSource:history.source};
 }
-async function hydrateHomeSessions(userId,loadSeq){
+async function hydrateHomeSessions(userId,current){
   try{
-    const history=await fetchCloudSessions(userId);
-    if(loadSeq!==CLOUD_LOAD_SEQ||CURRENT_USER?.uid!==userId||MODE!=='cloud')return false;
+    if(!current())return false;
+    const history=await fetchCloudSessions(userId,current);
+    if(!current())return false;
     hydrateWorkoutSessions(CLOUD_WORKOUTS,history.sessions);HISTORY_BY_NAME=buildHistoryByName(history.sessions);saveCloudBackup();renderHome();refreshVisibleSessionHistory('student');
     if(history.recoveredSessionCount>0)showToast(`✓ ${history.recoveredSessionCount} registro${history.recoveredSessionCount===1?'':'s'} recuperado${history.recoveredSessionCount===1?'':'s'} do histórico protegido`);
     return true;
   }catch(error){console.warn('Histórico será mantido pelo arquivo local:',error?.code||error?.message);return false;}
 }
 async function loadCloudHome(){
-  const userId=CURRENT_USER?.uid;if(!userId)return false;
-  if(CLOUD_HOME_FLIGHT?.userId===userId)return CLOUD_HOME_FLIGHT.promise;
-  const flight={userId,promise:null};CLOUD_HOME_FLIGHT=flight;
-  flight.promise=loadCloudHomeOnce().finally(()=>{if(CLOUD_HOME_FLIGHT===flight)CLOUD_HOME_FLIGHT=null;});
+  const userId=CURRENT_USER?.uid,revision=AUTH_STATE_REVISION,service=db,account=auth;
+  const current=()=>MODE==='cloud'&&CURRENT_USER?.role==='student'&&CURRENT_USER.uid===userId
+    &&account===auth&&account?.currentUser?.uid===userId&&db===service&&AUTH_STATE_REVISION===revision;
+  if(!userId||!current())return false;
+  if(CLOUD_HOME_FLIGHT?.current())return CLOUD_HOME_FLIGHT.promise;
+  const flight={current,promise:null};CLOUD_HOME_FLIGHT=flight;
+  flight.promise=loadCloudHomeOnce(current).finally(()=>{if(CLOUD_HOME_FLIGHT===flight)CLOUD_HOME_FLIGHT=null;});
   return flight.promise;
 }
-async function loadCloudHomeOnce(){
-  if(!CURRENT_USER)return false;
+async function loadCloudHomeOnce(current){
   const userId=CURRENT_USER.uid,loadSeq=++CLOUD_LOAD_SEQ;
+  const active=()=>loadSeq===CLOUD_LOAD_SEQ&&current();
   await withTimeout(warmSessionArchive(userId),900,'abrir arquivo local').catch(()=>{});
-  if(loadSeq!==CLOUD_LOAD_SEQ||CURRENT_USER?.uid!==userId||MODE!=='cloud')return false;
+  if(!active())return false;
   // Primeiro mostra o último estado bom sem esperar rede.
   if(!CLOUD_WORKOUTS.length){
     CLOUD_WORKOUTS=loadCloudBackup(userId);const archived=mergeHistorySessions(pendingSessionHistory(userId),loadSessionArchive(userId));if(CLOUD_WORKOUTS.length)hydrateWorkoutSessions(CLOUD_WORKOUTS,archived);HISTORY_BY_NAME=buildHistoryByName(archived);renderHome();
@@ -2380,18 +2428,18 @@ async function loadCloudHomeOnce(){
   if(typeof navigator!=='undefined'&&navigator.onLine===false){renderHome();return false;}
   try{
     const structure=await fetchCloudStructure(userId);
-    if(loadSeq!==CLOUD_LOAD_SEQ||CURRENT_USER?.uid!==userId||MODE!=='cloud')return false;
+    if(!active())return false;
     const archived=mergeHistorySessions(pendingSessionHistory(userId),loadSessionArchive(userId));
     // An incomplete cache is not authoritative evidence that exercises were deleted.
     if(structure.source==='server'||!CLOUD_WORKOUTS.length)CLOUD_WORKOUTS=hydrateWorkoutSessions(structure.workouts,archived);
     else hydrateWorkoutSessions(CLOUD_WORKOUTS,archived);
     HISTORY_BY_NAME=buildHistoryByName(archived);saveCloudBackup();renderHome();
     // Não bloqueia a navegação: histórico e banners são tarefas de fundo.
-    runWhenIdle(()=>hydrateHomeSessions(userId,loadSeq),1800);
+    runWhenIdle(()=>hydrateHomeSessions(userId,active),1800);
     return structure.source==='server';
   }catch(e){
+    if(!active())return false;
     console.error('loadCloudHome error:',e.code,e.message);
-    if(loadSeq!==CLOUD_LOAD_SEQ||CURRENT_USER?.uid!==userId)return false;
     if(!CLOUD_WORKOUTS.length){CLOUD_WORKOUTS=loadCloudBackup(userId);const archived=mergeHistorySessions(pendingSessionHistory(userId),loadSessionArchive(userId));hydrateWorkoutSessions(CLOUD_WORKOUTS,archived);HISTORY_BY_NAME=buildHistoryByName(archived);}
     renderHome();showToast('Sem conexão com o servidor — exibindo os últimos dados salvos.',true);return false;
   }
@@ -2506,6 +2554,7 @@ function getSharedSessions(exerciseOrName,ws){
 }
 function refreshVisibleSessionHistory(role){
   if(role==='student'&&document.getElementById('screen-exercise')?.classList.contains('active')){
+    if(document.getElementById('modal-session')?.classList.contains('open'))return;
     renderExercise();return;
   }
   if(role==='trainer'&&document.getElementById('screen-ts-exercise')?.classList.contains('active')&&VIEW_STUDENT_EXERCISE){
@@ -5167,7 +5216,8 @@ async function submitQuestionnaireAnswers(){
 }
 async function openMyQuestionnaires(){
   if(MODE==='local'){ alert('Relatórios exigem login (recurso do modo nuvem).'); return; }
-  const navigation=beginAsyncNavigation(),studentUid=CURRENT_USER.uid;
+  const visible=document.getElementById('screen-my-quest')?.classList.contains('active');
+  const navigation=visible?NAVIGATION_SEQ:beginAsyncNavigation(),studentUid=CURRENT_USER.uid,revision=AUTH_STATE_REVISION;
   let questionnaires=[],loadError=null;
   try{
     const snap=await cloudGet(db.collection('questionnaires').where('studentId','==',studentUid),'relatórios');
@@ -5179,14 +5229,14 @@ async function openMyQuestionnaires(){
     }
     questionnaires.sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   }catch(e){loadError=e;}
-  if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==studentUid)return;
+  if(!isNavigationCurrent(navigation)||CURRENT_USER?.uid!==studentUid||AUTH_STATE_REVISION!==revision)return;
   if(loadError){
     document.getElementById('my-quest-list').innerHTML='<div class="no-data-inline">Não foi possível consultar seus relatórios. <button class="btn-ghost" onclick="openMyQuestionnaires()">TENTAR NOVAMENTE</button></div>';
-    document.getElementById('my-quest-empty').style.display='none';showScreen('screen-my-quest',navigation);return;
+    document.getElementById('my-quest-empty').style.display='none';if(!visible)showScreen('screen-my-quest',navigation);return;
   }
   MY_QUEST_CACHE=questionnaires;
   renderQuestList(MY_QUEST_CACHE,'my-quest-list','my-quest-empty',false);
-  showScreen('screen-my-quest',navigation);
+  if(!visible)showScreen('screen-my-quest',navigation);
 }
 async function viewQuestionnaire(qid,fromTrainer){
   const cache=fromTrainer?TS_QUEST_CACHE:MY_QUEST_CACHE;
@@ -7970,16 +8020,21 @@ async function loadDietDocument(targetUid=null){
   if(MODE==='local'&&!targetUid)return normalizeDietDocument(LOCAL_DB.mealPlan||{});
   const uidTarget=targetUid||CURRENT_USER?.uid;
   if(!uidTarget)return{plans:[]};
+  const revision=AUTH_STATE_REVISION,viewer=CURRENT_USER?.uid,service=db;
+  const current=()=>revision===AUTH_STATE_REVISION&&CURRENT_USER?.uid===viewer&&service===db;
+  const localPlan=()=>current()&&uidTarget===viewer&&LOCAL_OWNER_UID===viewer&&CURRENT_USER?.role==='student'&&LOCAL_DB?.mealPlan
+    ?normalizeDietDocument(LOCAL_DB.mealPlan):null;
   try{
     const doc=await cloudGet(db.collection('mealPlans').doc(uidTarget),'dietas e suplementos');
+    if(!current())return{plans:[]};
     const normalized=normalizeDietDocument(doc.exists?doc.data():{});
-    if(doc.metadata?.fromCache!==true&&!doc.metadata?.hasPendingWrites)globalThis.TeamBullsPlanHistory?.observeDiet?.(uidTarget,normalized);
+    if(doc.metadata?.fromCache||doc.metadata?.hasPendingWrites)return localPlan()||normalized;
+    globalThis.TeamBullsPlanHistory?.observeDiet?.(uidTarget,normalized);
     cacheOwnDietDocument(uidTarget,normalized);
     return normalized;
   }catch(error){
     console.error('loadDietDocument',error);
-    if(uidTarget===CURRENT_USER?.uid&&LOCAL_DB?.mealPlan)return normalizeDietDocument(LOCAL_DB.mealPlan);
-    return{plans:[]};
+    return localPlan()||{plans:[]};
   }
 }
 async function persistNormalizedDietDocument(document,contextValue){
@@ -8322,7 +8377,16 @@ function renderWeeklyCheckinHistory(items,listId){
 const V102_OPEN_TS_QUEST=openTsQuestionnaires;
 openTsQuestionnaires=async function(){await V102_OPEN_TS_QUEST();if(VIEW_STUDENT){const checkins=await fetchWeeklyCheckins(VIEW_STUDENT.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'ts-weekly-checkin-list');}};
 const V102_OPEN_MY_QUEST=openMyQuestionnaires;
-openMyQuestionnaires=async function(){await V102_OPEN_MY_QUEST();if(CURRENT_USER?.uid){const checkins=await fetchWeeklyCheckins(CURRENT_USER.uid);WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'my-weekly-checkin-list');}};
+openMyQuestionnaires=async function(){
+  const uid=CURRENT_USER?.uid,revision=AUTH_STATE_REVISION;
+  const current=()=>uid&&CURRENT_USER?.uid===uid&&CURRENT_USER.role==='student'&&AUTH_STATE_REVISION===revision
+    &&document.getElementById('screen-my-quest')?.classList.contains('active');
+  await V102_OPEN_MY_QUEST();
+  if(!current())return;
+  const checkins=await fetchWeeklyCheckins(uid);
+  if(!current())return;
+  WEEKLY_CHECKINS=checkins;renderWeeklyCheckinHistory(checkins,'my-weekly-checkin-list');
+};
 async function viewWeeklyCheckin(id){
   const checkin=(WEEKLY_CHECKINS||[]).find(item=>item.id===id);if(!checkin)return;
   document.getElementById('weekly-checkin-view-title').textContent=checkin.requestKind==='manual'?'Relatório extra':'Relatório semanal';

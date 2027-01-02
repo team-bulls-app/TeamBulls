@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__)return;
   window.__TEAM_BULLS_WEEKLY_REPORT_INTEGRITY_1010587__=true;
 
-  const VERSION='10.10.58-weeklyintegrity16';
+  const VERSION='10.10.58-weeklyintegrity17';
   const READ_TIMEOUT=10000;
   const READ_RETRIES=2;
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -29,10 +29,15 @@
   const scheduleToday=()=>typeof reportToday==='function'?reportToday():today();
   const stampMs=value=>{try{if(value?.toMillis)return value.toMillis();if(value?.toDate)return value.toDate().getTime();if(value?.seconds)return Number(value.seconds)*1000;return 0;}catch(error){return 0;}};
   const isoDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?String(value):'';
-  const localStampDate=value=>{try{
-    const date=value?.toDate?.()||(value?.seconds?new Date(Number(value.seconds)*1000):null);
-    if(!(date instanceof Date)||Number.isNaN(date.getTime()))return'';
-    return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');
+  // A abertura parcial também deve usar o dia da agenda, independentemente do fuso do aparelho.
+  let scheduleDay;
+  const scheduleStampDate=value=>{try{
+    if(typeof reportDateFromTimestamp==='function')return reportDateFromTimestamp(value);
+    const ms=stampMs(value);
+    if(!Number.isFinite(ms)||ms<=0)return'';
+    scheduleDay??=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+    const parts=Object.fromEntries(scheduleDay.formatToParts(ms).map(part=>[part.type,part.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day;
   }catch(error){return'';}};
   const timeout=(task,ms=READ_TIMEOUT,label='confirmar relatório semanal')=>new Promise((resolve,reject)=>{
     let settled=false;
@@ -46,7 +51,7 @@
     // entrou no Firestore. Ele corrige históricos em que submittedDate ficou preso
     // no período anterior (ex.: envio feito dia 20 ainda exibido como dia 14).
     return typeof reportDeliveryDate==='function'?reportDeliveryDate(row,'weekly'):
-      localStampDate(row?.createdAt)||isoDate(row?.submittedDate);
+      scheduleStampDate(row?.createdAt)||isoDate(row?.submittedDate);
   }
   function normalizeWeeklyRow(row){
     if(!row||typeof row!=='object')return row;

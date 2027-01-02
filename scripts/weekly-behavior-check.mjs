@@ -14,6 +14,14 @@ const row={id:'a',studentId:'student-a',requestKey:'scheduled:2026-09-14',reques
 const later={...row,id:'b',createdAt:{seconds:new Date('2026-09-20T15:00:00Z').getTime()/1000},photoIds:photos.map(p=>p+'-new')};
 assert.equal(integrity.dedupe([row,later]).length,2,'different submissions with stale requestKey must survive');
 assert.equal(integrity.dedupe([row,later])[0].submittedDate,'2026-09-20');
+function midnight(){
+  for(const [time,date] of [['02:59:59','2026-09-20'],['03:00:00','2026-09-21']]){
+    const entry={...later,writtenReportDate:'2026-09-18',createdAt:{seconds:Date.parse('2026-09-21T'+time+'Z')/1000}};
+    assert.equal(integrity.dedupe([entry])[0].submittedDate,date,'A entrega deve usar a virada do dia em Brasília.');
+    assert.equal(entry.submittedDate,'2026-09-14');
+  }
+}
+midnight();
 assert.equal(integrity.dedupe([row,{...row,id:'copy'}]).length,1);
 assert.equal(integrity.dedupe([{...row,requestKey:''},{...row,id:'copy',requestKey:''}]).length,1);
 assert.equal(integrity.dedupe([row,{...row,id:'other',answers:['Diferente']}]).length,2);
@@ -33,6 +41,7 @@ context.today=()=> '2026-09-22';
 const workflow=read('modules/workflow-controls-v10_10_10.js');
 vm.runInContext(workflow.slice(workflow.indexOf('  function latestScheduledCheckin('),workflow.indexOf("  if(typeof renderWeeklyCheckinCard==='function')")),context);
 integrity.install();
+midnight();
 const next=context.computeCheckinRequest({nextDueDate:'2026-09-14',intervalDays:7},[row,{...later,writtenReportDate:'2026-09-19'}]);
 assert.equal(next.dueDate,'2026-09-27');
 assert.equal(context.computeCheckinRequest({nextDueDate:'2026-09-14',enabled:false},[]),null);

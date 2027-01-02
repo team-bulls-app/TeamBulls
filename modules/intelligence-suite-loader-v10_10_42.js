@@ -1,7 +1,7 @@
 /* Team Bulls v10.10.57 — carregador isolado da suíte de inteligência, progresso e relatórios. */
 'use strict';
 (()=>{
-  const VERSION='10.10.58-intelsuite44';
+  const VERSION='10.10.58-intelsuite45';
   const registeredVersion=String(window.TeamBullsIntelligenceSuiteLoader?.version||'');
   const revision=value=>Number(/-intelsuite(\d+)$/.exec(String(value||''))?.[1]||0);
   if(registeredVersion===VERSION||revision(registeredVersion)>revision(VERSION))return;
@@ -14,7 +14,7 @@
       ['./modules/monthly-report-cycle-v10_10_59.js?v=10.10.59-monthly7',()=>window.TeamBullsMonthlyReports?.version==='10.10.59-monthly7'],
       ['./modules/foreground-write-resilience-v10_10_50.js?v=10.10.50-foregroundwrite5',()=>window.TeamBullsForegroundWriteResilience?.version==='10.10.50-foregroundwrite5'],
       ['./modules/trainer-report-link-recovery-v10_10_51.js?v=10.10.51-reportlink1',()=>window.TeamBullsTrainerReportLinkRecovery?.version==='10.10.51-reportlink1'],
-      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
+      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity17',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity17'],
       ['./modules/trainer-student-report-history-v10_10_55.js?v=10.10.55-studentreports7',()=>window.TeamBullsTrainerStudentReportHistory?.version==='10.10.55-studentreports7'],
       ['./modules/trainer-canonical-inbox-v10_10_58.js?v=10.10.58-canonicalinbox9',()=>window.TeamBullsCanonicalTrainerInbox?.version==='10.10.58-canonicalinbox9'],
       ['./modules/trainer-intelligence-data-v10_10_42.js?v=10.10.66-inteldata10',()=>window.TeamBullsTrainerIntelligenceData?.version==='10.10.66-inteldata10'],
@@ -28,7 +28,7 @@
       ['./modules/student-trainer-activity-bridge-v10_10_47.js?v=10.10.47-activitybridge3',()=>window.TeamBullsStudentTrainerActivityBridge?.version==='10.10.47-activitybridge3'],
       reportOutboxSpec,
       ['./modules/student-report-submit-reconciliation-v10_10_57.js?v=10.10.57-submitstate24',()=>window.TeamBullsStudentReportSubmitReconciliation?.version==='10.10.57-submitstate24'],
-      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity16',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity16'],
+      ['./modules/weekly-report-integrity-v10_10_58.js?v=10.10.58-weeklyintegrity17',()=>window.TeamBullsWeeklyReportIntegrity?.version==='10.10.58-weeklyintegrity17'],
       ['./modules/student-progress-hub-v10_10_42.js?v=10.10.66-studentprogress3',()=>window.TeamBullsStudentProgressHub?.version==='10.10.66-studentprogress3']
     ]
   };
