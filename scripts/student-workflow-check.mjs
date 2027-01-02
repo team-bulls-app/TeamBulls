@@ -143,6 +143,77 @@ vm.runInContext(read('modules/student-training-calendar-v10_10_70.js'),progress)
 const api=progress.window.TeamBullsWorkoutCompletion;
 const storeKey='team_bulls_workout_progress_v2_student';
 const guide=()=>JSON.parse(stored.get(storeKey)||'null')?.guide;
+// Confirmações de treino exigem uma leitura inteira do servidor, na mesma sessão.
+{
+  const uid='student',cycle='w|2026-11-01',id='wcomp_student_w_2026-11-01_1_day';
+  const base={studentUid:uid,workoutId:'w',startDate:workout.startDate};
+  const state={...base,initialWeek:1,docId:'cycle'};
+  const done={...base,week:1,dayId:'day',dayName:'Dia A',completedDate:date};
+  function fixture(withGuide=false){
+    let disk=JSON.stringify({uid,revision:1,states:{[cycle]:state},
+      completions:withGuide?{}:{[id]:{...done,pendingSync:true}},
+      guide:withGuide?{id:'g',uid,cycle,week:1,dayId:'day',date,done:[],deferred:[]}:null});
+    const reads=[],writes=[];
+    const ctx=vm.createContext({...progress,console:{warn(){}},window:{addEventListener(){}},
+      CURRENT_USER:{...progress.CURRENT_USER},auth:{currentUser:{uid}},navigator:{onLine:true},
+      localStorage:{getItem:key=>key===storeKey?disk:null,setItem(key,value){if(key===storeKey)disk=value;}},
+      db:{collection(name){const ref=collection(name);ref.doc=key=>({set:async data=>writes.push({key,data})});return ref;}},
+      cloudGet:async query=>{
+        reads.push(query.filters);
+        assert(query.filters.some(([field,value])=>field==='studentUid'&&value===uid));
+        if(ctx.failure&&query.filters.length>1)throw Object.assign(Error('consulta'),{code:ctx.failure});
+        const isState=query.collection==='workoutCycleStates';
+        const row={id:isState?'cycle':id,data:()=>isState?state:done};
+        const snap={docs:ctx.empty&&!isState?[]:[row]};
+        if(ctx.flag&&!isState)(ctx.child?row:snap).metadata={[ctx.flag]:true};
+        if(ctx.hold)await ctx.hold;
+        return snap;
+      }
+    });
+    vm.runInContext(read('modules/student-training-calendar-v10_10_70.js')
+      .replace('  window.TeamBullsWorkoutCompletion=','  window.loadCycle=loadCycleData;\n  window.TeamBullsWorkoutCompletion='),ctx);
+    return {ctx,api:ctx.window.TeamBullsWorkoutCompletion,load:()=>ctx.window.loadCycle(workout,uid),data:()=>JSON.parse(disk),reads,writes};
+  }
+  const failures=[];
+  for(const flag of ['fromCache','hasPendingWrites']){
+    for(const child of [false,true]){
+      const pos=child?'documento':'consulta';
+      const queued=fixture();
+      Object.assign(queued.ctx,{flag,child});
+      if(await queued.api.syncPending(uid)||!queued.data().completions[id].pendingSync)failures.push(flag+' '+pos+' confirmou uma pendência');
+      queued.ctx.flag=null;
+      assert(await queued.api.syncPending(uid));
+      assert.equal(queued.writes.length,0);
+      assert.equal(queued.api.diagnostics().pending,0);
+      const guided=fixture(true);
+      Object.assign(guided.ctx,{flag,child});
+      if(await guided.load()||!guided.data().guide)failures.push(flag+' '+pos+' encerrou o guia');
+      guided.ctx.flag=null;
+      assert(await guided.load());
+      assert.equal(guided.data().guide,null);
+      if(guided.reads.length!==4)failures.push('falha reutilizada por 60s');
+      await guided.load();
+      if(guided.reads.length>4)failures.push('leitura confirmada repetida');
+    }
+  }
+  for(const failure of ['permission-denied','unauthenticated','unavailable']){
+    const trial=fixture();
+    trial.ctx.failure=failure;
+    if(await trial.api.syncPending(uid)||trial.reads.length!==1)failures.push(failure+' ampliou a consulta');
+  }
+  const absent=fixture();
+  Object.assign(absent.ctx,{flag:'fromCache',empty:true});
+  if(await absent.api.syncPending(uid)||absent.writes.length)failures.push('cache vazio autorizou gravação');
+  absent.ctx.flag=null;
+  assert(await absent.api.syncPending(uid));
+  assert.equal(absent.writes.length,1);
+  const missingIndex=fixture();
+  missingIndex.ctx.failure='failed-precondition';
+  assert(await missingIndex.api.syncPending(uid));
+  assert.equal(missingIndex.reads.length,2);
+  assert.equal(missingIndex.writes.length,0);
+  assert.deepEqual(failures,[]);
+}
 // A cópia local pode continuar gravável mesmo quando não conseguimos lê-la.
 // Não substituir o conteúdo, publicar fila vazia nem confirmar uma sincronização.
 {

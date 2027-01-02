@@ -196,17 +196,34 @@
   function isWeekComplete(workout,week,uid=ownerUid()){
     const days=workoutDays(workout);return days.length>0&&days.every(day=>!!completionFor(workout,week,day,uid));
   }
+  const cycleReadKey=(uid,workout)=>uid+'|'+sessionRevision()+'|'+cycleKey(workout);
+  const confirmedProgress=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
   async function queryStudentRecords(collection,uid,workoutId){
+    const revision=sessionRevision(),service=db;
+    const current=()=>ownProgress(uid)&&revision===sessionRevision()&&mode()==='cloud'&&db===service;
+    const byOwner=service.collection(collection).where('studentUid','==',uid);
     let snapshot;
-    try{snapshot=await cloudGet(db.collection(collection).where('studentUid','==',uid).where('workoutId','==',workoutId),'progresso do treino');}
-    catch(indexError){snapshot=await cloudGet(db.collection(collection).where('studentUid','==',uid),'progresso do treino');}
-    return(snapshot?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).filter(item=>String(item.workoutId||'')===String(workoutId));
+    try{snapshot=await cloudGet(byOwner.where('workoutId','==',workoutId),'progresso do treino');}
+    catch(error){
+      // Só a ausência de índice justifica consultar outros treinos do mesmo aluno.
+      if(!current()||String(error?.code||'').split('/').pop()!=='failed-precondition')throw error;
+      snapshot=await cloudGet(byOwner,'progresso do treino');
+    }
+    // Uma cópia local não confirma nem a entrega nem a ausência do registro.
+    const docs=snapshot?.docs;
+    if(!current()||!confirmedProgress(snapshot)||!Array.isArray(docs)||!docs.every(confirmedProgress)){
+      throw new Error('O servidor ainda não confirmou o progresso do treino.');
+    }
+    const records=docs.map(doc=>({...doc.data(),id:doc.id}));
+    if(records.some(item=>item.studentUid!==uid))throw new Error('Não foi possível confirmar a conta do treino.');
+    return records.filter(item=>String(item.workoutId||'')===String(workoutId));
   }
   function syncPending(uid){
     if(mode()!=='cloud'||!shouldSync(uid)||navigator.onLine===false)return Promise.resolve(false);
-    if(syncFlights.has(uid))return syncFlights.get(uid);
-    const task=syncStudentProgress(uid).finally(()=>syncFlights.delete(uid));
-    syncFlights.set(uid,task);
+    const key=uid+'|'+sessionRevision();
+    if(syncFlights.has(key))return syncFlights.get(key);
+    const task=syncStudentProgress(uid).finally(()=>syncFlights.delete(key));
+    syncFlights.set(key,task);
     return task;
   }
   async function syncStudentProgress(uid){
@@ -251,15 +268,15 @@
     return ok;
   }
   async function loadCycleData(workout,uid=ownerUid()){
-    if(!uid||!workout?.id)return false;
-    const key=uid+'|'+cycleKey(workout);
+    if(!ownProgress(uid)||!workout?.id)return false;
+    const key=cycleReadKey(uid,workout);
     if(cycleLoads.has(key))return cycleLoads.get(key);
     if(Date.now()-(cycleLoadedAt.get(key)||0)<60000)return true;
     const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
-    const current=()=>ownerUid()===uid&&(revision===null||revision===AUTH_STATE_REVISION);
+    const current=()=>ownProgress(uid)&&revision===sessionRevision();
     const promise=(async()=>{
       if(!await ready(uid)||!current())return false;
-      if(mode()!=='cloud'||navigator.onLine===false){cycleLoadedAt.set(key,Date.now());return true;}
+      if(mode()!=='cloud'||navigator.onLine===false)return true;
       try{
         const [states,completions]=await Promise.all([
           queryStudentRecords('workoutCycleStates',uid,workout.id),
@@ -286,13 +303,14 @@
           }
           return true;
         });
-        if(saved==='unavailable')return false;
-        if(current())void syncPending(uid).catch(()=>{});
+        if(saved!=='saved'||!current())return false;
+        cycleLoadedAt.set(key,Date.now());
+        void syncPending(uid).catch(()=>{});
         return true;
       }catch(error){
         console.warn('Falha ao carregar o progresso do ciclo',error);
         return false;
-      }finally{if(current())cycleLoadedAt.set(key,Date.now());}
+      }
     })();
     cycleLoads.set(key,promise);try{return await promise;}finally{cycleLoads.delete(key);}
   }
@@ -384,8 +402,8 @@
       showToast('Conecte-se ao app com sua conta para sincronizar o treino salvo.',true);return false;
     }
     if(button){button.disabled=true;button.textContent='SINCRONIZANDO…';}
-    const synced=await syncPending(uid);
-    if(ownerUid()!==uid)return false;
+    const revision=sessionRevision(),synced=await syncPending(uid);
+    if(revision!==sessionRevision()||!ownProgress(uid))return false;
     for(const key of cycleLoadedAt.keys())if(key.startsWith(uid+'|'))cycleLoadedAt.delete(key);
     if(activeScreenId()==='screen-day')renderStudentDay();
     monthCache.clear();
@@ -1326,10 +1344,10 @@
       ${guide?guidedPanel(guide):`<div class="home-daily-summary-foot">${details||''}</div>${start}`}
       <button class="btn-ghost student-battle-calendar" type="button" onclick="openCalendar()">Calendário de treino e dieta</button>`;
     renderBattleContent(host,content);
-    if(workout&&mode()==='cloud'){
-      const key=uid+'|'+cycleKey(workout);
-      if(!cycleLoads.has(key)&&Date.now()-(cycleLoadedAt.get(key)||0)>=60000)void loadCycleData(workout,uid).then(()=>{
-        if(ownerUid()===uid&&activeScreenId()==='screen-home')refreshHomeSummary();
+    if(workout&&mode()==='cloud'&&navigator.onLine!==false){
+      const key=cycleReadKey(uid,workout);
+      if(!cycleLoads.has(key)&&Date.now()-(cycleLoadedAt.get(key)||0)>=60000)void loadCycleData(workout,uid).then(loaded=>{
+        if(loaded&&ownerUid()===uid&&activeScreenId()==='screen-home')refreshHomeSummary();
       });
     }
   }
@@ -1405,15 +1423,28 @@
   });
   function refreshFromStorage(uid){
     if(!uid||ownerUid()!==uid)return;
+    const revision=sessionRevision();
     void ensureProgress(uid).then(()=>{
-      if(ownerUid()!==uid)return;
+      if(ownerUid()!==uid||revision!==sessionRevision())return;
       monthCache.clear();
       refreshBattleScreens();
       if(activeScreenId()==='screen-calendar')void loadCalendarMonth();
     });
   }
   if(progressChannel)progressChannel.onmessage=event=>refreshFromStorage(event.data);
-  window.addEventListener('pageshow',()=>refreshFromStorage(ownerUid()));
+  function resumeProgress(){
+    const uid=ownerUid(),revision=sessionRevision();
+    if(!uid||document.visibilityState==='hidden')return;
+    // Ler o aparelho imediatamente. Uma volta do segundo plano pode não gerar "online".
+    refreshFromStorage(uid);
+    if(!ownProgress(uid)||mode()!=='cloud'||navigator.onLine===false||!shouldSync(uid))return;
+    void ready(uid).then(async available=>{
+      if(!available||!diagnostics().pending)return;
+      await syncPending(uid);
+      if(ownProgress(uid)&&revision===sessionRevision())refreshBattleScreens();
+    }).catch(()=>{});
+  }
+  window.addEventListener('pageshow',resumeProgress);
   window.TeamBullsWorkoutCompletion=Object.freeze({
     syncItems:()=>{
       const owner=ownerUid();
@@ -1429,5 +1460,9 @@
   });
   if(document.getElementById('screen-day')?.classList.contains('active'))renderStudentDay();
   if(document.getElementById('screen-home')?.classList.contains('active'))refreshHomeSummary();
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){refreshHomeSummary();if(activeScreenId()==='screen-calendar')loadCalendarMonth();}});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState!=='visible')return;
+    if(ownerUid())resumeProgress();
+    else if(activeScreenId()==='screen-calendar')void loadCalendarMonth();
+  });
 })();
