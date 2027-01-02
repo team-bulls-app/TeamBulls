@@ -335,9 +335,10 @@
       try{
         if(navigator.onLine===false||accessMode()!=='offline-registered')return;
         const user=firebaseUser();if(!user||typeof handleAuthStateUser!=='function')return;
-        setPending(true,'reconnect-online');
-        Promise.resolve(handleAuthStateUser(user)).catch(()=>setPending(false,'reconnect-failed'));
-      }catch(error){setPending(false,'reconnect-failed');}
+        // A conta offline já tem uma tela válida. A retomada não bloqueia a entrada.
+        if(processingUid())return;
+        Promise.resolve(handleAuthStateUser(user)).catch(error=>console.warn('Retomada da conexão:',error?.code));
+      }catch(error){console.warn('Retomada da conexão:',error?.code);}
     },650);
   }
 

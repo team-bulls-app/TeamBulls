@@ -4,7 +4,7 @@
   if(window.__TEAM_BULLS_STUDENT_DIET_COMPACT_LIVE_101023__)return;
   window.__TEAM_BULLS_STUDENT_DIET_COMPACT_LIVE_101023__=true;
 
-  const VERSION='10.10.23-dietcompact3';
+  const VERSION='10.10.23-dietcompact4';
   let observer=null;
   let patchFrame=0;
   let dietUnsubscribe=null;
@@ -175,9 +175,11 @@
     stopDietLiveSync();dietUid=nextUid;dietFingerprint=currentDietFingerprint();
     const generation=listenerGeneration;
     try{
-      const unsubscribe=db.collection('mealPlans').doc(nextUid).onSnapshot(snapshot=>{
+      const unsubscribe=db.collection('mealPlans').doc(nextUid).onSnapshot({includeMetadataChanges:true},snapshot=>{
         if(generation!==listenerGeneration||uid()!==nextUid||!cloudStudent())return;
-        if(snapshot.metadata?.fromCache===false)retryAttempts=0;
+        // Uma cópia parcial não pode substituir o último plano confirmado.
+        if(snapshot.metadata?.fromCache!==false||snapshot.metadata.hasPendingWrites)return;
+        retryAttempts=0;
         const normalized=normalizeDietPayload(snapshot.exists?snapshot.data():{});
         const fingerprint=JSON.stringify(normalized);
         if(fingerprint===dietFingerprint||fingerprint===currentDietFingerprint()){dietFingerprint=fingerprint;return;}

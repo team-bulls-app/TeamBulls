@@ -253,23 +253,47 @@ await test('Leitura inicial do perfil mantém um listener e o reutiliza como gua
   vm.runInContext(between(core,'function withTimeout(', '\nfunction cloudGet(')+between(core,'let AUTH_HANDLED=false;', '\nlet AUTH_CALLBACK_SEEN='),context);
   vm.runInContext("getUserProfileWithRetry('trainer-a')",context).then(value=>{result=value;},error=>{result=error;});
   await flush();assert.equal(listenerCount,1);assert.equal(oneShotReads,0,'O cold start não pode abrir um get() que encerra o alvo temporário.');
-  const profile=(fromCache,name='Treinador')=>({exists:true,metadata:{fromCache},data:()=>({role:'trainer',name,status:'active'})});
+  const profile=(fromCache,name='Treinador')=>({exists:true,metadata:{fromCache,hasPendingWrites:false},data:()=>({role:'trainer',name,status:'active'})});
   nextSnapshot(profile(true));await flush();assert.equal(result,undefined,'Cache isolado não deve liberar um perfil online antes da confirmação do servidor.');
   nextSnapshot(profile(false));await flush();assert.equal(result.exists,true);assert.equal(unsubscribeCount,0,'O primeiro snapshot precisa manter a escuta aberta.');
   vm.runInContext("startProfileGuard('trainer-a')",context);await flush();
   assert.equal(listenerCount,1,'A guarda permanente reutiliza a leitura inicial.');assert.equal(unsubscribeCount,0);
   nextSnapshot(profile(false,'Nome atualizado'));await flush();assert.equal(cache.at(-1).name,'Nome atualizado');
+  const latest=await vm.runInContext("getUserProfileWithRetry('trainer-a')",context);
+  assert.equal(latest.data().name,'Nome atualizado');assert.equal(listenerCount,1);
+  await nextSnapshot(profile(true,'Em cache'));
+  await assert.rejects(vm.runInContext("getUserProfileWithRetry('trainer-a')",context),/confirmação atual/);
   vm.runInContext('stopProfileGuard()',context);assert.equal(unsubscribeCount,1,'A escuta só encerra no ciclo normal de saída.');
 });
 
+await test('Cache ou escrita pendente durante queda de rede não validam o perfil',async()=>{
+  let next,result;
+  const context=vm.createContext({navigator:{onLine:true},console:quiet,PROFILE_READ_TIMEOUT_MS:2500,
+    ACCESS_MODE:'cloud-active',setTimeout,clearTimeout,db:{collection:()=>({doc:()=>({onSnapshot(options,fn){next=fn;return()=>{};}})})}});
+  vm.runInContext(between(core,'function withTimeout(', '\nfunction cloudGet(')+between(core,'let AUTH_HANDLED=false;', '\nlet AUTH_CALLBACK_SEEN='),context);
+  const pending=vm.runInContext("getUserProfileWithRetry('same')",context).then(row=>{result=row?.data().role;});
+  const profile=(role,metadata)=>({exists:true,metadata,data:()=>({role})});
+  await next(profile('trainer',{}));await flush();
+  assert.equal(result,undefined,'Uma resposta sem confirmação não libera o perfil.');
+  context.navigator.onLine=false;
+  await next(profile('trainer',{fromCache:true}));await flush();
+  const offline=result;
+  context.navigator.onLine=true;
+  await next(profile('trainer',{fromCache:false,hasPendingWrites:true}));await flush();
+  const unconfirmed=result;
+  await next(profile('student',{fromCache:false,hasPendingWrites:false}));await pending;
+  assert.equal(offline,undefined,'A queda de rede não deve liberar um perfil do cache.');
+  assert.equal(unconfirmed,undefined,'Escritas pendentes não confirmam permissão.');
+  assert.equal(result,'student');
+});
 await test('Perfil criado durante a janela inicial ausente não é rejeitado nem perde o listener',async()=>{
   const time=clock();let nextSnapshot=null,result;
   const context=vm.createContext({...time,ACCESS_MODE:'cloud-active',navigator:{onLine:true},console:quiet,PROFILE_READ_TIMEOUT_MS:2500,
     db:{collection:()=>({doc:()=>({onSnapshot(options,next){nextSnapshot=next;return()=>{};}})})}});
   vm.runInContext(between(core,'function withTimeout(', '\nfunction cloudGet(')+between(core,'let AUTH_HANDLED=false;', '\nlet AUTH_CALLBACK_SEEN='),context);
   vm.runInContext("getUserProfileWithRetry('new-trainer')",context).then(value=>{result=value;},error=>{result=error;});
-  await flush();nextSnapshot({exists:false,metadata:{fromCache:false},data:()=>({})});
-  time.setTimeout(()=>nextSnapshot({exists:true,metadata:{fromCache:false},data:()=>({role:'trainer'})}),150);
+  await flush();nextSnapshot({exists:false,metadata:{fromCache:false,hasPendingWrites:false},data:()=>({})});
+  time.setTimeout(()=>nextSnapshot({exists:true,metadata:{fromCache:false,hasPendingWrites:false},data:()=>({role:'trainer'})}),150);
   await time.until(()=>result!==undefined);
   assert.equal(result.exists,true,'O documento criado logo após Auth deve chegar pela mesma escuta.');
   assert.equal(time.now,150,'A gravação do perfil vence a janela curta de documento ausente.');
@@ -360,6 +384,48 @@ await test('Perfil confirmado após demora recupera os treinos do mesmo aluno',a
   assert.deepEqual(loads,['student-a']);assert.equal(f.context.CLOUD_WORKOUTS[0].id,'local-plan');
 });
 
+await test('Retomada automática mantém a edição do aluno e não duplica a leitura',async()=>{
+  for(const id of ['screen-diet-detail','screen-exercise','screen-my-quest']){
+    const f=authFixture(),loads=[];
+    f.auth.currentUser={uid:'student-a'};
+    Object.assign(f.context,{CURRENT_USER:{uid:'student-a',role:'student',status:'offline'},ACCESS_MODE:'offline-registered',MODE:'local',
+      activeScreenId:()=>id,storageRemove(){},OFFLINE_MODE_KEY:'offline',loadCloudBackup:()=>[{id:'local-plan'}],
+      populateHistoryFromWorkouts(){},hasStoredLocal:()=>false,loadCloudHome:async()=>loads.push(f.context.CURRENT_USER.uid)});
+    f.context.document.getElementById=()=>null;
+    f.context.document.querySelector=selector=>selector==='.screen.active'?{id}:null;
+    f.start();await flush();
+    for(let i=0;i<10;i++)f.start();
+    f.pending.get('student-a').resolve({data:()=>({role:'student',status:'active'})});await flush();
+    assert.equal(f.context.ACCESS_MODE,'cloud-active');
+    assert.equal(f.calls.profiles,1);assert.equal(f.calls.subscribe,1);
+    assert.deepEqual(f.screens,[],'A volta da rede não deve tirar o aluno de '+id);
+    assert.deepEqual(loads,['student-a']);
+  }
+});
+await test('A retomada só preserva telas permitidas, na própria conta e até o fim da espera',async()=>{
+  for(const [previous,initial,atConfirmation,keep] of [
+    ['student-a','screen-trainer','screen-trainer',false],
+    ['student-a','screen-free-meal-catalog','screen-free-meal-catalog',false],
+    ['student-a','screen-ts-diet-detail','screen-ts-diet-detail',false],
+    ['another','screen-diet-detail','screen-diet-detail',false],
+    ['student-a','screen-diet-detail','screen-auth',false],
+    ['student-a','screen-home','screen-my-quest',true]
+  ]){
+    const f=authFixture(),screens=f.screens;
+    let screen=initial,refreshes=0;
+    f.auth.currentUser={uid:'student-a'};
+    Object.assign(f.context,{CURRENT_USER:{uid:previous,role:'student',status:'offline'},ACCESS_MODE:'offline-registered',MODE:'local',
+      storageRemove(){},OFFLINE_MODE_KEY:'offline',loadCloudBackup:()=>[],populateHistoryFromWorkouts(){},
+      openMyQuestionnaires(){refreshes++;},hasStoredLocal:()=>false,loadCloudHome:async()=>true});
+    f.context.document.getElementById=()=>null;
+    f.context.document.querySelector=selector=>selector==='.screen.active'?{id:screen}:null;
+    f.start();await flush();screen=atConfirmation;
+    f.pending.get('student-a').resolve({data:()=>({role:'student',status:'active'})});await flush();
+    assert.deepEqual(screens,keep?[]:['screen-home'],initial+' → '+atConfirmation);
+    assert.equal(refreshes,keep?1:0);
+    assert.equal(f.calls.trainer,0);
+  }
+});
 await test('Script defer inicia o Firebase na primeira abertura com documento interativo',async()=>{
   const scripts=[],calls=[];
   const context=vm.createContext({queueMicrotask,setTimeout,clearTimeout,document:{readyState:'interactive',scripts,
