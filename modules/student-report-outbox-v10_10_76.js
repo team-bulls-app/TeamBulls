@@ -2,7 +2,7 @@
 'use strict';
 (()=>{
   if(window.TeamBullsReportOutbox)return;
-  const version='10.10.76-reportoutbox7';
+  const version='10.10.76-reportoutbox8';
   const source='report-outbox',syncTag='team-bulls-report-outbox';
   const weeklyRetryPolicy=2;
   const storage=()=>window.TeamBullsWorkflowStorage;
@@ -10,8 +10,8 @@
   const online=()=>navigator.onLine!==false;
   const offlineAccount=()=>typeof ACCESS_MODE!=='undefined'&&ACCESS_MODE==='offline-registered'&&!!owner();
   const scope=(uid,id)=>({owner:uid,subject:uid,kind:'delivery',id});
-  const jobs=new Map();
-  let transport=null,timer=0,flight=null,attempts=0,rerun=false;
+  const jobs=new Map(),flights=new Map();
+  let transport=null,timer=0,attempts=0,retryOwner='';
   // A verificação vale para o app. Não regrave seis anexos só para exibir uma espera temporária.
   let verification=null;
   const verificationReason=reason=>reason==='app-check-denied'||reason==='app-check-unavailable';
@@ -101,18 +101,21 @@
     // O mesmo agendamento agrupa a leitura do aviso e da fila, inclusive offline.
     ++paintId;
     clearTimeout(timer);
-    if(flight)rerun=true;
+    if(retryOwner!==uid){attempts=0;retryOwner=uid;}
+    const flight=flights.get(uid);
+    if(flight)flight.rerun=true;
     timer=setTimeout(()=>{
       timer=0;
-      if(!flight&&online()&&owner()&&transport?.active()&&storage())void drain();
+      if(online()&&owner()&&!flights.has(owner())&&transport?.active()&&storage())void drain();
       else void paint().catch(()=>{});
     },0);
   }
 
-  function schedule(){
-    if(!online()||!transport?.active())return;
+  function schedule(uid){
+    if(owner()!==uid||!online()||!transport?.active())return;
+    if(retryOwner!==uid){attempts=0;retryOwner=uid;}
     const delay=Math.min(120000,3000*2**Math.min(attempts++,6));
-    clearTimeout(timer);timer=setTimeout(()=>void drain(),delay);
+    clearTimeout(timer);timer=setTimeout(()=>{if(owner()===uid)void drain();},delay);
   }
 
   function requestBackground(){
@@ -122,10 +125,13 @@
   async function drain(){
     const uid=owner();
     if(!uid||!online()||!transport?.active()||!storage())return false;
-    if(flight)return flight;
+    // Uma conexão suspensa da conta anterior não pode prender a fila de outro aluno.
+    if(flights.has(uid))return flights.get(uid).promise;
+    const flight={rerun:false,promise:null};
     clearTimeout(timer);timer=0;
     let refresh=true;
     const run=async()=>{
+      if(owner()!==uid||!transport?.active()||!online())return false;
       const current=++paintId;
       const result=await snapshot(uid);
       if(owner()!==uid)return false;
@@ -148,7 +154,7 @@
         catch{retry=true;continue;}
         if(owner()!==uid||!transport.active()||!online())break;
         // A lista já viu o trabalho. Uma leitura local interrompida não remove a pendência.
-        if(!job){retry=true;continue;}
+        if(!job||job.owner!==uid||job.id!==row.id||job.source!==source){retry=true;continue;}
         if(!canSend(job))continue;
         try{
           const result=await transport.send(job);
@@ -170,20 +176,22 @@
           }else retry=true;
         }catch{retry=true;}
       }
-      if(retry&&owner()===uid)schedule();
-      else attempts=0;
+      if(owner()===uid){
+        if(retry)schedule(uid);
+        else attempts=0;
+      }
       return delivered;
     };
-    const task=(navigator.locks?.request
-      ?navigator.locks.request(source+'-'+uid,{ifAvailable:true},lock=>{if(lock)return run();schedule();return false;})
-      :run()).catch(()=>{if(owner()===uid)schedule();return false;}).finally(()=>{
-        if(flight===task)flight=null;
-        const repeat=rerun||owner()&&owner()!==uid;
-        rerun=false;
-        if(repeat)wake();else if(refresh)void paint().catch(()=>{});
+    flight.promise=Promise.resolve().then(()=>navigator.locks?.request
+      ?navigator.locks.request(source+'-'+uid,{ifAvailable:true},lock=>{if(lock)return run();schedule(uid);return false;})
+      :run()).catch(()=>{schedule(uid);return false;}).finally(()=>{
+        if(flights.get(uid)!==flight)return;
+        flights.delete(uid);
+        if(owner()!==uid)return;
+        if(flight.rerun)wake();else if(refresh)void paint().catch(()=>{});
       });
-    flight=task;
-    return task;
+    flights.set(uid,flight);
+    return flight.promise;
   }
 
   async function enqueue(uid,kind,reportId,payload,files){
