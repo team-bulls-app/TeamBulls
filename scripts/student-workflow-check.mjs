@@ -143,6 +143,124 @@ vm.runInContext(read('modules/student-training-calendar-v10_10_70.js'),progress)
 const api=progress.window.TeamBullsWorkoutCompletion;
 const storeKey='team_bulls_workout_progress_v2_student';
 const guide=()=>JSON.parse(stored.get(storeKey)||'null')?.guide;
+// Confirmações de treino exigem uma leitura inteira do servidor, na mesma sessão.
+{
+  const uid='student',cycle='w|2026-11-01',id='wcomp_student_w_2026-11-01_1_day';
+  const base={studentUid:uid,workoutId:'w',startDate:workout.startDate};
+  const state={...base,initialWeek:1,docId:'cycle'};
+  const done={...base,week:1,dayId:'day',dayName:'Dia A',completedDate:date};
+  function fixture(withGuide=false){
+    let disk=JSON.stringify({uid,revision:1,states:{[cycle]:state},
+      completions:withGuide?{}:{[id]:{...done,pendingSync:true}},
+      guide:withGuide?{id:'g',uid,cycle,week:1,dayId:'day',date,done:[],deferred:[]}:null});
+    const reads=[],writes=[];
+    const ctx=vm.createContext({...progress,console:{warn(){}},window:{addEventListener(){}},
+      CURRENT_USER:{...progress.CURRENT_USER},auth:{currentUser:{uid}},navigator:{onLine:true},
+      localStorage:{getItem:key=>key===storeKey?disk:null,setItem(key,value){if(key===storeKey)disk=value;}},
+      db:{collection(name){const ref=collection(name);ref.doc=key=>({set:async data=>writes.push({key,data})});return ref;}},
+      cloudGet:async query=>{
+        reads.push(query.filters);
+        assert(query.filters.some(([field,value])=>field==='studentUid'&&value===uid));
+        if(ctx.failure&&query.filters.length>1)throw Object.assign(Error('consulta'),{code:ctx.failure});
+        const isState=query.collection==='workoutCycleStates';
+        const row={id:isState?'cycle':id,data:()=>isState?state:done};
+        const snap={docs:ctx.empty&&!isState?[]:[row]};
+        if(ctx.flag&&!isState)(ctx.child?row:snap).metadata={[ctx.flag]:true};
+        if(ctx.hold)await ctx.hold;
+        return snap;
+      }
+    });
+    vm.runInContext(read('modules/student-training-calendar-v10_10_70.js')
+      .replace('  window.TeamBullsWorkoutCompletion=','  window.loadCycle=loadCycleData;\n  window.TeamBullsWorkoutCompletion='),ctx);
+    return {ctx,api:ctx.window.TeamBullsWorkoutCompletion,load:()=>ctx.window.loadCycle(workout,uid),data:()=>JSON.parse(disk),reads,writes};
+  }
+  const failures=[];
+  for(const flag of ['fromCache','hasPendingWrites']){
+    for(const child of [false,true]){
+      const pos=child?'documento':'consulta';
+      const queued=fixture();
+      Object.assign(queued.ctx,{flag,child});
+      if(await queued.api.syncPending(uid)||!queued.data().completions[id].pendingSync)failures.push(flag+' '+pos+' confirmou uma pendência');
+      queued.ctx.flag=null;
+      assert(await queued.api.syncPending(uid));
+      assert.equal(queued.writes.length,0);
+      assert.equal(queued.api.diagnostics().pending,0);
+      const guided=fixture(true);
+      Object.assign(guided.ctx,{flag,child});
+      if(await guided.load()||!guided.data().guide)failures.push(flag+' '+pos+' encerrou o guia');
+      guided.ctx.flag=null;
+      assert(await guided.load());
+      assert.equal(guided.data().guide,null);
+      if(guided.reads.length!==4)failures.push('falha reutilizada por 60s');
+      await guided.load();
+      if(guided.reads.length>4)failures.push('leitura confirmada repetida');
+    }
+  }
+  for(const failure of ['permission-denied','unauthenticated','unavailable']){
+    const trial=fixture();
+    trial.ctx.failure=failure;
+    if(await trial.api.syncPending(uid)||trial.reads.length!==1)failures.push(failure+' ampliou a consulta');
+  }
+  const absent=fixture();
+  Object.assign(absent.ctx,{flag:'fromCache',empty:true});
+  if(await absent.api.syncPending(uid)||absent.writes.length)failures.push('cache vazio autorizou gravação');
+  absent.ctx.flag=null;
+  assert(await absent.api.syncPending(uid));
+  assert.equal(absent.writes.length,1);
+  const missingIndex=fixture();
+  missingIndex.ctx.failure='failed-precondition';
+  assert(await missingIndex.api.syncPending(uid));
+  assert.equal(missingIndex.reads.length,2);
+  assert.equal(missingIndex.writes.length,0);
+  assert.deepEqual(failures,[]);
+}
+// O treinador só pode usar o calendário confirmado do aluno aberto na sessão.
+{
+  const month='2026-11-15',calls=[];
+  let failure='cache';
+  const summary={},grid={querySelectorAll:()=>[]};
+  const ctx=vm.createContext({...progress,console:{warn(){}},window:{addEventListener(){}},
+    CURRENT_USER:{uid:'coach',role:'trainer'},auth:{currentUser:{uid:'coach'}},VIEW_STUDENT:{uid:'student',workouts:[]},
+    CAL_YEAR:2026,CAL_MONTH:10,activeScreenId:()=>'screen-calendar',
+    LOCAL_DB:{freeMealLogs:[{date:month,mealName:'de outra conta'}]},
+    document:{...progress.document,getElementById:id=>id==='cal-grid'?grid:id==='cal-summary'?summary:null},
+    normalizeDietDocument:()=>({plans:[]}),db:{collection:name=>name==='mealPlans'?{doc:id=>({id})}:collection(name)},addDaysIso:iso=>new Date(Date.parse(iso)+86400000).toISOString().slice(0,10),
+    renderCalendar(){},localStorage:{getItem:key=>key===storeKey?JSON.stringify({uid:'student',revision:1,states:{},
+      completions:{local:{studentUid:'student',dayName:'Progresso local',week:1,completedDate:month,pendingSync:true}}}):null},
+    cloudGet:async query=>{
+      if(!query.collection)return {id:query.id,exists:false};
+      calls.push(query);
+      if(query.collection!=='mealCompletions')return {docs:[]};
+      if(failure==='permission-denied'||failure==='unavailable')throw Object.assign(Error('leitura'),{code:failure});
+      const doc={id:'m',data:()=>({studentUid:failure==='wrong-owner'?'other':'student',date:month,mealId:'m'})};
+      if(failure==='pending')doc.metadata={hasPendingWrites:true};
+      return {docs:[doc],metadata:{fromCache:failure==='cache'}};
+    }
+  });
+  vm.runInContext(read('modules/student-training-calendar-v10_10_70.js')
+    .replace('  window.TeamBullsWorkoutCompletion=','  window.loadMonth=loadCalendarMonth;\n  window.TeamBullsWorkoutCompletion='),ctx);
+  const events=()=>ctx.getCalendarMonthData(2026,10)[month]||[];
+  for(const reason of ['cache','pending','unavailable','permission-denied','wrong-owner']){
+    ctx.AUTH_STATE_REVISION++;failure=reason;
+    const before=calls.length;
+    await ctx.window.loadMonth();
+    assert.equal(events().length,0,'Não importar dados deste aparelho nem leituras não confirmadas no painel do treinador');
+    assert.match(summary.textContent,/incompleto|Acesso não confirmado/);
+    assert.equal(calls.length-before,4,'Uma falha de rede ou permissão não autoriza consultar o histórico inteiro');
+    failure='';
+    await ctx.window.loadMonth();
+    assert.equal(events().length,1);
+    assert.equal(events()[0].mealId,'m');
+    assert.match(summary.textContent,/1 dia com alimentação/);
+    await ctx.window.loadMonth();
+    assert.equal(calls.length-before,8,'Reutilizar somente o mês confirmado');
+  }
+  ctx.auth.currentUser=null;
+  assert.equal(events().length,0);
+  const before=calls.length;
+  await ctx.window.loadMonth();
+  assert.equal(calls.length,before);
+}
 // A cópia local pode continuar gravável mesmo quando não conseguimos lê-la.
 // Não substituir o conteúdo, publicar fila vazia nem confirmar uma sincronização.
 {

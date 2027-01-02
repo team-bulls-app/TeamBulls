@@ -196,17 +196,34 @@
   function isWeekComplete(workout,week,uid=ownerUid()){
     const days=workoutDays(workout);return days.length>0&&days.every(day=>!!completionFor(workout,week,day,uid));
   }
+  const cycleReadKey=(uid,workout)=>uid+'|'+sessionRevision()+'|'+cycleKey(workout);
+  const confirmedProgress=snapshot=>!!snapshot&&!snapshot.metadata?.fromCache&&!snapshot.metadata?.hasPendingWrites;
   async function queryStudentRecords(collection,uid,workoutId){
+    const revision=sessionRevision(),service=db;
+    const current=()=>ownProgress(uid)&&revision===sessionRevision()&&mode()==='cloud'&&db===service;
+    const byOwner=service.collection(collection).where('studentUid','==',uid);
     let snapshot;
-    try{snapshot=await cloudGet(db.collection(collection).where('studentUid','==',uid).where('workoutId','==',workoutId),'progresso do treino');}
-    catch(indexError){snapshot=await cloudGet(db.collection(collection).where('studentUid','==',uid),'progresso do treino');}
-    return(snapshot?.docs||[]).map(doc=>({...doc.data(),id:doc.id})).filter(item=>String(item.workoutId||'')===String(workoutId));
+    try{snapshot=await cloudGet(byOwner.where('workoutId','==',workoutId),'progresso do treino');}
+    catch(error){
+      // Só a ausência de índice justifica consultar outros treinos do mesmo aluno.
+      if(!current()||String(error?.code||'').split('/').pop()!=='failed-precondition')throw error;
+      snapshot=await cloudGet(byOwner,'progresso do treino');
+    }
+    // Uma cópia local não confirma nem a entrega nem a ausência do registro.
+    const docs=snapshot?.docs;
+    if(!current()||!confirmedProgress(snapshot)||!Array.isArray(docs)||!docs.every(confirmedProgress)){
+      throw new Error('O servidor ainda não confirmou o progresso do treino.');
+    }
+    const records=docs.map(doc=>({...doc.data(),id:doc.id}));
+    if(records.some(item=>item.studentUid!==uid))throw new Error('Não foi possível confirmar a conta do treino.');
+    return records.filter(item=>String(item.workoutId||'')===String(workoutId));
   }
   function syncPending(uid){
     if(mode()!=='cloud'||!shouldSync(uid)||navigator.onLine===false)return Promise.resolve(false);
-    if(syncFlights.has(uid))return syncFlights.get(uid);
-    const task=syncStudentProgress(uid).finally(()=>syncFlights.delete(uid));
-    syncFlights.set(uid,task);
+    const key=uid+'|'+sessionRevision();
+    if(syncFlights.has(key))return syncFlights.get(key);
+    const task=syncStudentProgress(uid).finally(()=>syncFlights.delete(key));
+    syncFlights.set(key,task);
     return task;
   }
   async function syncStudentProgress(uid){
@@ -251,15 +268,15 @@
     return ok;
   }
   async function loadCycleData(workout,uid=ownerUid()){
-    if(!uid||!workout?.id)return false;
-    const key=uid+'|'+cycleKey(workout);
+    if(!ownProgress(uid)||!workout?.id)return false;
+    const key=cycleReadKey(uid,workout);
     if(cycleLoads.has(key))return cycleLoads.get(key);
     if(Date.now()-(cycleLoadedAt.get(key)||0)<60000)return true;
     const revision=typeof AUTH_STATE_REVISION==='number'?AUTH_STATE_REVISION:null;
-    const current=()=>ownerUid()===uid&&(revision===null||revision===AUTH_STATE_REVISION);
+    const current=()=>ownProgress(uid)&&revision===sessionRevision();
     const promise=(async()=>{
       if(!await ready(uid)||!current())return false;
-      if(mode()!=='cloud'||navigator.onLine===false){cycleLoadedAt.set(key,Date.now());return true;}
+      if(mode()!=='cloud'||navigator.onLine===false)return true;
       try{
         const [states,completions]=await Promise.all([
           queryStudentRecords('workoutCycleStates',uid,workout.id),
@@ -286,13 +303,14 @@
           }
           return true;
         });
-        if(saved==='unavailable')return false;
-        if(current())void syncPending(uid).catch(()=>{});
+        if(saved!=='saved'||!current())return false;
+        cycleLoadedAt.set(key,Date.now());
+        void syncPending(uid).catch(()=>{});
         return true;
       }catch(error){
         console.warn('Falha ao carregar o progresso do ciclo',error);
         return false;
-      }finally{if(current())cycleLoadedAt.set(key,Date.now());}
+      }
     })();
     cycleLoads.set(key,promise);try{return await promise;}finally{cycleLoads.delete(key);}
   }
@@ -384,8 +402,8 @@
       showToast('Conecte-se ao app com sua conta para sincronizar o treino salvo.',true);return false;
     }
     if(button){button.disabled=true;button.textContent='SINCRONIZANDO…';}
-    const synced=await syncPending(uid);
-    if(ownerUid()!==uid)return false;
+    const revision=sessionRevision(),synced=await syncPending(uid);
+    if(revision!==sessionRevision()||!ownProgress(uid))return false;
     for(const key of cycleLoadedAt.keys())if(key.startsWith(uid+'|'))cycleLoadedAt.delete(key);
     if(activeScreenId()==='screen-day')renderStudentDay();
     monthCache.clear();
@@ -1140,9 +1158,14 @@
   if(originalRenderTsDay)renderTsDay=function(){const result=originalRenderTsDay.apply(this,arguments);document.getElementById('student-workout-completion')?.replaceChildren();return result;};
 
   function monthKey(year,month){return String(year)+'-'+String(month+1).padStart(2,'0');}
-  const calendarCacheKey=(year,month)=>JSON.stringify([currentUser()?.uid||'',currentUser()?.role||'',calendarUid(),monthKey(year,month)]);
-  function cacheCalendarMonth(key,events){
-    monthCache.set(key,events);
+  const calendarCacheKey=(year,month)=>JSON.stringify([mode(),sessionRevision(),currentUser()?.uid||'',currentUser()?.role||'',calendarUid(),monthKey(year,month)]);
+  function canReadCalendar(){
+    const user=currentUser();
+    if(mode()==='local')return user?.role!=='trainer';
+    return mode()==='cloud'&&!!calendarUid()&&!!user?.uid&&typeof auth!=='undefined'&&auth?.currentUser?.uid===user.uid;
+  }
+  function cacheCalendarMonth(key,events,status='complete'){
+    monthCache.set(key,{events,status});
     if(monthCache.size>6)monthCache.delete(monthCache.keys().next().value);
   }
   function monthBounds(year,month){const start=monthKey(year,month)+'-01',last=new Date(year,month+1,0).getDate();return{start,end:monthKey(year,month)+'-'+String(last).padStart(2,'0'),prefix:monthKey(year,month)};}
@@ -1156,6 +1179,7 @@
     return days;
   }
   function localCalendarFoodEvents(uid,year,month){
+    if(currentUser()?.role==='trainer'||uid!==ownerUid())return {};
     const {prefix}=monthBounds(year,month),events={},meals=[];
     if(mode()==='local'||CURRENT_USER?.uid===uid){
       const diet=LOCAL_DB?.mealPlan;
@@ -1173,17 +1197,34 @@
     return names;
   }
   async function queryMonth(collection,ownerField,uid,start,end,label,dateField='date'){
-    try{return(await cloudGet(db.collection(collection).where(ownerField,'==',uid).where(dateField,'>=',start).where(dateField,'<=',end),label)).docs||[];}
-    catch(rangeError){try{return(await cloudGet(db.collection(collection).where(ownerField,'==',uid),label)).docs||[];}catch(error){console.warn(label+' indisponível',error);return[];}}
+    const revision=sessionRevision(),service=db,owner=service.collection(collection).where(ownerField,'==',uid);
+    const current=()=>canReadCalendar()&&calendarUid()===uid&&revision===sessionRevision()&&service===db;
+    let snapshot;
+    try{snapshot=await cloudGet(owner.where(dateField,'>=',start).where(dateField,'<=',end),label);}
+    catch(error){
+      if(!current()||String(error?.code||'').split('/').pop()!=='failed-precondition')throw error;
+      snapshot=await cloudGet(owner,label);
+    }
+    const docs=snapshot?.docs;
+    if(!current()||!confirmedProgress(snapshot)||!Array.isArray(docs)||!docs.every(confirmedProgress))throw Error('Mês não confirmado');
+    if(docs.some(doc=>doc.data()?.[ownerField]!==uid))throw Object.assign(Error('Aluno divergente'),{code:'permission-denied'});
+    return docs;
+  }
+  async function readCalendarDiet(uid){
+    // A leitura usual da dieta pode voltar à cópia local sem informar a falha.
+    const doc=await cloudGet(db.collection('mealPlans').doc(uid),'dieta do calendário');
+    if(!confirmedProgress(doc)||doc.id!==uid)throw Error('Dieta não confirmada');
+    return normalizeDietDocument(doc.exists?doc.data():{});
   }
   async function loadCalendarMonth(){
     if(typeof CAL_YEAR==='undefined'||typeof CAL_MONTH==='undefined')return;
     const seq=++calendarLoadSeq,year=CAL_YEAR,month=CAL_MONTH,uid=calendarUid(),key=calendarCacheKey(year,month),{start,end,prefix}=monthBounds(year,month);
     const current=()=>activeScreenId()==='screen-calendar'&&seq===calendarLoadSeq&&year===CAL_YEAR&&month===CAL_MONTH&&key===calendarCacheKey(year,month);
     if(!uid){if(currentUser()?.role==='trainer')showToast('Abra o arquivo de um aluno para ver o calendário.',true);return;}
-    if(monthCache.has(key)){renderCalendar();return;}
-    await ensureProgress(uid);
-    if(!current())return;
+    if(!canReadCalendar()){monthCache.clear();if(current())renderCalendar();return;}
+    if(monthCache.get(key)?.status==='complete'){renderCalendar();return;}
+    if(currentUser()?.role!=='trainer')await ensureProgress(uid);
+    if(!current()||!canReadCalendar())return;
     const events=localCalendarFoodEvents(uid,year,month);
     if(mode()!=='cloud'||!currentUser()?.uid){
       const plan=await loadDietDocument().catch(()=>null);
@@ -1191,15 +1232,19 @@
       addDietCalendarEvents(events,plan,start,end);
       cacheCalendarMonth(key,events);renderCalendar();return;
     }
+    let partial=false;
+    const denied=error=>/(?:permission-denied|unauthenticated)$/.test(String(error?.code||''));
+    const recover=error=>{if(denied(error))throw error;partial=true;return [];};
+    const read=(...args)=>queryMonth(...args).catch(recover);
     try{
       const [mealDocs,freeDocs,completionDocs,workoutDocs,dietDocument]=await Promise.all([
-        queryMonth('mealCompletions','studentUid',uid,start,end,'refeições do calendário'),
-        queryMonth('freeMealLogs','userId',uid,start,end,'refeições livres do calendário'),
-        queryMonth('workoutCompletions','studentUid',uid,start,end,'treinos concluídos do calendário','completedDate'),
-        queryMonth('sessions','userId',uid,start,end,'sessões do calendário'),
-        loadDietDocument(uid).catch(()=>null)
+        read('mealCompletions','studentUid',uid,start,end,'refeições do calendário'),
+        read('freeMealLogs','userId',uid,start,end,'refeições livres do calendário'),
+        read('workoutCompletions','studentUid',uid,start,end,'treinos concluídos do calendário','completedDate'),
+        read('sessions','userId',uid,start,end,'sessões do calendário'),
+        readCalendarDiet(uid).catch(error=>{recover(error);return null;})
       ]);
-      if(!current())return;
+      if(!current()||!canReadCalendar())return;
       addDietCalendarEvents(events,dietDocument,start,end);
       const mealNames=mealNameMap(dietDocument);
       for(const doc of mealDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||item.recordType==='food_choice')continue;pushUniqueEvent(events,date,{kind:'food',label:'Refeição concluída',detail:mealNames.get(String(item.mealId||''))||'Refeição',mealId:item.mealId});}
@@ -1208,11 +1253,17 @@
       const localSessions=new Set(Object.values(calendarTrainingEvents(year,month)).flat().map(entry=>entry.sessionId));
       const workouts=new Map(calendarWorkouts().map(workout=>[String(workout.id),workout]));
       for(const doc of workoutDocs){const item=doc.data(),date=String(item.date||'');if(!date.startsWith(prefix)||localSessions.has(doc.id))continue;const workout=workouts.get(String(item.workoutId));const exercise=workout?.exercises?.find(value=>String(value.id)===String(item.exerciseId));if(!exercise)continue;pushUniqueEvent(events,date,{kind:'training',workoutId:workout.id,exerciseId:exercise.id,sessionId:doc.id,dayName:item.dayName||exercise.dayName||'Treino geral',exerciseName:item.exerciseName||exercise.name,workoutName:workout.name,workoutColor:workout.color,sets:Array.isArray(item.sets)?item.sets:[]});}
-      cacheCalendarMonth(key,events);renderCalendar();
-    }catch(error){if(current()){cacheCalendarMonth(key,events);renderCalendar();}}
+      cacheCalendarMonth(key,events,partial?'partial':'complete');renderCalendar();
+    }catch(error){
+      if(!current())return;
+      if(denied(error))monthCache.clear();
+      cacheCalendarMonth(key,{},denied(error)?'denied':'partial');renderCalendar();
+    }
   }
   function getCalendarMonthDataWithFood(year,month){
-    const data=calendarTrainingEvents(year,month),events=monthCache.get(calendarCacheKey(year,month))||{};
+    const cached=monthCache.get(calendarCacheKey(year,month));
+    if(!canReadCalendar()||cached?.status==='denied'||(currentUser()?.role==='trainer'&&!cached))return {};
+    const data=calendarTrainingEvents(year,month),events=cached?.events||{};
     for(const [date,items] of Object.entries(events))data[date]=[...(data[date]||[]),...items];return data;
   }
   function renderCalendarMarkers(){
@@ -1227,6 +1278,10 @@
       }
     });
     const dates=Object.entries(data),training=dates.filter(([,items])=>items.some(item=>item.kind==='training'||item.kind==='completion')).length,food=dates.filter(([,items])=>items.some(item=>item.kind==='food')).length,summary=document.getElementById('cal-summary');
+    const month=monthCache.get(calendarCacheKey(CAL_YEAR,CAL_MONTH));
+    if(summary&&(!canReadCalendar()||month?.status==='denied')){summary.textContent='Acesso não confirmado. Reabra o calendário.';return;}
+    if(summary&&month?.status==='partial'){summary.textContent='Calendário incompleto. Confira a conexão e reabra o mês.';return;}
+    if(summary&&mode()==='cloud'&&!month){summary.textContent='Conferindo o mês…';return;}
     if(summary)summary.textContent=training||food?[`${training} ${training===1?'dia com treino':'dias com treino'}`,`${food} ${food===1?'dia com alimentação':'dias com alimentação'}`].filter((_,index)=>index===0?training>0:food>0).join(' · '):'Nenhum registro de treino ou alimentação neste mês';
   }
   const baseRenderCalendar=typeof renderCalendar==='function'?renderCalendar:null;
@@ -1260,7 +1315,7 @@
     const user=currentUser();if(user?.role==='trainer'&&!trainerTargetUid()){showToast('Abra o arquivo de um aluno para ver o calendário.',true);return;}
     calendarReturn=user?.role==='trainer'?'trainer-student':'home';const currentDate=new Date();monthCache.delete(calendarCacheKey(currentDate.getFullYear(),currentDate.getMonth()));
     if(baseOpenCalendar)baseOpenCalendar.apply(this,arguments);loadCalendarMonth();
-    const title=document.querySelector('#screen-calendar .header-title');if(title&&user?.role==='trainer')title.textContent='CALENDÁRIO · '+String(VIEW_STUDENT?.name||'ALUNO');
+    const title=document.querySelector('#screen-calendar .header-title');if(title)title.textContent=user?.role==='trainer'?'CALENDÁRIO · '+String(VIEW_STUDENT?.name||'ALUNO'):'CALENDÁRIO';
   };
   const baseShiftMonth=typeof calShiftMonth==='function'?calShiftMonth:null;
   if(baseShiftMonth)calShiftMonth=function(delta){const result=baseShiftMonth.apply(this,arguments);loadCalendarMonth();return result;};
@@ -1326,10 +1381,10 @@
       ${guide?guidedPanel(guide):`<div class="home-daily-summary-foot">${details||''}</div>${start}`}
       <button class="btn-ghost student-battle-calendar" type="button" onclick="openCalendar()">Calendário de treino e dieta</button>`;
     renderBattleContent(host,content);
-    if(workout&&mode()==='cloud'){
-      const key=uid+'|'+cycleKey(workout);
-      if(!cycleLoads.has(key)&&Date.now()-(cycleLoadedAt.get(key)||0)>=60000)void loadCycleData(workout,uid).then(()=>{
-        if(ownerUid()===uid&&activeScreenId()==='screen-home')refreshHomeSummary();
+    if(workout&&mode()==='cloud'&&navigator.onLine!==false){
+      const key=cycleReadKey(uid,workout);
+      if(!cycleLoads.has(key)&&Date.now()-(cycleLoadedAt.get(key)||0)>=60000)void loadCycleData(workout,uid).then(loaded=>{
+        if(loaded&&ownerUid()===uid&&activeScreenId()==='screen-home')refreshHomeSummary();
       });
     }
   }
@@ -1390,6 +1445,8 @@
     if(id==='screen-workout'){markDayFolders();if(!snapshots.has(ownerUid()))refreshFromStorage(ownerUid());}
     if(id==='screen-workout-library'){renderLibraryGuide();if(!snapshots.has(ownerUid()))refreshFromStorage(ownerUid());}
     if(id==='screen-auth'){
+      monthCache.clear();
+      calendarLoadSeq++;
       const home=document.getElementById('home-daily-summary');
       if(home){home.replaceChildren();battleContent.delete(home);}
       renderStudentScheduleNotice(null,null,'');
@@ -1405,15 +1462,35 @@
   });
   function refreshFromStorage(uid){
     if(!uid||ownerUid()!==uid)return;
+    const revision=sessionRevision();
     void ensureProgress(uid).then(()=>{
-      if(ownerUid()!==uid)return;
+      if(ownerUid()!==uid||revision!==sessionRevision())return;
       monthCache.clear();
       refreshBattleScreens();
       if(activeScreenId()==='screen-calendar')void loadCalendarMonth();
     });
   }
   if(progressChannel)progressChannel.onmessage=event=>refreshFromStorage(event.data);
-  window.addEventListener('pageshow',()=>refreshFromStorage(ownerUid()));
+  function resumeProgress(){
+    const uid=ownerUid(),revision=sessionRevision();
+    if(document.visibilityState==='hidden')return;
+    if(!uid){
+      if(activeScreenId()==='screen-calendar'&&trainerTargetUid()){
+        monthCache.delete(calendarCacheKey(CAL_YEAR,CAL_MONTH));
+        void loadCalendarMonth();
+      }
+      return;
+    }
+    // Ler o aparelho imediatamente. Uma volta do segundo plano pode não gerar "online".
+    refreshFromStorage(uid);
+    if(!ownProgress(uid)||mode()!=='cloud'||navigator.onLine===false||!shouldSync(uid))return;
+    void ready(uid).then(async available=>{
+      if(!available||!diagnostics().pending)return;
+      await syncPending(uid);
+      if(ownProgress(uid)&&revision===sessionRevision())refreshBattleScreens();
+    }).catch(()=>{});
+  }
+  window.addEventListener('pageshow',resumeProgress);
   window.TeamBullsWorkoutCompletion=Object.freeze({
     syncItems:()=>{
       const owner=ownerUid();
@@ -1429,5 +1506,9 @@
   });
   if(document.getElementById('screen-day')?.classList.contains('active'))renderStudentDay();
   if(document.getElementById('screen-home')?.classList.contains('active'))refreshHomeSummary();
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){refreshHomeSummary();if(activeScreenId()==='screen-calendar')loadCalendarMonth();}});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState!=='visible')return;
+    if(ownerUid())resumeProgress();
+    else if(activeScreenId()==='screen-calendar')void loadCalendarMonth();
+  });
 })();

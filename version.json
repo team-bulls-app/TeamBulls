@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2027010102,
-  "revision": "food-draft-recovery-1",
-  "publishedAt": "2027-01-01T22:11:13Z",
+  "build": 2027010201,
+  "revision": "workout-confirmation-1",
+  "publishedAt": "2027-01-02T03:15:52Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "As escolhas da dieta permanecem no aparelho se a consulta falhar. Os rascunhos tentam recuperar fotos interrompidas e retomar o backup quando a conexão volta."
+  "message": "Ao voltar ao app, as conclusões pendentes de treino voltam a sincronizar. O treino guiado permanece aberto se faltar confirmação do servidor."
 }

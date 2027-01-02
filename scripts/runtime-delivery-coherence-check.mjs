@@ -63,7 +63,7 @@ assert((index.match(new RegExp(recoveredCoreRef.replace(/[.*+?^${}()|[\]\\]/g,'\
 assert(updater.includes(`'./${recoveredCoreRef}'`)&&sw.includes(`'./${recoveredCoreRef}'`),'Runtime do listener e recuperação de rascunho precisam ser aquecidos pelo atualizador e pelo cache offline.');
 assert(index.includes(`modules/v107-core.js?v=10.10.9-snapshot1&firestore=recovery6`)&&updater.includes(`'./${recoveredModalRef}'`)&&sw.includes(`'./${recoveredModalRef}'`),'Recuperação de rascunho precisa usar a mesma revisão no HTML, atualizador e Service Worker.');
 assert(updater.includes(`'./${foregroundRecoveryRef}'`)&&sw.includes(`'./${foregroundRecoveryRef}'`)&&intelligence.includes(foregroundRecoveryRef),'Retomada passiva precisa chegar pelo atualizador, loader do app e Service Worker.');
-assert(version.revision==='food-draft-recovery-1','A revisão deve identificar a recuperação das escolhas e dos rascunhos.');
+assert(version.revision==='workout-confirmation-1','A revisão deve identificar a confirmação do progresso de treino.');
 const gestureRef='interaction_v10_10_9.js?v=10.10.9&scroll=native2&modals=independent2&return=3&screenrefresh=2';
 assert([index,sw,sw47,updater].every(s=>s.includes(gestureRef)),'O gesto de atualização precisa da mesma revisão no HTML e nos caches.');
 for(const [loader,asset] of [
@@ -88,7 +88,7 @@ assert(config.includes("MODULE_ROOT+'"+evolutionRef+"'")&&sw.includes(evolutionR
 assert(index.includes(dietCalendarRef)&&sw.includes(dietCalendarRef)&&updater.includes(dietCalendarRef),'Calendário da dieta precisa chegar pelo HTML e pelo cache de atualização.');
 const weekLayoutRef='./modules/student-week-workout-layout-v10_10_40.js?v=10.10.40-weeklayout5';
 assert(usability.includes(weekLayoutRef)&&updater.includes(weekLayoutRef)&&sw.includes(weekLayoutRef),'Layout semanal deve usar a mesma revisão no loader, atualizador e cache.');
-const guidedCalendarRef='./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar15';
+const guidedCalendarRef='./modules/student-training-calendar-v10_10_70.js?v=10.10.70-guided-calendar16';
 assert(index.includes(guidedCalendarRef.slice(2))&&sw.includes(guidedCalendarRef)&&updater.includes(guidedCalendarRef),'Treino guiado precisa chegar no HTML, no cache e na atualização.');
 const cycleUsabilityRef='./modules/usability-checkup-v10_10_9.js?v=10.10.21-usability39';
 assert(config.includes(cycleUsabilityRef)&&sw.includes(cycleUsabilityRef)&&updater.includes(cycleUsabilityRef)&&usability.includes("const VERSION='10.10.21-usability39'"),'A ponte do ciclo precisa ser entregue na mesma revisão pelo loader, atualizador e cache.');
