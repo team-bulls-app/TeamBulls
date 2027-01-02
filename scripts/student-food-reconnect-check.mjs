@@ -57,4 +57,68 @@ for(const nextUid of ['student-b','student-a']){
   assert.equal(app.api.status().loaded,true);
   assert.equal(app.writes.length,0);
 }
-console.log('APROVADO — reconexão com escolha pendente, falta de espaço, leitura antiga, reabertura offline e troca de sessão.');
+// A consulta pode incluir escritas locais mesmo quando foi solicitada ao servidor.
+// Verifique a resposta inteira antes de importar qualquer linha.
+const failures=[];
+for(const flag of ['fromCache','hasPendingWrites']){
+  for(const target of ['consulta','documento']){
+    const app=foodApp();
+    await app.ready();
+    await app.api.save(app.ctx(),app.chicken().id);
+    const other=foodApp({remote:app.remote});
+    await other.ready();
+    await other.api.save(other.ctx(),other.fish().id);
+    const read=app.context.cloudGet;
+    app.context.cloudGet=async ref=>{
+      const snapshot=await read(ref);
+      (target==='consulta'?snapshot:snapshot.docs[0]).metadata={[flag]:true};
+      return snapshot;
+    };
+    const ok=await app.api.refresh(true);
+    const offline=foodApp({local:app.local,offline:true});
+    await offline.ready();
+    if(ok||!app.api.status().loadError||!app.list.innerHTML.includes('100 g')||!offline.list.innerHTML.includes('100 g')){
+      failures.push(target+' '+flag+' substituiu a escolha confirmada');
+    }
+    app.context.cloudGet=read;
+    assert.equal(await app.api.refresh(true),true);
+    assert.equal(app.api.status().loadError,'');
+    assert.match(app.list.innerHTML,/120 g/);
+    assert.equal(app.writes.length,1);
+  }
+}
+
+// A data original é imutável. Uma recusa só permite atualizar a mesma porção,
+// depois de confirmar sua identidade e a data no servidor.
+for(const issue of ['fromCache','hasPendingWrites','otherLine']){
+  const original=foodApp();
+  await original.ready();
+  await original.api.save(original.ctx(),original.chicken().id);
+  const app=foodApp({remote:original.remote,date:'2026-10-09',readFailure:true});
+  await app.ready();
+  const db=app.context.db;
+  app.context.db={collection(name){
+    const ref=db.collection(name);
+    return {...ref,doc(id){
+      const doc=ref.doc(id);
+      return {...doc,async get(options){
+        assert.equal(options.source,'server');
+        const snapshot=await doc.get(options);
+        if(issue==='otherLine')return {...snapshot,data:()=>({...snapshot.data(),lineKey:app.ctx(1).lineKey})};
+        return {...snapshot,metadata:{[issue]:true}};
+      }};
+    }};
+  }};
+  await app.api.save(app.ctx(),app.fish().id);
+  if(app.writes.length||app.api.diagnostics().pending!==1||[...original.remote.values()][0].foodId!==original.chicken().id){
+    failures.push(issue+' permitiu atualizar sem confirmação da porção');
+  }
+  app.context.db=db;
+  await app.api.flush();
+  assert.equal(app.api.diagnostics().pending,0);
+  assert.equal(app.writes.length,1);
+  assert.equal([...original.remote.values()][0].date,'2026-10-08');
+  assert.equal([...original.remote.values()][0].foodId,app.fish().id);
+}
+assert.deepEqual(failures,[]);
+console.log('APROVADO — reconexão, pendências, reabertura offline, troca de sessão e confirmação da porção em consultas e tentativas após recusa.');

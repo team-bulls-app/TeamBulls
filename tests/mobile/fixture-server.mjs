@@ -116,6 +116,7 @@ const trainerFoodPanel=read('index.html').match(/<section id="trainer-food-choic
 if(!trainerFoodPanel)throw new Error('Painel de escolhas do treinador ausente no HTML');
 const trainerFoodHtml='<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><button type="button" onclick="openDietDetail(CURRENT_DIET_ID,true)">Abrir dieta de teste</button><main id="screen-ts-diet-detail" class="screen"><div class="content">'+trainerFoodPanel+'</div></main><script src="/trainer-food-setup.js"></script><script src="/modules/trainer-food-choice-review-v10_10_74.js"></script></body></html>';
 const trainerFoodSetup=`
+const auth={currentUser:{uid:'coach-test'}};let AUTH_STATE_REVISION=1;
 const MODE='cloud',CURRENT_USER={uid:'coach-test',role:'trainer'},VIEW_STUDENT={uid:'student-test',name:'Aluno de teste'},CURRENT_DIET_ID='diet-test';
 const DIET_CONTEXT={trainer:true,targetUid:VIEW_STUDENT.uid},MEAL_CTX={targetUid:VIEW_STUDENT.uid,listId:'ts-diet-meals-list'};
 const plan={id:CURRENT_DIET_ID,variants:[{id:'variant-test',name:'Dia de treino',meals:[{id:'meal-test',items:'1 porção de proteína'}]}]};

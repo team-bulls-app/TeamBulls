@@ -46,6 +46,57 @@ test('a confirmação do envio não apaga uma revisão salva entre a consulta e 
   expect(result).toEqual([true,'b',null]);
 });
 
+async function closedDraft(page){
+  await page.clock.install({time:new Date('2027-01-01T12:00:00Z')});
+  await start(page);
+  await page.clock.pauseAt(new Date('2027-01-01T12:01:00Z'));
+  await page.evaluate(async()=>{
+    closeModal('modal-weekly-checkin');
+    const store=TeamBullsWorkflowStorage,owner=CURRENT_USER.uid;
+    const scope={owner,subject:owner,kind:'draft',id:'modal-weekly-checkin|report-A'};
+    window.saveRevision=value=>store.put(scope,{backupRevision:value.repeat(32),fields:[{key:'id:|weekly:0',value}],files:[]});
+    await saveRevision('a');
+    window.draftReads=0;window.allowRead=false;
+    window.TeamBullsWorkflowStorage={...store,listWithStatus:async()=>{
+      draftReads++;
+      if(allowRead)return store.listWithStatus();
+      if(draftReads===1)return {available:false,rows:[]};
+      throw Error('leitura interrompida');
+    }};
+    dispatchEvent(new Event('online'));
+    dispatchEvent(new Event('pageshow'));
+  });
+  await page.clock.fastForward(500);
+  expect(await page.evaluate(()=>draftReads)).toBe(1);
+}
+test('retoma a última edição com formulário fechado após listagem incompleta e leitura interrompida',async({page})=>{
+  await closedDraft(page);
+  await page.clock.fastForward(1500);
+  expect(await page.evaluate(()=>draftReads)).toBe(2);
+  await page.evaluate(async()=>{await saveRevision('b');allowRead=true;});
+  await page.clock.fastForward(5000);
+  await expect.poll(()=>page.evaluate(()=>[...remoteDrafts.values()][0]?.revision)).toBe('b'.repeat(32));
+  await page.clock.fastForward(60000);
+  expect(await page.evaluate(()=>[draftReads,remoteDrafts.size])).toEqual([3,1]);
+});
+test('limita as novas consultas e abandona a espera da conta anterior',async({page})=>{
+  await closedDraft(page);
+  for(const delay of [1500,5000,15000,60000])await page.clock.fastForward(delay);
+  expect(await page.evaluate(()=>[draftReads,remoteDrafts.size])).toEqual([4,0]);
+  await page.evaluate(()=>TeamBullsCloudDrafts.retry());
+  await page.clock.fastForward(500);
+  expect(await page.evaluate(()=>draftReads)).toBe(5);
+  await page.evaluate(()=>{CURRENT_USER.uid=auth.currentUser.uid='other';allowRead=true;});
+  await page.clock.fastForward(60000);
+  expect(await page.evaluate(()=>[draftReads,remoteDrafts.size])).toEqual([5,0]);
+  await page.evaluate(()=>{
+    CURRENT_USER.uid=auth.currentUser.uid='student-test';
+    dispatchEvent(new Event('online'));
+  });
+  await page.clock.fastForward(500);
+  await expect.poll(()=>page.evaluate(()=>[...remoteDrafts.values()][0]?.revision)).toBe('a'.repeat(32));
+});
+
 test('uma leitura interrompida na retomada não envia a cópia antiga do rascunho',async({page})=>{
   await start(page);
   await page.evaluate(async()=>{

@@ -1,7 +1,7 @@
 /* Recovery of explicitly edited fields, scoped to account + student + entity. */
 (()=>{
   'use strict';if(window.TeamBullsWorkflowDrafts)return;
-  const version='10.10.71-workflowdrafts8',states=new Map(),fileCache=new WeakMap();
+  const version='10.10.71-workflowdrafts9',states=new Map(),fileCache=new WeakMap();
   const ids=new Set(['modal-workout','modal-day','modal-exercise','modal-prescription','modal-session','modal-edit-session','modal-meal','modal-diet','modal-diet-variant','modal-weekly-checkin','modal-answer-quest','modal-trainer-payment','modal-feedback']);
   const store=()=>window.TeamBullsWorkflowStorage,model=()=>window.TeamBullsWorkflowModel;
   const value=fn=>{try{return fn()||'';}catch{return'';}};
@@ -63,10 +63,17 @@
         const url=await compressImageFile(file,1280,.78,850000),result=await fetch(url);return new File([await result.blob()],String(file.name||'foto').replace(/\.[^.]*$/,'')+'.jpg',{type:'image/jpeg'});
       }
       if(file.size>2*1024*1024)throw new Error('photo recovery unavailable');return file;
-    })();fileCache.set(file,task);return task;
+    })();
+    fileCache.set(file,task);
+    try{return await task;}
+    catch(error){
+      // Uma interrupção na compressão não invalida o arquivo selecionado.
+      if(fileCache.get(file)===task)fileCache.delete(file);
+      throw error;
+    }
   }
   function status(state,message,error=false){if(!state.bar?.isConnected)return;const output=state.bar.querySelector('[data-draft-status]');output.textContent=message;output.dataset.error=error?'1':'0';}
-  async function save(state){
+  async function save(state,retryPhoto=true){
     if(state.restoring||!same(state.scope,scope(state.id))||!store())return false;
     clearTimeout(state.timer);const revision=++state.revision,snapshot=fields(state.modal),photos=photoFiles(state.id),files=[];let incomplete=false;
     try{for(const item of photos){try{files.push({id:item.id,blob:await optimize(item.file),name:item.file.name||'foto.jpg'});}catch{incomplete=true;}}}catch{incomplete=true;}
@@ -80,6 +87,17 @@
       state.bar.querySelector('[data-draft-discard]').hidden=true;
       connect(state);
       if(backupRevision)window.TeamBullsCloudDrafts?.queue(state.scope);
+    }
+    if(incomplete&&retryPhoto&&result.ok){
+      // Uma única nova tentativa. Uma edição, troca de pedido ou confirmação cancela a anterior.
+      const session=value(()=>AUTH_STATE_REVISION);
+      state.timer=setTimeout(()=>{
+        if(states.get(state.id)!==state||state.revision!==revision||state.closed||document.hidden||
+          !state.modal.classList.contains('open')||session!==value(()=>AUTH_STATE_REVISION)||!same(state.scope,scope(state.id)))return;
+        const current=photoFiles(state.id);
+        if(current.length!==photos.length||current.some((item,i)=>item.file!==photos[i].file||item.index!==photos[i].index))return;
+        void save(state,false);
+      },1800);
     }
     state.dirty=!result.ok;status(state,result.ok?(incomplete||!result.media?'Texto guardado no aparelho. Se reabrir, selecione novamente as fotos que não foram recuperadas.':'Rascunho guardado neste aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})):'Não foi possível guardar o rascunho neste aparelho.',!result.ok);return result.ok;
   }
