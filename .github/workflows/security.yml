@@ -57,4 +57,4 @@ jobs:
             @firebase/rules-unit-testing@6.0.0 firebase@13.5.1 firebase-tools@15.40.0
           export NODE_PATH="$deps/node_modules"
           "$NODE_PATH/.bin/firebase" emulators:exec --project demo-team-bulls-qa26 --only firestore,storage \
-            'node scripts/report-permissions-emulator.cjs && node scripts/session-review-emulator.cjs && node scripts/intake-emulator.cjs && node scripts/trainer-calendar-emulator.cjs && node scripts/photo-permissions-emulator.cjs'
+            'node scripts/report-permissions-emulator.cjs && node scripts/session-review-emulator.cjs && node scripts/intake-emulator.cjs && node scripts/trainer-calendar-emulator.cjs && node scripts/free-meal-permissions-emulator.cjs && node scripts/photo-permissions-emulator.cjs'
