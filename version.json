@@ -1,9 +1,9 @@
 {
   "version": "10.10.9",
-  "build": 2027010201,
-  "revision": "workout-confirmation-1",
-  "publishedAt": "2027-01-02T03:15:52Z",
+  "build": 2027010202,
+  "revision": "report-queue-owner-1",
+  "publishedAt": "2027-01-02T11:36:53Z",
   "minimumCompatibleVersion": "10.10.5",
   "updateMode": "in-app",
-  "message": "Ao voltar ao app, as conclusões pendentes de treino voltam a sincronizar. O treino guiado permanece aberto se faltar confirmação do servidor."
+  "message": "Ao trocar de conta, o envio de relatórios pode continuar mesmo se a conexão da conta anterior ficou em espera. As respostas pendentes continuam protegidas na conta de origem."
 }

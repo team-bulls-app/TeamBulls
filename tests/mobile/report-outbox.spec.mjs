@@ -412,6 +412,52 @@ test('written report with a lost acknowledgement is confirmed without a second u
   expect(await page.evaluate(()=>confirmedDrafts)).toEqual([['q','written-report','student-a',expect.any(Number)]]);
 });
 
+test('uma entrega travada em outra conta não ocupa a fila atual nem apaga respostas',async({page})=>{
+  await fixture(page);
+  await page.evaluate(async()=>{
+    const queue=TeamBullsReportOutbox;
+    window.reportCalls=[];
+    window.releaseReport={};
+    queue.connect({active:()=>true,send:async job=>{
+      reportCalls.push([job.owner,job.payload.answers[0]]);
+      return new Promise(resolve=>{releaseReport[job.owner]=()=>resolve('confirmed');});
+    }});
+    for(const uid of ['student-b','student-a']){
+      setReportUser(uid);
+      const result=await queue.enqueue(uid,'q','same-id',{answers:['resposta-'+uid]},[]);
+      if(result!=='queued')throw Error('Não foi possível preparar a fila');
+    }
+    setReportOnline(true);
+    window.firstDelivery=queue.drain();
+  });
+  await expect.poll(()=>page.evaluate(()=>reportCalls)).toEqual([['student-a','resposta-student-a']]);
+  await page.evaluate(()=>{
+    setReportUser('student-b');
+    window.dispatchEvent(new Event('team-bulls-runtime-state'));
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  const both=[['student-a','resposta-student-a'],['student-b','resposta-student-b']];
+  await expect.poll(()=>page.evaluate(()=>reportCalls)).toEqual(both);
+  await page.evaluate(async()=>{
+    releaseReport['student-a']();
+    await firstDelivery;
+    const queue=TeamBullsReportOutbox;
+    const active=queue.drain();
+    releaseReport['student-b']();
+    await active;
+  });
+  await expect.poll(()=>page.evaluate(async()=>(await TeamBullsReportOutbox.list()).length)).toBe(0);
+  const state=await page.evaluate(async()=>{
+    setReportOnline(false);
+    setReportUser('student-a');
+    const [row]=await TeamBullsReportOutbox.list();
+    const saved=await TeamBullsWorkflowStorage.get(row);
+    return {answers:saved.payload.answers,calls:reportCalls};
+  });
+  expect(state).toEqual({answers:['resposta-student-a'],calls:both});
+});
+
 test('retomada simultânea reaproveita o resumo e limpa o aviso antes de trocar de conta',async({page})=>{
   const commits=await fixture(page,{alreadyReceived:true});
   const notice=page.locator('#student-report-outbox');
